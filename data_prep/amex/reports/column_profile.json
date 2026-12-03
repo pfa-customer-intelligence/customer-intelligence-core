@@ -1,0 +1,5131 @@
+{
+  "description": "Profil de colonnes AmEx (T03, inspection seulement). Agrégats uniquement, aucune ligne brute.",
+  "cible": "target = défaut de paiement dans les 120 jours après le dernier relevé",
+  "genere_le": "2026-12-03T09:57:04+00:00",
+  "duckdb": "2.0.1",
+  "memory_limit": "6GB",
+  "parquet": {
+    "chemin": "~/code/pfa-ci/data/amex/interim/train_data.parquet",
+    "taille_octets": 6200620530,
+    "cree_pendant_cette_execution": false
+  },
+  "fichiers": [
+    {
+      "fichier": "train_data.csv",
+      "chemin": "~/code/pfa-ci/data/amex/raw/train_data.csv",
+      "taille_octets": 16393283688,
+      "sha256": "172e6674965cfe187f1c533c6341c951f3682d6152ec29046bf88a739443daa5",
+      "lignes_physiques": 5531452,
+      "lignes_donnees": 5531451,
+      "colonnes": 190
+    },
+    {
+      "fichier": "train_labels.csv",
+      "chemin": "~/code/pfa-ci/data/amex/raw/train_labels.csv",
+      "taille_octets": 30747190,
+      "sha256": "bc642fdc46fa4228cb8c428a1faa41042769d64961e3c072a67ac5d8e507b849",
+      "lignes_physiques": 458914,
+      "lignes_donnees": 458913,
+      "colonnes": 2
+    }
+  ],
+  "controle_conversion": {
+    "lignes_csv_hors_entete": 5531451,
+    "lignes_parquet": 5531451,
+    "identique": true
+  },
+  "manquants": {
+    "seuils": {
+      ">50%": 30,
+      ">80%": 23,
+      ">95%": 13
+    },
+    "colonnes_sans_manquant": 68,
+    "groupes_meme_nombre_de_manquants": [
+      {
+        "n_manquants": 2016,
+        "colonnes": [
+          "B_2",
+          "D_41",
+          "B_3",
+          "D_54",
+          "B_16",
+          "B_19",
+          "B_20",
+          "B_22",
+          "B_26",
+          "B_27",
+          "B_30",
+          "B_33",
+          "B_38"
+        ]
+      },
+      {
+        "n_manquants": 176716,
+        "colonnes": [
+          "D_113",
+          "D_114",
+          "D_115",
+          "D_116",
+          "D_117",
+          "D_118",
+          "D_119",
+          "D_120",
+          "D_121",
+          "D_122",
+          "D_123",
+          "D_124",
+          "D_125"
+        ]
+      },
+      {
+        "n_manquants": 101548,
+        "colonnes": [
+          "D_103",
+          "D_104",
+          "D_107",
+          "D_128",
+          "D_129",
+          "D_130",
+          "D_131",
+          "D_139",
+          "D_141",
+          "D_143",
+          "D_145"
+        ]
+      },
+      {
+        "n_manquants": 5336752,
+        "colonnes": [
+          "D_134",
+          "D_135",
+          "D_136",
+          "D_137",
+          "D_138"
+        ]
+      },
+      {
+        "n_manquants": 29563,
+        "colonnes": [
+          "D_52",
+          "D_84",
+          "D_89"
+        ]
+      },
+      {
+        "n_manquants": 1020544,
+        "colonnes": [
+          "S_3",
+          "S_7"
+        ]
+      },
+      {
+        "n_manquants": 274319,
+        "colonnes": [
+          "D_44",
+          "D_78"
+        ]
+      },
+      {
+        "n_manquants": 6923,
+        "colonnes": [
+          "B_15",
+          "B_25"
+        ]
+      },
+      {
+        "n_manquants": 194473,
+        "colonnes": [
+          "D_69",
+          "D_83"
+        ]
+      },
+      {
+        "n_manquants": 21773,
+        "colonnes": [
+          "D_74",
+          "D_80"
+        ]
+      },
+      {
+        "n_manquants": 1,
+        "colonnes": [
+          "R_7",
+          "R_14"
+        ]
+      },
+      {
+        "n_manquants": 56,
+        "colonnes": [
+          "R_12",
+          "B_37"
+        ]
+      },
+      {
+        "n_manquants": 5500117,
+        "colonnes": [
+          "D_110",
+          "D_111"
+        ]
+      }
+    ]
+  },
+  "doublons": {
+    "lignes_identiques": {
+      "groupes": 0,
+      "lignes_en_trop": 0,
+      "lignes_en_trop_selon_hachage": 0
+    },
+    "cle_customer_ID_S_2": {
+      "groupes": 0,
+      "lignes_en_trop": 0,
+      "lignes_concernees": 0
+    },
+    "customer_ID_nul": 0,
+    "S_2_nul": 0
+  },
+  "dates": {
+    "motifs_format_brut": [
+      {
+        "motif": "9999-99-99",
+        "n": 5531451
+      }
+    ],
+    "exemple_format": "2017-03-09",
+    "n_nuls": 0,
+    "n_non_convertibles": 0,
+    "part_non_convertibles": 0.0,
+    "date_min": "2017-03-01",
+    "date_max": "2018-03-31",
+    "jours_distincts": 396,
+    "releves_par_mois": [
+      {
+        "mois": "2017-03",
+        "n": 395630
+      },
+      {
+        "mois": "2017-04",
+        "n": 401556
+      },
+      {
+        "mois": "2017-05",
+        "n": 400306
+      },
+      {
+        "mois": "2017-06",
+        "n": 410384
+      },
+      {
+        "mois": "2017-07",
+        "n": 415602
+      },
+      {
+        "mois": "2017-08",
+        "n": 421099
+      },
+      {
+        "mois": "2017-09",
+        "n": 425455
+      },
+      {
+        "mois": "2017-10",
+        "n": 430292
+      },
+      {
+        "mois": "2017-11",
+        "n": 434268
+      },
+      {
+        "mois": "2017-12",
+        "n": 438910
+      },
+      {
+        "mois": "2018-01",
+        "n": 446255
+      },
+      {
+        "mois": "2018-02",
+        "n": 452781
+      },
+      {
+        "mois": "2018-03",
+        "n": 458913
+      }
+    ],
+    "releves_par_jour_semaine_iso": [
+      {
+        "jour": 1,
+        "n": 787562
+      },
+      {
+        "jour": 2,
+        "n": 790607
+      },
+      {
+        "jour": 3,
+        "n": 795797
+      },
+      {
+        "jour": 4,
+        "n": 795061
+      },
+      {
+        "jour": 5,
+        "n": 817691
+      },
+      {
+        "jour": 6,
+        "n": 1064950
+      },
+      {
+        "jour": 7,
+        "n": 479783
+      }
+    ]
+  },
+  "clients": {
+    "n_clients": 458913,
+    "releves_par_client": {
+      "min": 1,
+      "q1": 13,
+      "mediane": 13,
+      "q3": 13,
+      "max": 13,
+      "moyenne": 12.053376130116165,
+      "effectifs": {
+        "1": 5120,
+        "2": 6098,
+        "3": 5778,
+        "4": 4673,
+        "5": 4671,
+        "6": 5515,
+        "7": 5198,
+        "8": 6110,
+        "9": 6411,
+        "10": 6721,
+        "11": 5961,
+        "12": 10623,
+        "13": 386034
+      },
+      "effectif_plus_de_13": 0
+    },
+    "clients_ordre_non_chronologique": 0,
+    "clients_avec_deux_releves_meme_date_consecutifs": 0,
+    "clients_releves_non_contigus": 0,
+    "fichier_trie_par_customer_ID": true,
+    "ruptures_tri_customer_ID": 0,
+    "ecart_jours_entre_releves": {
+      "q01_q25_q50_q75_q99": [
+        5,
+        25,
+        31,
+        36,
+        57
+      ],
+      "min": 1,
+      "max": 392
+    },
+    "mois_du_dernier_releve": [
+      {
+        "mois": "2018-03",
+        "n": 458913
+      }
+    ]
+  },
+  "numeriques_remarquables": [
+    "D_69",
+    "B_40",
+    "D_61",
+    "B_10",
+    "S_23",
+    "B_6",
+    "B_26",
+    "R_14",
+    "D_106",
+    "B_12",
+    "D_65",
+    "B_13",
+    "S_5",
+    "S_12",
+    "R_7",
+    "S_16",
+    "B_5",
+    "B_21",
+    "D_123",
+    "S_26"
+  ],
+  "labels": {
+    "lignes": 458913,
+    "colonnes": [
+      "customer_ID",
+      "target"
+    ],
+    "types": {
+      "customer_ID": "VARCHAR",
+      "target": "BIGINT"
+    },
+    "customer_ID_uniques": 458913,
+    "doublons_groupes": 0,
+    "doublons_lignes_en_trop": 0,
+    "repartition_target": [
+      {
+        "target": "0",
+        "n": 340085,
+        "part": 0.7410663894899469
+      },
+      {
+        "target": "1",
+        "n": 118828,
+        "part": 0.2589336105100531
+      }
+    ],
+    "clients_data_sans_label": 0,
+    "clients_label_sans_data": 0,
+    "taux_defaut_par_nb_releves": [
+      {
+        "n_releves": 1,
+        "n_clients": 5120,
+        "taux_defaut": 0.3357421875
+      },
+      {
+        "n_releves": 2,
+        "n_clients": 6098,
+        "taux_defaut": 0.3184650705149229
+      },
+      {
+        "n_releves": 3,
+        "n_clients": 5778,
+        "taux_defaut": 0.35860159224645205
+      },
+      {
+        "n_releves": 4,
+        "n_clients": 4673,
+        "taux_defaut": 0.4162208431414509
+      },
+      {
+        "n_releves": 5,
+        "n_clients": 4671,
+        "taux_defaut": 0.3926354099764504
+      },
+      {
+        "n_releves": 6,
+        "n_clients": 5515,
+        "taux_defaut": 0.3876699909338169
+      },
+      {
+        "n_releves": 7,
+        "n_clients": 5198,
+        "taux_defaut": 0.41843016544824935
+      },
+      {
+        "n_releves": 8,
+        "n_clients": 6110,
+        "taux_defaut": 0.4472995090016367
+      },
+      {
+        "n_releves": 9,
+        "n_clients": 6411,
+        "taux_defaut": 0.45016378100140386
+      },
+      {
+        "n_releves": 10,
+        "n_clients": 6721,
+        "taux_defaut": 0.4622823984526112
+      },
+      {
+        "n_releves": 11,
+        "n_clients": 5961,
+        "taux_defaut": 0.44673712464351617
+      },
+      {
+        "n_releves": 12,
+        "n_clients": 10623,
+        "taux_defaut": 0.38934387649439894
+      },
+      {
+        "n_releves": 13,
+        "n_clients": 386034,
+        "taux_defaut": 0.231787873606988
+      }
+    ]
+  },
+  "duree_totale_s": 136.37910774099873,
+  "durees_etapes_s": {
+    "a. Empreinte des fichiers (taille, SHA-256)": 57.48,
+    "b0. Détection des types (échantillon CSV)": 0.72,
+    "1. Conversion CSV → Parquet (si absent)": 0.0,
+    "b. Schéma": 0.0,
+    "c. Valeurs manquantes": 25.89,
+    "d. Doublons": 13.11,
+    "e. Date S_2": 0.35,
+    "f. Clients (relevés par client, ordre chronologique)": 1.52,
+    "g. Variables catégorielles": 0.34,
+    "h. Variables numériques (177 colonnes)": 36.3,
+    "i. Labels": 0.39
+  },
+  "colonnes_categorielles_absentes": [],
+  "colonnes": {
+    "customer_ID": {
+      "type_deduit_csv": "VARCHAR",
+      "type_parquet": "VARCHAR",
+      "prefixe": "autre",
+      "famille": "Autre",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0
+    },
+    "S_2": {
+      "type_deduit_csv": "DATE",
+      "type_parquet": "VARCHAR",
+      "prefixe": "autre",
+      "famille": "Autre",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0
+    },
+    "P_2": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "P",
+      "famille": "Paiement",
+      "categorielle": false,
+      "n_manquants": 45985,
+      "taux_manquants": 0.008313370216964771,
+      "statistiques": {
+        "min": -0.4589548331054999,
+        "max": 1.009999947398878,
+        "moyenne": 0.6563339688872953,
+        "ecart_type": 0.2446494170627707,
+        "q01": 0.0043601250757825455,
+        "q50": 0.6942949893125474,
+        "q99": 1.0058151184019504,
+        "asymetrie": -0.6263722263546191,
+        "n_distinct_approx": 5353991,
+        "n_zeros": 0,
+        "n_negatifs": 52826,
+        "extremite": 0.4626418174245236
+      },
+      "remarquable": false
+    },
+    "D_39": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 5.026190099677308e-09,
+        "max": 5.389619396242631,
+        "moyenne": 0.15311718387020765,
+        "ecart_type": 0.2700708758092529,
+        "q01": 0.0001811320723412091,
+        "q50": 0.0090569020027155,
+        "q99": 1.0048681454371766,
+        "asymetrie": 3.3736666924265473,
+        "n_distinct_approx": 5470049,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 4.364295738351706
+      },
+      "remarquable": false
+    },
+    "B_1": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": -7.588799098308654,
+        "max": 1.3240604020685645,
+        "moyenne": 0.12401000613032766,
+        "ecart_type": 0.21198689209505192,
+        "q01": 0.0004940574495865218,
+        "q50": 0.0313296775087004,
+        "q99": 1.0049952689397643,
+        "asymetrie": 2.685342531437342,
+        "n_distinct_approx": 5806616,
+        "n_zeros": 0,
+        "n_negatifs": 15146,
+        "extremite": 7.555285219118374
+      },
+      "remarquable": false
+    },
+    "B_2": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 2016,
+      "taux_manquants": 0.00036446133211701597,
+      "statistiques": {
+        "min": 9.192279870617882e-09,
+        "max": 1.009999999641531,
+        "moyenne": 0.62148870208261,
+        "ecart_type": 0.4014876516223024,
+        "q01": 0.0029101908062192164,
+        "q50": 0.8143328221520438,
+        "q99": 1.0096945967647406,
+        "asymetrie": -0.5527595835773818,
+        "n_distinct_approx": 5521700,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.0028905708081251734
+      },
+      "remarquable": false
+    },
+    "R_1": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "R",
+      "famille": "Risque",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 1.5342230152981531e-09,
+        "max": 3.256284433154198,
+        "moyenne": 0.07880269570404902,
+        "ecart_type": 0.2263971308397187,
+        "q01": 0.00011621255172322043,
+        "q50": 0.0057822304231409,
+        "q99": 1.0091180181063235,
+        "asymetrie": 3.8647382786991606,
+        "n_distinct_approx": 5126953,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 2.2271183289039937
+      },
+      "remarquable": false
+    },
+    "S_3": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "S",
+      "famille": "Dépenses",
+      "categorielle": false,
+      "n_manquants": 1020544,
+      "taux_manquants": 0.1844984254583472,
+      "statistiques": {
+        "min": -0.6271320453080809,
+        "max": 5.482888258321006,
+        "moyenne": 0.22584545103148987,
+        "ecart_type": 0.19334747120392815,
+        "q01": 0.004824166871142812,
+        "q50": 0.1639082033351602,
+        "q99": 1.004878207072646,
+        "asymetrie": 3.041331612133736,
+        "n_distinct_approx": 4406740,
+        "n_zeros": 0,
+        "n_negatifs": 39570,
+        "extremite": 4.477768071759478
+      },
+      "remarquable": false
+    },
+    "D_41": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 2016,
+      "taux_manquants": 0.00036446133211701597,
+      "statistiques": {
+        "min": 5.566545069335404e-10,
+        "max": 8.988807033179892,
+        "moyenne": 0.05978469262052248,
+        "ecart_type": 0.20254425102432766,
+        "q01": 0.00011544982758697342,
+        "q50": 0.0057467254947208,
+        "q99": 1.005160753935521,
+        "asymetrie": 6.588384251562658,
+        "n_distinct_approx": 5712431,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 7.9435685601561605
+      },
+      "remarquable": false
+    },
+    "B_3": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 2016,
+      "taux_manquants": 0.00036446133211701597,
+      "statistiques": {
+        "min": 6.2852931681511845e-09,
+        "max": 1.6252622436744049,
+        "moyenne": 0.13253894272694372,
+        "ecart_type": 0.23499286905035316,
+        "q01": 0.0002541314476283898,
+        "q50": 0.0097772297352488,
+        "q99": 1.0049885162949548,
+        "asymetrie": 2.218411108903511,
+        "n_distinct_approx": 5566523,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.6173509503944201
+      },
+      "remarquable": false
+    },
+    "D_42": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 4740137,
+      "taux_manquants": 0.8569427804747796,
+      "statistiques": {
+        "min": -0.0004543302584009754,
+        "max": 4.191118756428802,
+        "moyenne": 0.18497419533592108,
+        "ecart_type": 0.22818457987058405,
+        "q01": 0.0025708416012067323,
+        "q50": 0.1205187788207773,
+        "q99": 1.0040997025552294,
+        "asymetrie": 4.190975637164029,
+        "n_distinct_approx": 825993,
+        "n_zeros": 0,
+        "n_negatifs": 155,
+        "extremite": 3.18215398289943
+      },
+      "remarquable": false
+    },
+    "D_43": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 1658396,
+      "taux_manquants": 0.29981211078250536,
+      "statistiques": {
+        "min": 1.1545498247667041e-07,
+        "max": 10.111619400622503,
+        "moyenne": 0.1546840794628822,
+        "ecart_type": 0.21339769119907193,
+        "q01": 0.002650431040439708,
+        "q50": 0.0885124453264733,
+        "q99": 1.0050397822075583,
+        "asymetrie": 5.640076610763871,
+        "n_distinct_approx": 3556348,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 9.084872667304197
+      },
+      "remarquable": false
+    },
+    "D_44": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 274319,
+      "taux_manquants": 0.04959259333581731,
+      "statistiques": {
+        "min": 5.153088222797918e-10,
+        "max": 5.634723661789413,
+        "moyenne": 0.11844311182830572,
+        "ecart_type": 0.22130346624424838,
+        "q01": 0.00015288598370458633,
+        "q50": 0.0076684737713436,
+        "q99": 1.0061519149454499,
+        "asymetrie": 3.053946430504834,
+        "n_distinct_approx": 5412028,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 4.600970392208969
+      },
+      "remarquable": false
+    },
+    "B_4": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 3.0993319777294914e-09,
+        "max": 19.803285707969977,
+        "moyenne": 0.172554324314598,
+        "ecart_type": 0.2224149401867014,
+        "q01": 0.0007172150832251113,
+        "q50": 0.0822259768842354,
+        "q99": 1.0046710571847528,
+        "asymetrie": 2.6072524110147506,
+        "n_distinct_approx": 5829395,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 18.72458061561376
+      },
+      "remarquable": false
+    },
+    "D_45": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 2017,
+      "taux_manquants": 0.000364642116507947,
+      "statistiques": {
+        "min": 1.5632410106380945e-08,
+        "max": 1.6100019829291632,
+        "moyenne": 0.2521867270968439,
+        "ecart_type": 0.2426828805084248,
+        "q01": 0.004740796080657992,
+        "q50": 0.18080534166406936,
+        "q99": 1.0052924180437137,
+        "asymetrie": 1.3129717814158453,
+        "n_distinct_approx": 5466050,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.6043761777118759
+      },
+      "remarquable": false
+    },
+    "B_5": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 2.804821708224381e-11,
+        "max": 144.2070226881703,
+        "moyenne": 0.08311185051770938,
+        "ecart_type": 0.39704319937359744,
+        "q01": 0.0003968059852468103,
+        "q50": 0.0153768163537319,
+        "q99": 1.0052850222733754,
+        "asymetrie": 83.57763829594843,
+        "n_distinct_approx": 5619683,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 142.50514171104294
+      },
+      "remarquable": true
+    },
+    "R_2": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "R",
+      "famille": "Risque",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 8.265747986069271e-10,
+        "max": 1.0099999294503634,
+        "moyenne": 0.04751791475031308,
+        "ecart_type": 0.20178433959899006,
+        "q01": 0.00010393658834951913,
+        "q50": 0.0052230763518883,
+        "q99": 1.00763156055787,
+        "asymetrie": 4.53344958628501,
+        "n_distinct_approx": 5525844,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.002350673903274551
+      },
+      "remarquable": false
+    },
+    "D_46": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 1211699,
+      "taux_manquants": 0.21905626570677386,
+      "statistiques": {
+        "min": -17.28934305264782,
+        "max": 16.3199007299845,
+        "moyenne": 0.4754783566026275,
+        "ecart_type": 0.16989314984931284,
+        "q01": 0.004959612206499591,
+        "q50": 0.45967026640165204,
+        "q99": 1.0048946982920672,
+        "asymetrie": 0.7318147094898744,
+        "n_distinct_approx": 4259049,
+        "n_zeros": 0,
+        "n_negatifs": 42258,
+        "extremite": 17.295425378617416
+      },
+      "remarquable": false
+    },
+    "D_47": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": -0.0266216416337296,
+        "max": 1.643096220655841,
+        "moyenne": 0.4071093490115255,
+        "ecart_type": 0.23479887153776324,
+        "q01": 0.004515832237320451,
+        "q50": 0.3831663974567532,
+        "q99": 1.0045434490453125,
+        "asymetrie": 0.48183371516759455,
+        "n_distinct_approx": 5290833,
+        "n_zeros": 0,
+        "n_negatifs": 43199,
+        "extremite": 0.6385351373082454
+      },
+      "remarquable": false
+    },
+    "D_48": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 718725,
+      "taux_manquants": 0.12993426137192574,
+      "statistiques": {
+        "min": -0.0096152769201819,
+        "max": 8.97142521306228,
+        "moyenne": 0.38162452080244574,
+        "ecart_type": 0.32647932877734087,
+        "q01": 0.001295490266464625,
+        "q50": 0.28617163738696344,
+        "q99": 1.0062571933847841,
+        "asymetrie": 0.5881231159013994,
+        "n_distinct_approx": 4668051,
+        "n_zeros": 0,
+        "n_negatifs": 26836,
+        "extremite": 7.92584234300888
+      },
+      "remarquable": false
+    },
+    "D_49": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 4985917,
+      "taux_manquants": 0.9013759680778154,
+      "statistiques": {
+        "min": 5.021298330409873e-07,
+        "max": 45.84011802819581,
+        "moyenne": 0.1919253884735343,
+        "ecart_type": 0.27839103875558757,
+        "q01": 0.003159493423725841,
+        "q50": 0.13036819807331815,
+        "q99": 1.0058444681560992,
+        "asymetrie": 35.55842564787256,
+        "n_distinct_approx": 561442,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 44.714217017170746
+      },
+      "remarquable": false
+    },
+    "B_6": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 233,
+      "taux_manquants": 4.212276308693686e-05,
+      "statistiques": {
+        "min": -0.0051781684390964,
+        "max": 1214.516925566757,
+        "moyenne": 0.1521173769294286,
+        "ecart_type": 1.4767700385515756,
+        "q01": 0.002470248117157405,
+        "q50": 0.083384866475924,
+        "q99": 1.0048738230312702,
+        "asymetrie": 395.8205898826252,
+        "n_distinct_approx": 5470987,
+        "n_zeros": 0,
+        "n_negatifs": 6808,
+        "extremite": 1210.6022784762126
+      },
+      "remarquable": true
+    },
+    "B_7": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": -2.652748476905915,
+        "max": 1.252750103111754,
+        "moyenne": 0.18608357468664694,
+        "ecart_type": 0.23041945344302772,
+        "q01": 0.0024591863322823,
+        "q50": 0.0757461163535846,
+        "q99": 1.0046416657688182,
+        "asymetrie": 1.7955108869446383,
+        "n_distinct_approx": 5443321,
+        "n_zeros": 0,
+        "n_negatifs": 4011,
+        "extremite": 2.6494253468999514
+      },
+      "remarquable": false
+    },
+    "B_8": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 22268,
+      "taux_manquants": 0.004025706817252833,
+      "statistiques": {
+        "min": 1.1537036029851677e-08,
+        "max": 1.0190789399020022,
+        "moyenne": 0.4505812254668994,
+        "ecart_type": 0.4969412697352616,
+        "q01": 0.000180050169297781,
+        "q50": 0.0090206681606917,
+        "q99": 1.009557027576103,
+        "asymetrie": 0.21856764827215766,
+        "n_distinct_approx": 5592608,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.009433455031203453
+      },
+      "remarquable": false
+    },
+    "D_50": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 3142402,
+      "taux_manquants": 0.5680972316305433,
+      "statistiques": {
+        "min": -306.487066636102,
+        "max": 244.0426689670196,
+        "moyenne": 0.1744346834332285,
+        "ecart_type": 0.633747580387537,
+        "q01": 0.002276356686201376,
+        "q50": 0.1094134609500705,
+        "q99": 1.0052690150763721,
+        "asymetrie": 33.97204972063816,
+        "n_distinct_approx": 2556715,
+        "n_zeros": 0,
+        "n_negatifs": 12712,
+        "extremite": 305.57486181874106
+      },
+      "remarquable": false
+    },
+    "D_51": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 3.5514975182948656e-10,
+        "max": 2.676605889987304,
+        "moyenne": 0.14507904272686659,
+        "ecart_type": 0.2423309138699259,
+        "q01": 0.00014544334469383411,
+        "q50": 0.0072829168027031,
+        "q99": 1.0069460965784138,
+        "asymetrie": 2.083072853092029,
+        "n_distinct_approx": 5686967,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 1.6583817144398432
+      },
+      "remarquable": false
+    },
+    "B_9": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 6.726069862184048e-09,
+        "max": 27.4248585069128,
+        "moyenne": 0.18952368702089942,
+        "ecart_type": 0.286274435412435,
+        "q01": 0.00023082192957812994,
+        "q50": 0.025877594815228,
+        "q99": 1.004981112004246,
+        "asymetrie": 5.17868006960932,
+        "n_distinct_approx": 5450755,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 26.294968666239612
+      },
+      "remarquable": false
+    },
+    "R_3": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "R",
+      "famille": "Risque",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 2.238321811232069e-09,
+        "max": 11.602601280229234,
+        "moyenne": 0.12082868255882648,
+        "ecart_type": 0.21051569274798793,
+        "q01": 0.00018868329129771044,
+        "q50": 0.0094006144480391,
+        "q99": 1.0002232907492576,
+        "asymetrie": 4.950519980848594,
+        "n_distinct_approx": 5610561,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 10.602011080827204
+      },
+      "remarquable": false
+    },
+    "D_52": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 29563,
+      "taux_manquants": 0.005344528949094912,
+      "statistiques": {
+        "min": -0.0070831094650515,
+        "max": 1.0099999539921447,
+        "moyenne": 0.1800504188447273,
+        "ecart_type": 0.17386486922387087,
+        "q01": 0.00471530664248745,
+        "q50": 0.1444321447066064,
+        "q99": 1.0060149472013127,
+        "asymetrie": 2.902368069979893,
+        "n_distinct_approx": 5516697,
+        "n_zeros": 0,
+        "n_negatifs": 14550,
+        "extremite": 0.011783102309868256
+      },
+      "remarquable": false
+    },
+    "P_3": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "P",
+      "famille": "Paiement",
+      "categorielle": false,
+      "n_manquants": 301492,
+      "taux_manquants": 0.05450504759058699,
+      "statistiques": {
+        "min": -1.5196897383880732,
+        "max": 2.428050913879042,
+        "moyenne": 0.6012885979437084,
+        "ecart_type": 0.1707991513426051,
+        "q01": 0.00490046215365773,
+        "q50": 0.6183025261600308,
+        "q99": 1.0051141660185938,
+        "asymetrie": -1.1637612832319768,
+        "n_distinct_approx": 5150295,
+        "n_zeros": 0,
+        "n_negatifs": 50981,
+        "extremite": 1.524264459335586
+      },
+      "remarquable": false
+    },
+    "B_10": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": -0.0029584814025298,
+        "max": 4097.440729316883,
+        "moyenne": 0.2316002513462633,
+        "ecart_type": 4.799845502727497,
+        "q01": 0.0045851548912733,
+        "q50": 0.1105554073412722,
+        "q99": 1.00488746838238,
+        "asymetrie": 376.0100577198372,
+        "n_distinct_approx": 5622572,
+        "n_zeros": 0,
+        "n_negatifs": 12295,
+        "extremite": 4095.1978083022996
+      },
+      "remarquable": true
+    },
+    "D_53": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 4084585,
+      "taux_manquants": 0.7384292114311417,
+      "statistiques": {
+        "min": 5.6781289221596875e-08,
+        "max": 7.901938888715765,
+        "moyenne": 0.07618341273309875,
+        "ecart_type": 0.20269254689387944,
+        "q01": 0.00027525634982450913,
+        "q50": 0.01337968016490315,
+        "q99": 1.005453291826882,
+        "asymetrie": 6.891425080518811,
+        "n_distinct_approx": 1425753,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 6.86095930619476
+      },
+      "remarquable": false
+    },
+    "S_5": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "S",
+      "famille": "Dépenses",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 8.168134859598552e-09,
+        "max": 206.87528047637477,
+        "moyenne": 0.08810534011252742,
+        "ecart_type": 0.4074051715451721,
+        "q01": 0.0002446359169968965,
+        "q50": 0.0135205731884585,
+        "q99": 1.0049753882587256,
+        "asymetrie": 102.21979452560005,
+        "n_distinct_approx": 5352981,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 204.90096934755266
+      },
+      "remarquable": true
+    },
+    "B_11": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 2.017813637733568e-08,
+        "max": 1.9703747821721005,
+        "moyenne": 0.11096849926963856,
+        "ecart_type": 0.2082563547046723,
+        "q01": 0.00032394980911523046,
+        "q50": 0.0194513258113217,
+        "q99": 1.0050740380107999,
+        "asymetrie": 2.9299468824750967,
+        "n_distinct_approx": 5533516,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.9607371579225328
+      },
+      "remarquable": false
+    },
+    "S_6": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "S",
+      "famille": "Dépenses",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 2.5414648688557127e-09,
+        "max": 1.009999992405927,
+        "moyenne": 0.24419233605987567,
+        "ecart_type": 0.42659991438781225,
+        "q01": 0.0001319944662112891,
+        "q50": 0.0065731431667195,
+        "q99": 1.0095838678262872,
+        "asymetrie": 1.2226716443552224,
+        "n_distinct_approx": 5430821,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.00041222825042147983
+      },
+      "remarquable": false
+    },
+    "D_54": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 2016,
+      "taux_manquants": 0.00036446133211701597,
+      "statistiques": {
+        "min": -0.0020057665000509,
+        "max": 1.009999999854298,
+        "moyenne": 0.9846391676801809,
+        "ecart_type": 0.14110577198143098,
+        "q01": 0.005978439783734047,
+        "q50": 1.0048925801063593,
+        "q99": 1.009897747503647,
+        "asymetrie": -6.781015060596213,
+        "n_distinct_approx": 5395396,
+        "n_zeros": 0,
+        "n_negatifs": 8088,
+        "extremite": 0.007953035888829115
+      },
+      "remarquable": false
+    },
+    "R_4": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "R",
+      "famille": "Risque",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 4.024684940873157e-10,
+        "max": 1.0099999574074332,
+        "moyenne": 0.03120412597829369,
+        "ecart_type": 0.15977026142567,
+        "q01": 0.00010271556618892286,
+        "q50": 0.00513265917843,
+        "q99": 1.0061756230838461,
+        "asymetrie": 5.929001823274442,
+        "n_distinct_approx": 5653004,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.003801249685793738
+      },
+      "remarquable": false
+    },
+    "S_7": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "S",
+      "famille": "Dépenses",
+      "categorielle": false,
+      "n_manquants": 1020544,
+      "taux_manquants": 0.1844984254583472,
+      "statistiques": {
+        "min": -0.4701317509602911,
+        "max": 3.9482712544168175,
+        "moyenne": 0.22313799910077933,
+        "ecart_type": 0.20630297892570956,
+        "q01": 0.004901535597986937,
+        "q50": 0.1397011417604879,
+        "q99": 1.0051051100323511,
+        "asymetrie": 2.3034672904200324,
+        "n_distinct_approx": 4541078,
+        "n_zeros": 0,
+        "n_negatifs": 37647,
+        "extremite": 2.942567112948869
+      },
+      "remarquable": false
+    },
+    "B_12": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 3.3436237443229546e-08,
+        "max": 420.7489933517321,
+        "moyenne": 0.09369956192242042,
+        "ecart_type": 0.8204269931826398,
+        "q01": 0.00260251780287545,
+        "q50": 0.0194408709806654,
+        "q99": 1.0051255679594393,
+        "asymetrie": 318.74432762310823,
+        "n_distinct_approx": 5691882,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 418.68749822582265
+      },
+      "remarquable": true
+    },
+    "S_8": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "S",
+      "famille": "Dépenses",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 6.187214479647096e-09,
+        "max": 1.2314128602139396,
+        "moyenne": 0.32759977514692007,
+        "ecart_type": 0.3030893977844738,
+        "q01": 0.0003068697801145209,
+        "q50": 0.3217483357292833,
+        "q99": 1.0094397622576254,
+        "asymetrie": 0.5655106115492601,
+        "n_distinct_approx": 5467126,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.2199641886722674
+      },
+      "remarquable": false
+    },
+    "D_55": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 184803,
+      "taux_manquants": 0.03340949779723259,
+      "statistiques": {
+        "min": 2.3532179468377383e-08,
+        "max": 2.7677589048751146,
+        "moyenne": 0.29809049882630334,
+        "ecart_type": 0.2887424323003212,
+        "q01": 0.002023429642866788,
+        "q50": 0.1816685429322491,
+        "q99": 1.0050517109317043,
+        "asymetrie": 0.8935593468620519,
+        "n_distinct_approx": 5309426,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 1.7573853368106689
+      },
+      "remarquable": false
+    },
+    "D_56": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 2990943,
+      "taux_manquants": 0.5407158085645158,
+      "statistiques": {
+        "min": -0.0170891463735931,
+        "max": 10.956514240669138,
+        "moyenne": 0.20370944554185239,
+        "ecart_type": 0.2121586240005045,
+        "q01": 0.004757775016672323,
+        "q50": 0.14942899592406145,
+        "q99": 1.004983239098092,
+        "asymetrie": 6.901929310253842,
+        "n_distinct_approx": 2695972,
+        "n_zeros": 0,
+        "n_negatifs": 16103,
+        "extremite": 9.949287794537671
+      },
+      "remarquable": false
+    },
+    "B_13": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 49519,
+      "taux_manquants": 0.008952262254515135,
+      "statistiques": {
+        "min": 1.9058504148183887e-08,
+        "max": 276.17782447161534,
+        "moyenne": 0.10071552267644428,
+        "ecart_type": 0.5593840547898838,
+        "q01": 0.0005733840379343028,
+        "q50": 0.02931426162870595,
+        "q99": 1.0052890895001227,
+        "asymetrie": 177.81517019138624,
+        "n_distinct_approx": 5466639,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 273.8809932860864
+      },
+      "remarquable": true
+    },
+    "R_5": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "R",
+      "famille": "Risque",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 1.1545892786291034e-09,
+        "max": 35.0045151942227,
+        "moyenne": 0.03459403041456493,
+        "ecart_type": 0.25680669334246153,
+        "q01": 0.00010262055402690816,
+        "q50": 0.005149018255352,
+        "q99": 1.0024065819032209,
+        "asymetrie": 19.016442237119158,
+        "n_distinct_approx": 5863858,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 33.92394914467811
+      },
+      "remarquable": false
+    },
+    "D_58": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 4.96894537627135e-09,
+        "max": 1.2619450801585763,
+        "moyenne": 0.21553118908690574,
+        "ecart_type": 0.2604404687699516,
+        "q01": 0.00023518416516384364,
+        "q50": 0.1065893378299863,
+        "q99": 1.0049153105006474,
+        "asymetrie": 1.2248038484892123,
+        "n_distinct_approx": 5636185,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.2558324415109425
+      },
+      "remarquable": false
+    },
+    "S_9": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "S",
+      "famille": "Dépenses",
+      "categorielle": false,
+      "n_manquants": 2933643,
+      "taux_manquants": 0.5303568629641662,
+      "statistiques": {
+        "min": 2.823498086068632e-07,
+        "max": 2.839634759419279,
+        "moyenne": 0.07441472203303913,
+        "ecart_type": 0.1959976984624308,
+        "q01": 0.0014201531384048448,
+        "q50": 0.0194936188837362,
+        "q99": 1.005900323488757,
+        "asymetrie": 6.888157561044411,
+        "n_distinct_approx": 2530199,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 1.8255556356985472
+      },
+      "remarquable": false
+    },
+    "B_14": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": -8.469853768330966,
+        "max": 55.01151584547242,
+        "moyenne": 0.10115459201585307,
+        "ecart_type": 0.28358331045624896,
+        "q01": 0.0003650132784774286,
+        "q50": 0.0284940944642974,
+        "q99": 1.0051395759027089,
+        "asymetrie": 29.44746848172055,
+        "n_distinct_approx": 5323051,
+        "n_zeros": 0,
+        "n_negatifs": 12606,
+        "extremite": 53.749744747237564
+      },
+      "remarquable": false
+    },
+    "D_59": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 106725,
+      "taux_manquants": 0.019294214122117324,
+      "statistiques": {
+        "min": -0.1024300594959483,
+        "max": 2.1533324930182345,
+        "moyenne": 0.3624224222339055,
+        "ecart_type": 0.19312942913377515,
+        "q01": 0.008024168719243701,
+        "q50": 0.37840896893557063,
+        "q99": 1.009429234305756,
+        "asymetrie": 0.91047713206498,
+        "n_distinct_approx": 5384042,
+        "n_zeros": 0,
+        "n_negatifs": 12620,
+        "extremite": 1.142298254745203
+      },
+      "remarquable": false
+    },
+    "D_60": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 5.905030456831993e-09,
+        "max": 1.0099999981824832,
+        "moyenne": 0.3761549686816614,
+        "ecart_type": 0.37183247458925234,
+        "q01": 0.0004984950513304687,
+        "q50": 0.2353443583123563,
+        "q99": 1.0092629428810427,
+        "asymetrie": 0.6203485164057118,
+        "n_distinct_approx": 5614499,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.0007306515441005577
+      },
+      "remarquable": false
+    },
+    "D_61": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 598052,
+      "taux_manquants": 0.10811846656510199,
+      "statistiques": {
+        "min": -0.0092590178784995,
+        "max": 868.5154479080139,
+        "moyenne": 0.42962914581811384,
+        "ecart_type": 0.5245269240419164,
+        "q01": 0.0005983115707247744,
+        "q50": 0.3722664544447348,
+        "q99": 1.0050993944680167,
+        "asymetrie": 920.5194797666709,
+        "n_distinct_approx": 5005159,
+        "n_zeros": 0,
+        "n_negatifs": 37986,
+        "extremite": 863.6231093065402
+      },
+      "remarquable": true
+    },
+    "B_15": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 6923,
+      "taux_manquants": 0.001251570338415725,
+      "statistiques": {
+        "min": -10.008048525422836,
+        "max": 65.03742749193326,
+        "moyenne": 0.05280756909162596,
+        "ecart_type": 0.30054983635250776,
+        "q01": 0.00011655767999067885,
+        "q50": 0.00623454453629535,
+        "q99": 1.0049835475263527,
+        "asymetrie": 38.53296061200878,
+        "n_distinct_approx": 5636628,
+        "n_zeros": 0,
+        "n_negatifs": 5399,
+        "extremite": 63.72230811781077
+      },
+      "remarquable": false
+    },
+    "S_11": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "S",
+      "famille": "Dépenses",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": -0.1999987356407281,
+        "max": 3.8014322413626966,
+        "moyenne": 0.37533348398062855,
+        "ecart_type": 0.19100995126523482,
+        "q01": 0.0059419906947327,
+        "q50": 0.2897305263370475,
+        "q99": 1.005825080359276,
+        "asymetrie": 1.5557462349961808,
+        "n_distinct_approx": 5438319,
+        "n_zeros": 0,
+        "n_negatifs": 37397,
+        "extremite": 2.795934034589319
+      },
+      "remarquable": false
+    },
+    "D_62": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 758161,
+      "taux_manquants": 0.137063674612683,
+      "statistiques": {
+        "min": -0.0028221346670395,
+        "max": 11.100952972547145,
+        "moyenne": 0.19066174593062837,
+        "ecart_type": 0.2302574475897438,
+        "q01": 0.003615844408081758,
+        "q50": 0.0944357551446645,
+        "q99": 1.0051020927774637,
+        "asymetrie": 3.376113031016427,
+        "n_distinct_approx": 4737335,
+        "n_zeros": 0,
+        "n_negatifs": 4726,
+        "extremite": 10.080868205836804
+      },
+      "remarquable": false
+    },
+    "D_63": {
+      "type_deduit_csv": "VARCHAR",
+      "type_parquet": "VARCHAR",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": true,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "modalites": [
+        {
+          "modalite": "CO",
+          "n": 4119621,
+          "part": 0.7447631733518023
+        },
+        {
+          "modalite": "CR",
+          "n": 930133,
+          "part": 0.16815352788987917
+        },
+        {
+          "modalite": "CL",
+          "n": 438390,
+          "part": 0.07925406914026717
+        },
+        {
+          "modalite": "XZ",
+          "n": 25786,
+          "part": 0.0046617063045483005
+        },
+        {
+          "modalite": "XM",
+          "n": 10556,
+          "part": 0.0019083600306682642
+        },
+        {
+          "modalite": "XL",
+          "n": 6965,
+          "part": 0.0012591632828348293
+        }
+      ]
+    },
+    "D_64": {
+      "type_deduit_csv": "VARCHAR",
+      "type_parquet": "VARCHAR",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": true,
+      "n_manquants": 217442,
+      "taux_manquants": 0.03931011953283144,
+      "modalites": [
+        {
+          "modalite": "O",
+          "n": 2913244,
+          "part": 0.5266690421735635
+        },
+        {
+          "modalite": "U",
+          "n": 1523448,
+          "part": 0.27541561879514076
+        },
+        {
+          "modalite": "R",
+          "n": 840112,
+          "part": 0.15187913623387425
+        },
+        {
+          "modalite": "-1",
+          "n": 37205,
+          "part": 0.0067260832645900685
+        },
+        {
+          "modalite": null,
+          "n": 217442,
+          "part": 0.03931011953283144
+        }
+      ]
+    },
+    "D_65": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 3.5394041730807405e-09,
+        "max": 385.9016380179954,
+        "moyenne": 0.039763709616914535,
+        "ecart_type": 0.4730980947020963,
+        "q01": 0.00010437569437676819,
+        "q50": 0.0052231462436559,
+        "q99": 1.0096025805653073,
+        "asymetrie": 259.72726686994804,
+        "n_distinct_approx": 5411021,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 381.27064870475976
+      },
+      "remarquable": true
+    },
+    "B_16": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 2016,
+      "taux_manquants": 0.00036446133211701597,
+      "statistiques": {
+        "min": 7.813820201985065e-10,
+        "max": 1.009999996084322,
+        "moyenne": 0.34867635291351273,
+        "ecart_type": 0.40236054934295845,
+        "q01": 0.0002502269037877831,
+        "q50": 0.0917386868892697,
+        "q99": 1.009458586220697,
+        "asymetrie": 0.6939609205962812,
+        "n_distinct_approx": 5625065,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.0005364698564242964
+      },
+      "remarquable": false
+    },
+    "B_17": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 3137598,
+      "taux_manquants": 0.5672287434165104,
+      "statistiques": {
+        "min": 3.774554910407346e-08,
+        "max": 1.0099999913726403,
+        "moyenne": 0.715239522951206,
+        "ecart_type": 0.3866727788890592,
+        "q01": 0.000569814417454778,
+        "q50": 0.9320872215297674,
+        "q99": 1.0096875768691433,
+        "asymetrie": -1.0488532852062746,
+        "n_distinct_approx": 2441802,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.000564628523158071
+      },
+      "remarquable": false
+    },
+    "B_18": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 5.891221735221387e-08,
+        "max": 1.009999998882574,
+        "moyenne": 0.5962383267007988,
+        "ecart_type": 0.3656086867026137,
+        "q01": 0.0035790228558496,
+        "q50": 0.6466325584149547,
+        "q99": 1.0097311461986909,
+        "asymetrie": -0.1513210165599128,
+        "n_distinct_approx": 5652514,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.0035570803465995704
+      },
+      "remarquable": false
+    },
+    "B_19": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 2016,
+      "taux_manquants": 0.00036446133211701597,
+      "statistiques": {
+        "min": 1.573037570201663e-09,
+        "max": 1.0099999902761216,
+        "moyenne": 0.15013505786854986,
+        "ecart_type": 0.28961683446845454,
+        "q01": 0.00013696886147611826,
+        "q50": 0.006907869315614,
+        "q99": 1.0075580233619639,
+        "asymetrie": 1.922744999267876,
+        "n_distinct_approx": 5305989,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.00242397843806091
+      },
+      "remarquable": false
+    },
+    "D_66": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": true,
+      "n_manquants": 4908097,
+      "taux_manquants": 0.8873073267755603,
+      "modalites": [
+        {
+          "modalite": "1.0",
+          "n": 617066,
+          "part": 0.11155590097426517
+        },
+        {
+          "modalite": "0.0",
+          "n": 6288,
+          "part": 0.001136772250174502
+        },
+        {
+          "modalite": null,
+          "n": 4908097,
+          "part": 0.8873073267755603
+        }
+      ]
+    },
+    "B_20": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 2016,
+      "taux_manquants": 0.00036446133211701597,
+      "statistiques": {
+        "min": 1.218623094656479e-09,
+        "max": 1.0099999893849416,
+        "moyenne": 0.2363041394081596,
+        "ecart_type": 0.3737005195076407,
+        "q01": 0.0001616458888444903,
+        "q50": 0.0080743337889618,
+        "q99": 1.0093220141081722,
+        "asymetrie": 1.3058097631745538,
+        "n_distinct_approx": 5610631,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.0006718211476791105
+      },
+      "remarquable": false
+    },
+    "D_68": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": true,
+      "n_manquants": 216503,
+      "taux_manquants": 0.03914036298974718,
+      "modalites": [
+        {
+          "modalite": "6.0",
+          "n": 2782455,
+          "part": 0.5030244324680812
+        },
+        {
+          "modalite": "5.0",
+          "n": 1201706,
+          "part": 0.2172496872881998
+        },
+        {
+          "modalite": "3.0",
+          "n": 484442,
+          "part": 0.08757955191142433
+        },
+        {
+          "modalite": "4.0",
+          "n": 477187,
+          "part": 0.0862679611552195
+        },
+        {
+          "modalite": "2.0",
+          "n": 220111,
+          "part": 0.03979263307222644
+        },
+        {
+          "modalite": "1.0",
+          "n": 133122,
+          "part": 0.024066379689524502
+        },
+        {
+          "modalite": "0.0",
+          "n": 15925,
+          "part": 0.0028789914255771226
+        },
+        {
+          "modalite": null,
+          "n": 216503,
+          "part": 0.03914036298974718
+        }
+      ]
+    },
+    "S_12": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "S",
+      "famille": "Dépenses",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": -0.4041089608718481,
+        "max": 175.33141978722094,
+        "moyenne": 0.2404628018910008,
+        "ecart_type": 0.2507190957301738,
+        "q01": 0.0048062693363737,
+        "q50": 0.1908261860334855,
+        "q99": 1.004854890001964,
+        "asymetrie": 118.6076710014849,
+        "n_distinct_approx": 5311429,
+        "n_zeros": 0,
+        "n_negatifs": 53203,
+        "extremite": 174.3180894356862
+      },
+      "remarquable": true
+    },
+    "R_6": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "R",
+      "famille": "Risque",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 4.650681029172432e-10,
+        "max": 14.44820127050934,
+        "moyenne": 0.05853068710190152,
+        "ecart_type": 0.6415657754122815,
+        "q01": 0.0001033720278842587,
+        "q50": 0.0051868698230892,
+        "q99": 1.0051824972301115,
+        "asymetrie": 18.033238011207512,
+        "n_distinct_approx": 5388583,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 13.375085041761684
+      },
+      "remarquable": false
+    },
+    "S_13": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "S",
+      "famille": "Dépenses",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 3.6556575733204253e-09,
+        "max": 1.0099999697700697,
+        "moyenne": 0.2546721117554839,
+        "ecart_type": 0.2966695337937887,
+        "q01": 0.00019506409379617395,
+        "q50": 0.0097969277211447,
+        "q99": 1.0075147647307086,
+        "asymetrie": 0.8706008449446427,
+        "n_distinct_approx": 5579239,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.0024671462672573165
+      },
+      "remarquable": false
+    },
+    "B_21": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 4.4267525967089935e-09,
+        "max": 288.2942875761814,
+        "moyenne": 0.05315427263309881,
+        "ecart_type": 0.7196354409774068,
+        "q01": 0.00010210230267953093,
+        "q50": 0.0051015782898693,
+        "q99": 1.00168570063773,
+        "asymetrie": 56.651002716541576,
+        "n_distinct_approx": 5701997,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 286.838365118114
+      },
+      "remarquable": true
+    },
+    "D_69": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 194473,
+      "taux_manquants": 0.035157682857535934,
+      "statistiques": {
+        "min": 6.051601151302322e-09,
+        "max": 13000.909349826265,
+        "moyenne": 0.15404075190250494,
+        "ecart_type": 16.009654845413184,
+        "q01": 0.00010276546704763562,
+        "q50": 0.005166079473555751,
+        "q99": 1.0057292265500655,
+        "asymetrie": 714.6623898153756,
+        "n_distinct_approx": 5118968,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 12927.16940502874
+      },
+      "remarquable": true
+    },
+    "B_22": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 2016,
+      "taux_manquants": 0.00036446133211701597,
+      "statistiques": {
+        "min": 2.056147848650269e-09,
+        "max": 3.5077588047431028,
+        "moyenne": 0.10723334798994269,
+        "ecart_type": 0.22326335963297236,
+        "q01": 0.00012304472400618985,
+        "q50": 0.0061602828154754,
+        "q99": 1.003353880057304,
+        "asymetrie": 2.244016732485024,
+        "n_distinct_approx": 5640143,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 2.4963396623009237
+      },
+      "remarquable": false
+    },
+    "D_70": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 94917,
+      "taux_manquants": 0.017159512034003375,
+      "statistiques": {
+        "min": 6.623321358034672e-10,
+        "max": 7.004608268552563,
+        "moyenne": 0.11057377852984687,
+        "ecart_type": 0.22774150332332693,
+        "q01": 0.0001354712329227798,
+        "q50": 0.0067879575374383,
+        "q99": 1.0069903875268649,
+        "asymetrie": 3.6460265312360356,
+        "n_distinct_approx": 5665315,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 5.956784621067239
+      },
+      "remarquable": false
+    },
+    "D_71": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 3.026939331407519e-09,
+        "max": 67.03230804932387,
+        "moyenne": 0.07083231054144586,
+        "ecart_type": 0.3260109275539671,
+        "q01": 0.0014620038077882,
+        "q50": 0.012796500346886,
+        "q99": 1.004872869482487,
+        "asymetrie": 46.85226782250412,
+        "n_distinct_approx": 5937434,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 65.80299001988999
+      },
+      "remarquable": false
+    },
+    "D_72": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 23708,
+      "taux_manquants": 0.004286036340193558,
+      "statistiques": {
+        "min": 3.3814336330983957e-10,
+        "max": 3.009999890648296,
+        "moyenne": 0.037566125926470115,
+        "ecart_type": 0.20291977381451473,
+        "q01": 0.00010419902481926116,
+        "q50": 0.0052502269978092,
+        "q99": 1.0006164242722073,
+        "asymetrie": 9.728344581614452,
+        "n_distinct_approx": 5470647,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 2.008354736374406
+      },
+      "remarquable": false
+    },
+    "S_15": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "S",
+      "famille": "Dépenses",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": -0.2999997869040892,
+        "max": 5.308959433760895,
+        "moyenne": 0.37479119869635075,
+        "ecart_type": 0.19509839321013986,
+        "q01": 0.0028776049626101996,
+        "q50": 0.4018433514853492,
+        "q99": 1.0013644608978771,
+        "asymetrie": 1.584392253298823,
+        "n_distinct_approx": 5467176,
+        "n_zeros": 0,
+        "n_negatifs": 25857,
+        "extremite": 4.314122862266586
+      },
+      "remarquable": false
+    },
+    "B_23": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 4.3529628566130194e-08,
+        "max": 1.6930979992121915,
+        "moyenne": 0.1714804067780756,
+        "ecart_type": 0.2293527442898097,
+        "q01": 0.0013967482193256,
+        "q50": 0.0595123777525009,
+        "q99": 1.0049584877748536,
+        "asymetrie": 1.884514102928122,
+        "n_distinct_approx": 5561912,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.6856972364670967
+      },
+      "remarquable": false
+    },
+    "D_73": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 5475595,
+      "taux_manquants": 0.9899021070601547,
+      "statistiques": {
+        "min": -0.0452614935570035,
+        "max": 3.853646942170173,
+        "moyenne": 0.1564930682005358,
+        "ecart_type": 0.20495164723302478,
+        "q01": 0.004967644128524735,
+        "q50": 0.10308879708722374,
+        "q99": 1.0071381840653253,
+        "asymetrie": 5.9324915342136935,
+        "n_distinct_approx": 55790,
+        "n_zeros": 0,
+        "n_negatifs": 272,
+        "extremite": 2.8403436787159553
+      },
+      "remarquable": false
+    },
+    "P_4": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "P",
+      "famille": "Paiement",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 2.668066003685965e-09,
+        "max": 1.2693903764285452,
+        "moyenne": 0.14392706524385157,
+        "ecart_type": 0.33827212656258043,
+        "q01": 0.00011743724174831271,
+        "q50": 0.0058485017936509,
+        "q99": 1.005475443426439,
+        "asymetrie": 2.026447826880345,
+        "n_distinct_approx": 5496834,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.2625084113107698
+      },
+      "remarquable": false
+    },
+    "D_74": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 21773,
+      "taux_manquants": 0.003936218543741959,
+      "statistiques": {
+        "min": 2.137169229365909e-09,
+        "max": 4.5090854790484896,
+        "moyenne": 0.15349331396289564,
+        "ecart_type": 0.21919068362350386,
+        "q01": 0.00023410254458642283,
+        "q50": 0.07570753854048251,
+        "q99": 1.0031828081062177,
+        "asymetrie": 2.5796782626518366,
+        "n_distinct_approx": 5472834,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 3.495595189964412
+      },
+      "remarquable": false
+    },
+    "D_75": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 1.1208106220905731e-09,
+        "max": 4.275118160424186,
+        "moyenne": 0.17119950303125517,
+        "ecart_type": 0.22421424054035313,
+        "q01": 0.0002683313905715429,
+        "q50": 0.0743696568024662,
+        "q99": 1.0039309036049748,
+        "asymetrie": 2.2847893408988216,
+        "n_distinct_approx": 5724576,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 3.2592500182625295
+      },
+      "remarquable": false
+    },
+    "D_76": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 4908954,
+      "taux_manquants": 0.8874622589985882,
+      "statistiques": {
+        "min": 3.1284823169608346e-07,
+        "max": 15.13261459533479,
+        "moyenne": 0.14050486275711732,
+        "ecart_type": 0.29012729646091917,
+        "q01": 0.0009643915825952265,
+        "q50": 0.0587422913894494,
+        "q99": 1.0037954136938796,
+        "asymetrie": 13.728703279488865,
+        "n_distinct_approx": 611877,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 14.088933100508964
+      },
+      "remarquable": false
+    },
+    "B_24": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 1.820938899665947e-09,
+        "max": 46.60664741632751,
+        "moyenne": 0.03965135152391856,
+        "ecart_type": 0.31721910247167995,
+        "q01": 0.0001039166444299644,
+        "q50": 0.0051748815066984,
+        "q99": 1.0044356587534913,
+        "asymetrie": 22.286260954576814,
+        "n_distinct_approx": 5587867,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 45.40552672547317
+      },
+      "remarquable": false
+    },
+    "R_7": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "R",
+      "famille": "Risque",
+      "categorielle": false,
+      "n_manquants": 1,
+      "taux_manquants": 1.807843909310595e-07,
+      "statistiques": {
+        "min": 8.676290463860426e-10,
+        "max": 449.9888854042718,
+        "moyenne": 0.08806445784162345,
+        "ecart_type": 1.5508730011030436,
+        "q01": 0.00010274962964559153,
+        "q50": 0.005135866644904501,
+        "q99": 1.0051548871070222,
+        "asymetrie": 59.314886021775436,
+        "n_distinct_approx": 5518702,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 446.7268052820506
+      },
+      "remarquable": true
+    },
+    "D_77": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 2513912,
+      "taux_manquants": 0.45447604977428163,
+      "statistiques": {
+        "min": 2.6787140213757614e-08,
+        "max": 10.229169660158522,
+        "moyenne": 0.2565559730718371,
+        "ecart_type": 0.23264493622522373,
+        "q01": 0.004970359200475294,
+        "q50": 0.2058334586674946,
+        "q99": 1.006111307937736,
+        "asymetrie": 3.1429740309475287,
+        "n_distinct_approx": 2986935,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 9.212547308002765
+      },
+      "remarquable": false
+    },
+    "B_25": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 6923,
+      "taux_manquants": 0.001251570338415725,
+      "statistiques": {
+        "min": -11.253577374985708,
+        "max": 15.699758371405638,
+        "moyenne": 0.10387042847615464,
+        "ecart_type": 0.2087053204745325,
+        "q01": 0.00024310829689312447,
+        "q50": 0.01985531209762515,
+        "q99": 1.0050144706257775,
+        "asymetrie": 5.169785665159873,
+        "n_distinct_approx": 5763542,
+        "n_zeros": 0,
+        "n_negatifs": 13073,
+        "extremite": 14.624962903719721
+      },
+      "remarquable": false
+    },
+    "B_26": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 2016,
+      "taux_manquants": 0.00036446133211701597,
+      "statistiques": {
+        "min": 1.691720986629619e-09,
+        "max": 1499.2203098823074,
+        "moyenne": 0.09061996083891859,
+        "ecart_type": 2.588205085859794,
+        "q01": 0.00010436729451175389,
+        "q50": 0.0052374092130029,
+        "q99": 1.0042406558129768,
+        "asymetrie": 210.3452018842067,
+        "n_distinct_approx": 5764293,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 1492.044542516246
+      },
+      "remarquable": true
+    },
+    "D_78": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 274319,
+      "taux_manquants": 0.04959259333581731,
+      "statistiques": {
+        "min": 6.210012193363923e-10,
+        "max": 16.00864434848962,
+        "moyenne": 0.06261216200920923,
+        "ecart_type": 0.2593385417712836,
+        "q01": 0.00010824830882538174,
+        "q50": 0.005395388245090799,
+        "q99": 1.0096983797571417,
+        "asymetrie": 7.727405669433145,
+        "n_distinct_approx": 5287119,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 14.856470464123504
+      },
+      "remarquable": false
+    },
+    "D_79": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 75939,
+      "taux_manquants": 0.013728585862913728,
+      "statistiques": {
+        "min": 1.4380668433844334e-10,
+        "max": 18.00687416215985,
+        "moyenne": 0.069126720122068,
+        "ecart_type": 0.22013194250030346,
+        "q01": 0.00011068645291015505,
+        "q50": 0.005555031171952199,
+        "q99": 1.0068162099505307,
+        "asymetrie": 5.51989888444135,
+        "n_distinct_approx": 5677075,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 16.886822964023896
+      },
+      "remarquable": false
+    },
+    "R_8": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "R",
+      "famille": "Risque",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 1.7380910344311215e-09,
+        "max": 38.00807883554096,
+        "moyenne": 0.03812033588075525,
+        "ecart_type": 0.30364157120425533,
+        "q01": 0.00010202956193858305,
+        "q50": 0.0051058272942564,
+        "q99": 1.007313696182179,
+        "asymetrie": 19.852427235567294,
+        "n_distinct_approx": 5648048,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 36.73583851894516
+      },
+      "remarquable": false
+    },
+    "R_9": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "R",
+      "famille": "Risque",
+      "categorielle": false,
+      "n_manquants": 5218918,
+      "taux_manquants": 0.9434989119491431,
+      "statistiques": {
+        "min": 3.121485060242346e-07,
+        "max": 1.509999456356119,
+        "moyenne": 0.2298895352778147,
+        "ecart_type": 0.18917409490491857,
+        "q01": 0.0012506491025586922,
+        "q50": 0.17274932767382,
+        "q99": 1.009911999333603,
+        "asymetrie": 3.2890078110438066,
+        "n_distinct_approx": 294973,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.49579321831650025
+      },
+      "remarquable": false
+    },
+    "S_16": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "S",
+      "famille": "Dépenses",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 5.083304648323406e-09,
+        "max": 231.75894716058667,
+        "moyenne": 0.05081593126242415,
+        "ecart_type": 0.7724871447472146,
+        "q01": 0.00010269366815466586,
+        "q50": 0.005104234335032,
+        "q99": 1.0056764690951576,
+        "asymetrie": 73.46349854912133,
+        "n_distinct_approx": 5531654,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 229.47423285129463
+      },
+      "remarquable": true
+    },
+    "D_80": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 21773,
+      "taux_manquants": 0.003936218543741959,
+      "statistiques": {
+        "min": 1.890424892181386e-09,
+        "max": 8.009780011849728,
+        "moyenne": 0.11200907903598682,
+        "ecart_type": 0.2147461054604748,
+        "q01": 0.00014492692581651438,
+        "q50": 0.0072475000281300005,
+        "q99": 1.0038186509040026,
+        "asymetrie": 3.6811226948407025,
+        "n_distinct_approx": 5367885,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 6.98031760080031
+      },
+      "remarquable": false
+    },
+    "R_10": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "R",
+      "famille": "Risque",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 2.2332498161858896e-09,
+        "max": 21.003672412683155,
+        "moyenne": 0.06477524339438574,
+        "ecart_type": 0.3056936740125931,
+        "q01": 0.00010455204337122104,
+        "q50": 0.0052472572826342,
+        "q99": 1.009775552179995,
+        "asymetrie": 7.453464310047253,
+        "n_distinct_approx": 5501041,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 19.802387963799774
+      },
+      "remarquable": false
+    },
+    "R_11": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "R",
+      "famille": "Risque",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 8.363790371390679e-10,
+        "max": 12.502596050582229,
+        "moyenne": 0.05083078859720536,
+        "ecart_type": 0.1756224289847529,
+        "q01": 0.00010916208621897128,
+        "q50": 0.0054136016361079,
+        "q99": 1.0020382662854432,
+        "asymetrie": 5.269068922677498,
+        "n_distinct_approx": 5555325,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 11.478414726247943
+      },
+      "remarquable": false
+    },
+    "B_27": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 2016,
+      "taux_manquants": 0.00036446133211701597,
+      "statistiques": {
+        "min": 1.0441590292398215e-09,
+        "max": 1.0053700909808778,
+        "moyenne": 0.005008230336271496,
+        "ecart_type": 0.0030119752242416583,
+        "q01": 0.00010120813779548953,
+        "q50": 0.0050045341528398,
+        "q99": 0.009904918397419268,
+        "asymetrie": 15.891488578041601,
+        "n_distinct_approx": 5676425,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 101.53963613992606
+      },
+      "remarquable": false
+    },
+    "D_81": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 25687,
+      "taux_manquants": 0.004643808649846125,
+      "statistiques": {
+        "min": 5.759928967119521e-10,
+        "max": 8.00999272648431,
+        "moyenne": 0.05491774690975543,
+        "ecart_type": 0.3399970047069616,
+        "q01": 0.00010393722922713833,
+        "q50": 0.0051687109414764,
+        "q99": 1.0095589537583642,
+        "asymetrie": 10.70010320789019,
+        "n_distinct_approx": 5379281,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 6.934864514117637
+      },
+      "remarquable": false
+    },
+    "D_82": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 4058614,
+      "taux_manquants": 0.7337340600142711,
+      "statistiques": {
+        "min": 3.8131993883583353e-08,
+        "max": 3.008526474547693,
+        "moyenne": 0.457710982748892,
+        "ecart_type": 0.18999558541871842,
+        "q01": 0.0008161631472742661,
+        "q50": 0.5044333534869772,
+        "q99": 1.0064357146025313,
+        "asymetrie": -0.6942427878283159,
+        "n_distinct_approx": 1367905,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 1.9909027793342786
+      },
+      "remarquable": false
+    },
+    "S_17": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "S",
+      "famille": "Dépenses",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 1.0198057098786962e-09,
+        "max": 4.049070266700224,
+        "moyenne": 0.03972029632727724,
+        "ecart_type": 0.241022694643995,
+        "q01": 0.0001075494265966004,
+        "q50": 0.0053673023405736,
+        "q99": 1.0049570027815038,
+        "asymetrie": 10.899518849370965,
+        "n_distinct_approx": 5551600,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 3.0294222221600355
+      },
+      "remarquable": false
+    },
+    "R_12": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "R",
+      "famille": "Risque",
+      "categorielle": false,
+      "n_manquants": 56,
+      "taux_manquants": 1.0123925892139332e-05,
+      "statistiques": {
+        "min": -0.0917934736522874,
+        "max": 1.0099999997931357,
+        "moyenne": 0.9792204285595459,
+        "ecart_type": 0.15374445955120042,
+        "q01": 0.004518936770949685,
+        "q50": 1.004859357176436,
+        "q99": 1.00989703563734,
+        "asymetrie": -5.890848617549035,
+        "n_distinct_approx": 5459663,
+        "n_zeros": 0,
+        "n_negatifs": 53363,
+        "extremite": 0.09579720359119989
+      },
+      "remarquable": false
+    },
+    "B_28": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": -2.1602069973983548e-05,
+        "max": 25.533371939885043,
+        "moyenne": 0.15452784767513733,
+        "ecart_type": 0.22750203549953368,
+        "q01": 0.0020156256839754,
+        "q50": 0.0770629932079802,
+        "q99": 1.005026645882961,
+        "asymetrie": 8.025533580146432,
+        "n_distinct_approx": 5246925,
+        "n_zeros": 0,
+        "n_negatifs": 24,
+        "extremite": 24.454711663223744
+      },
+      "remarquable": false
+    },
+    "R_13": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "R",
+      "famille": "Risque",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 2.894742647807646e-09,
+        "max": 1.0053213737518945,
+        "moyenne": 0.005479773343460964,
+        "ecart_type": 0.00727953288697437,
+        "q01": 0.00010041794870678468,
+        "q50": 0.0050436452015138,
+        "q99": 0.0099909082263642,
+        "asymetrie": 21.949420650202274,
+        "n_distinct_approx": 5440388,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 100.63509872447663
+      },
+      "remarquable": false
+    },
+    "D_83": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 194473,
+      "taux_manquants": 0.035157682857535934,
+      "statistiques": {
+        "min": 5.042657013065721e-09,
+        "max": 38.00753095660378,
+        "moyenne": 0.04093296743922169,
+        "ecart_type": 0.3059533729677517,
+        "q01": 0.00010211558548794912,
+        "q50": 0.00512153599427765,
+        "q99": 1.0080331053778806,
+        "asymetrie": 22.08419516894737,
+        "n_distinct_approx": 5104840,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 36.7083641895432
+      },
+      "remarquable": false
+    },
+    "R_14": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "R",
+      "famille": "Risque",
+      "categorielle": false,
+      "n_manquants": 1,
+      "taux_manquants": 1.807843909310595e-07,
+      "statistiques": {
+        "min": 6.702420429771648e-10,
+        "max": 4837.304861010084,
+        "moyenne": 0.24143797067778727,
+        "ecart_type": 8.35645163654114,
+        "q01": 0.00010107322865474368,
+        "q50": 0.0050699848250066,
+        "q99": 1.0056073347393981,
+        "asymetrie": 135.1334681372376,
+        "n_distinct_approx": 5241456,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 4809.815153621171
+      },
+      "remarquable": true
+    },
+    "R_15": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "R",
+      "famille": "Risque",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 3.588444008606473e-10,
+        "max": 1.0099999633226306,
+        "moyenne": 0.02028240780626832,
+        "ecart_type": 0.12270990590794631,
+        "q01": 0.00010156470361266434,
+        "q50": 0.0050785737306951,
+        "q99": 1.0034948585658867,
+        "asymetrie": 7.8960323942210575,
+        "n_distinct_approx": 5648765,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.006483105674051695
+      },
+      "remarquable": false
+    },
+    "D_84": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 29563,
+      "taux_manquants": 0.005344528949094912,
+      "statistiques": {
+        "min": 1.1903791830025767e-09,
+        "max": 29.005588414149454,
+        "moyenne": 0.04474850529821294,
+        "ecart_type": 0.2850661673423664,
+        "q01": 0.00010373324039739056,
+        "q50": 0.005206744403633799,
+        "q99": 1.0068345608972809,
+        "asymetrie": 14.557808561085066,
+        "n_distinct_approx": 5647938,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 27.811559042468083
+      },
+      "remarquable": false
+    },
+    "R_16": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "R",
+      "famille": "Risque",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 5.660560054021601e-10,
+        "max": 18.50013083799228,
+        "moyenne": 0.05853864686091263,
+        "ecart_type": 0.23924742497223292,
+        "q01": 0.00010780511770297985,
+        "q50": 0.0054104779895432,
+        "q99": 1.0068600323091825,
+        "asymetrie": 9.448494162187817,
+        "n_distinct_approx": 5591447,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 17.37594448088165
+      },
+      "remarquable": false
+    },
+    "B_29": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 5150035,
+      "taux_manquants": 0.931045940748639,
+      "statistiques": {
+        "min": 2.146359344257221e-08,
+        "max": 12.023967787593664,
+        "moyenne": 0.0329984863012841,
+        "ecart_type": 0.27651339308298645,
+        "q01": 0.00010423693564385368,
+        "q50": 0.0050880615719609,
+        "q99": 1.0044650483074775,
+        "asymetrie": 12.730666534210904,
+        "n_distinct_approx": 357022,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 10.971657410880955
+      },
+      "remarquable": false
+    },
+    "B_30": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": true,
+      "n_manquants": 2016,
+      "taux_manquants": 0.00036446133211701597,
+      "modalites": [
+        {
+          "modalite": "0.0",
+          "n": 4710663,
+          "part": 0.8516143413364775
+        },
+        {
+          "modalite": "1.0",
+          "n": 763955,
+          "part": 0.13811113937373756
+        },
+        {
+          "modalite": "2.0",
+          "n": 54817,
+          "part": 0.00991005795766789
+        },
+        {
+          "modalite": null,
+          "n": 2016,
+          "part": 0.00036446133211701597
+        }
+      ]
+    },
+    "S_18": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "S",
+      "famille": "Dépenses",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 4.075928594637901e-11,
+        "max": 1.0099999449287145,
+        "moyenne": 0.03146583737503337,
+        "ecart_type": 0.16054563224124263,
+        "q01": 0.00010233771926799585,
+        "q50": 0.005134277053367,
+        "q99": 1.0062518512173688,
+        "asymetrie": 5.897256587622418,
+        "n_distinct_approx": 5950297,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.003725185632018627
+      },
+      "remarquable": false
+    },
+    "D_86": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 7.226233278423422e-11,
+        "max": 1.009999972996415,
+        "moyenne": 0.037497424681016606,
+        "ecart_type": 0.17734086584229228,
+        "q01": 0.0001039150144148171,
+        "q50": 0.0051677994970635,
+        "q99": 1.0069126044052839,
+        "asymetrie": 5.2709413011091595,
+        "n_distinct_approx": 5067052,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.0030664898144642837
+      },
+      "remarquable": false
+    },
+    "D_87": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 5527586,
+      "taux_manquants": 0.9993012683290514,
+      "statistiques": {
+        "min": 1.0,
+        "max": 1.0,
+        "moyenne": 1.0,
+        "ecart_type": 0.0,
+        "q01": 1.0,
+        "q50": 1.0,
+        "q99": 1.0,
+        "asymetrie": null,
+        "n_distinct_approx": 1,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.0
+      },
+      "remarquable": false
+    },
+    "R_17": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "R",
+      "famille": "Risque",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 1.0661143834411746e-09,
+        "max": 1.0015279405762851,
+        "moyenne": 0.005318529308114545,
+        "ecart_type": 0.006380480098806248,
+        "q01": 0.00010118691635287836,
+        "q50": 0.0050305520265077,
+        "q99": 0.0099623201245032,
+        "asymetrie": 26.05479140865183,
+        "n_distinct_approx": 5520345,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 100.55290801996706
+      },
+      "remarquable": false
+    },
+    "R_18": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "R",
+      "famille": "Risque",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 2.1702871244588806e-09,
+        "max": 1.000777320630167,
+        "moyenne": 0.005008653621692512,
+        "ecart_type": 0.003240294572790819,
+        "q01": 0.0001002399658479286,
+        "q50": 0.0049996551387535,
+        "q99": 0.00990113575222095,
+        "asymetrie": 24.529492084507208,
+        "n_distinct_approx": 5481081,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 101.10057350631575
+      },
+      "remarquable": false
+    },
+    "D_88": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 5525447,
+      "taux_manquants": 0.99891457051685,
+      "statistiques": {
+        "min": -3.196266383615005e-05,
+        "max": 2.669250093434481,
+        "moyenne": 0.17230386373086445,
+        "ecart_type": 0.21806306852254081,
+        "q01": 0.0029299183255637,
+        "q50": 0.085616062113196,
+        "q99": 1.003879397113949,
+        "asymetrie": 2.629743702039114,
+        "n_distinct_approx": 5972,
+        "n_zeros": 0,
+        "n_negatifs": 1,
+        "extremite": 1.6637909620937168
+      },
+      "remarquable": false
+    },
+    "B_31": {
+      "type_deduit_csv": "BIGINT",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 0.0,
+        "max": 1.0,
+        "moyenne": 0.9969434783025286,
+        "ecart_type": 0.05520126740815723,
+        "q01": 1.0,
+        "q50": 1.0,
+        "q99": 1.0,
+        "asymetrie": -18.00479160405681,
+        "n_distinct_approx": 2,
+        "n_zeros": 16907,
+        "n_negatifs": 0,
+        "extremite": null
+      },
+      "remarquable": false
+    },
+    "S_19": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "S",
+      "famille": "Dépenses",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 3.1563902669340396e-09,
+        "max": 1.0047294856148157,
+        "moyenne": 0.005025946078438512,
+        "ecart_type": 0.003069175212312632,
+        "q01": 9.958809737294072e-05,
+        "q50": 0.0050076365303309,
+        "q99": 0.009916295517873399,
+        "asymetrie": 9.843061204773335,
+        "n_distinct_approx": 5473514,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 101.33878371677358
+      },
+      "remarquable": false
+    },
+    "R_19": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "R",
+      "famille": "Risque",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 1.954925309410882e-09,
+        "max": 1.0099998779247248,
+        "moyenne": 0.02269556771508282,
+        "ecart_type": 0.13187068287599582,
+        "q01": 0.00010133878787589979,
+        "q50": 0.0050920672108618,
+        "q99": 1.00437503453609,
+        "asymetrie": 7.311520365301151,
+        "n_distinct_approx": 5371003,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.00560090681698489
+      },
+      "remarquable": false
+    },
+    "B_32": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 2.0981418269450103e-09,
+        "max": 1.0099999980877084,
+        "moyenne": 0.02741511963921641,
+        "ecart_type": 0.14805676784304295,
+        "q01": 0.00010231840909338098,
+        "q50": 0.005114075633879,
+        "q99": 1.0055213602726503,
+        "asymetrie": 6.448867203600293,
+        "n_distinct_approx": 5822366,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.0044544987001209685
+      },
+      "remarquable": false
+    },
+    "S_20": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "S",
+      "famille": "Dépenses",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 6.887991221837809e-10,
+        "max": 1.0099995775256172,
+        "moyenne": 0.017487393548474707,
+        "ecart_type": 0.11108836628191994,
+        "q01": 0.0001008678505441968,
+        "q50": 0.0050618841695225,
+        "q99": 1.0020000014076715,
+        "asymetrie": 8.771164668561482,
+        "n_distinct_approx": 5192961,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.007984412651944403
+      },
+      "remarquable": false
+    },
+    "R_20": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "R",
+      "famille": "Risque",
+      "categorielle": false,
+      "n_manquants": 75,
+      "taux_manquants": 1.3558829319829462e-05,
+      "statistiques": {
+        "min": 4.972086038446122e-09,
+        "max": 45.006028224504064,
+        "moyenne": 0.03694555644737149,
+        "ecart_type": 0.37806431576625077,
+        "q01": 0.00010159075906737702,
+        "q50": 0.00507556669313585,
+        "q99": 1.0060008114035495,
+        "asymetrie": 25.621508591701414,
+        "n_distinct_approx": 5653644,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 43.741983799241424
+      },
+      "remarquable": false
+    },
+    "R_21": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "R",
+      "famille": "Risque",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 3.6468720598925587e-09,
+        "max": 1.0099999400231243,
+        "moyenne": 0.021609733536810668,
+        "ecart_type": 0.12784683589602813,
+        "q01": 0.00010152474330391626,
+        "q50": 0.0050809653209104,
+        "q99": 1.0039629645920556,
+        "asymetrie": 7.558036220100377,
+        "n_distinct_approx": 5524367,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.006013753682956789
+      },
+      "remarquable": false
+    },
+    "B_33": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 2016,
+      "taux_manquants": 0.00036446133211701597,
+      "statistiques": {
+        "min": 2.1471889044555326e-10,
+        "max": 1.0099999926973888,
+        "moyenne": 0.6121952111403177,
+        "ecart_type": 0.48838364743367857,
+        "q01": 0.0002549104911490119,
+        "q50": 1.001766537325897,
+        "q99": 1.0098361968863134,
+        "asymetrie": -0.4389601952795123,
+        "n_distinct_approx": 5442852,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.0002524910870132214
+      },
+      "remarquable": false
+    },
+    "D_89": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 29563,
+      "taux_manquants": 0.005344528949094912,
+      "statistiques": {
+        "min": 2.0142997048111512e-10,
+        "max": 1.0099964484531143,
+        "moyenne": 0.006448085366997204,
+        "ecart_type": 0.019027079563779442,
+        "q01": 0.00010075045328867535,
+        "q50": 0.00504875785325485,
+        "q99": 0.009989645807245113,
+        "asymetrie": 21.151241221275694,
+        "n_distinct_approx": 5531160,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 101.12421730155913
+      },
+      "remarquable": false
+    },
+    "R_22": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "R",
+      "famille": "Risque",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 9.57614627594694e-10,
+        "max": 1.0099998432591013,
+        "moyenne": 0.00860404090421293,
+        "ecart_type": 0.06000690519257523,
+        "q01": 0.00010071451578994251,
+        "q50": 0.0050158610160401,
+        "q99": 0.009935512099736199,
+        "asymetrie": 16.506160139474986,
+        "n_distinct_approx": 5497958,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 101.68631561790464
+      },
+      "remarquable": false
+    },
+    "R_23": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "R",
+      "famille": "Risque",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 8.443200483210233e-10,
+        "max": 1.0099853149541451,
+        "moyenne": 0.005296266308697006,
+        "ecart_type": 0.017437413323158436,
+        "q01": 0.00010055160207672609,
+        "q50": 0.0050029148522955,
+        "q99": 0.00990330904693005,
+        "asymetrie": 55.74974020199295,
+        "n_distinct_approx": 5841704,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 102.02047857792111
+      },
+      "remarquable": false
+    },
+    "D_91": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 157216,
+      "taux_manquants": 0.028422198804617452,
+      "statistiques": {
+        "min": 1.1176824277203679e-09,
+        "max": 3.0097374296653863,
+        "moyenne": 0.062207011704618856,
+        "ecart_type": 0.1864339599476847,
+        "q01": 0.00011034458053219969,
+        "q50": 0.0055459798637705,
+        "q99": 1.003383025628897,
+        "asymetrie": 3.765048352593758,
+        "n_distinct_approx": 5234395,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 1.9998096648460113
+      },
+      "remarquable": false
+    },
+    "D_92": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 2.0883781381986204e-09,
+        "max": 2.009999865039541,
+        "moyenne": 0.09101932322582199,
+        "ecart_type": 0.29362082451395327,
+        "q01": 0.00010947353111897762,
+        "q50": 0.0054479580285388,
+        "q99": 1.0092078502259776,
+        "asymetrie": 3.393017022890125,
+        "n_distinct_approx": 5526121,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.991768531123297
+      },
+      "remarquable": false
+    },
+    "D_93": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 6.382818610317642e-09,
+        "max": 1.0099999683795924,
+        "moyenne": 0.015106172891300796,
+        "ecart_type": 0.100058793515485,
+        "q01": 0.00010095818683834355,
+        "q50": 0.0050525748370173,
+        "q99": 1.0001046970751322,
+        "asymetrie": 9.784013376364609,
+        "n_distinct_approx": 5112589,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.009895234307284501
+      },
+      "remarquable": false
+    },
+    "D_94": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 9.098536091212139e-10,
+        "max": 1.009999863410338,
+        "moyenne": 0.02227298459210586,
+        "ecart_type": 0.13031366253969906,
+        "q01": 0.00010152019715485018,
+        "q50": 0.0050903118794031,
+        "q99": 1.0041921466808033,
+        "asymetrie": 7.405006159733745,
+        "n_distinct_approx": 5744569,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.005784056315587273
+      },
+      "remarquable": false
+    },
+    "R_24": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "R",
+      "famille": "Risque",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 6.57026173467301e-10,
+        "max": 1.0099999468648522,
+        "moyenne": 0.018917817199123773,
+        "ecart_type": 0.11718766106165862,
+        "q01": 0.00010108713536029711,
+        "q50": 0.0050697863609999,
+        "q99": 1.00282250376577,
+        "asymetrie": 8.290840133437761,
+        "n_distinct_approx": 5724008,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.00715796329872108
+      },
+      "remarquable": false
+    },
+    "R_25": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "R",
+      "famille": "Risque",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 4.6405618236988746e-11,
+        "max": 1.009999694512149,
+        "moyenne": 0.008205672288523487,
+        "ecart_type": 0.05660053529257639,
+        "q01": 0.00010046223880090744,
+        "q50": 0.0050158658623814,
+        "q99": 0.009932281278615548,
+        "asymetrie": 17.50843231613626,
+        "n_distinct_approx": 5604078,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 101.71743491043622
+      },
+      "remarquable": false
+    },
+    "D_96": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 2.6778247841363624e-10,
+        "max": 1.0099997759615107,
+        "moyenne": 0.03571873809683998,
+        "ecart_type": 0.1725805663915222,
+        "q01": 0.00010273379160879504,
+        "q50": 0.0051566189827642,
+        "q99": 1.0067398301060553,
+        "asymetrie": 5.436801655901718,
+        "n_distinct_approx": 5630244,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.0032384519380329845
+      },
+      "remarquable": false
+    },
+    "S_22": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "S",
+      "famille": "Dépenses",
+      "categorielle": false,
+      "n_manquants": 19024,
+      "taux_manquants": 0.003439242253072476,
+      "statistiques": {
+        "min": -91.99815644228173,
+        "max": 1.032726655571362,
+        "moyenne": 0.7791036903294426,
+        "ecart_type": 0.7187471280809962,
+        "q01": 0.00923555390795336,
+        "q50": 0.942213478152848,
+        "q99": 1.0053942233008257,
+        "asymetrie": -70.34739923267963,
+        "n_distinct_approx": 5255815,
+        "n_zeros": 0,
+        "n_negatifs": 2931,
+        "extremite": 92.36218568701041
+      },
+      "remarquable": false
+    },
+    "S_23": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "S",
+      "famille": "Dépenses",
+      "categorielle": false,
+      "n_manquants": 445,
+      "taux_manquants": 8.044905396432147e-05,
+      "statistiques": {
+        "min": -206.0854662877428,
+        "max": 885.3349224399432,
+        "moyenne": 0.1796774202874839,
+        "ecart_type": 0.8519580359356641,
+        "q01": 0.004983941387804029,
+        "q50": 0.1362230950961539,
+        "q99": 1.0051123823438204,
+        "asymetrie": 571.8073699453565,
+        "n_distinct_approx": 5678010,
+        "n_zeros": 0,
+        "n_negatifs": 54261,
+        "extremite": 884.2162404783472
+      },
+      "remarquable": true
+    },
+    "S_24": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "S",
+      "famille": "Dépenses",
+      "categorielle": false,
+      "n_manquants": 18593,
+      "taux_manquants": 0.003361324180581189,
+      "statistiques": {
+        "min": -90.48382192636736,
+        "max": 1.05563794214751,
+        "moyenne": 0.7349202552095747,
+        "ecart_type": 0.8356726762617446,
+        "q01": 0.0051407242206939945,
+        "q50": 0.9493248889413279,
+        "q99": 1.0054934959479231,
+        "asymetrie": -63.124039941260534,
+        "n_distinct_approx": 5412183,
+        "n_zeros": 0,
+        "n_negatifs": 3162,
+        "extremite": 90.45705196012801
+      },
+      "remarquable": false
+    },
+    "S_25": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "S",
+      "famille": "Dépenses",
+      "categorielle": false,
+      "n_manquants": 12847,
+      "taux_manquants": 0.0023225370702913213,
+      "statistiques": {
+        "min": -2.453450577334403,
+        "max": 4.052047833364775,
+        "moyenne": 0.9250379108080834,
+        "ecart_type": 0.2068054854110105,
+        "q01": 0.0073063618070982675,
+        "q50": 0.9736766375053154,
+        "q99": 1.0051184020023667,
+        "asymetrie": -6.106594779877684,
+        "n_distinct_approx": 5541867,
+        "n_zeros": 0,
+        "n_negatifs": 53790,
+        "extremite": 3.0536106086334005
+      },
+      "remarquable": false
+    },
+    "S_26": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "S",
+      "famille": "Dépenses",
+      "categorielle": false,
+      "n_manquants": 634,
+      "taux_manquants": 0.00011461730385029172,
+      "statistiques": {
+        "min": 5.137101491969887e-09,
+        "max": 136.6659908858774,
+        "moyenne": 0.06683992832796669,
+        "ecart_type": 0.46380808351595326,
+        "q01": 0.0001386301591026352,
+        "q50": 0.0067547304070825,
+        "q99": 1.0053150368823829,
+        "asymetrie": 78.94118259648471,
+        "n_distinct_approx": 5561370,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 134.96205734795134
+      },
+      "remarquable": true
+    },
+    "D_102": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 40655,
+      "taux_manquants": 0.007349789413302224,
+      "statistiques": {
+        "min": 9.620586682856923e-10,
+        "max": 1.089998124936563,
+        "moyenne": 0.18983651174070598,
+        "ecart_type": 0.27480474494073337,
+        "q01": 0.0001781502202036036,
+        "q50": 0.00889850818141235,
+        "q99": 1.0046276069964353,
+        "asymetrie": 1.4139835103025704,
+        "n_distinct_approx": 5459456,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.08499234816067626
+      },
+      "remarquable": false
+    },
+    "D_103": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 101548,
+      "taux_manquants": 0.01835829333026723,
+      "statistiques": {
+        "min": 1.025805731469376e-09,
+        "max": 1.0099999979183536,
+        "moyenne": 0.46726209476728275,
+        "ecart_type": 0.49858227082838014,
+        "q01": 0.00018639903036125405,
+        "q50": 0.009296490463283,
+        "q99": 1.009784192678602,
+        "asymetrie": 0.15137167555179662,
+        "n_distinct_approx": 5561178,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.0002137536760770801
+      },
+      "remarquable": false
+    },
+    "D_104": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 101548,
+      "taux_manquants": 0.01835829333026723,
+      "statistiques": {
+        "min": 2.869107660341541e-09,
+        "max": 1.302976101367775,
+        "moyenne": 0.45062913943029276,
+        "ecart_type": 0.4807409494578509,
+        "q01": 0.00018655642639267203,
+        "q50": 0.0093020538884744,
+        "q99": 1.0052119659649603,
+        "asymetrie": 0.15268064302293016,
+        "n_distinct_approx": 5269266,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.29627523103075143
+      },
+      "remarquable": false
+    },
+    "D_105": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 3021431,
+      "taux_manquants": 0.546227563075222,
+      "statistiques": {
+        "min": -0.0264048177627183,
+        "max": 5.631732239390759,
+        "moyenne": 0.3701220773132872,
+        "ecart_type": 0.2505208234225456,
+        "q01": 0.005113829277446144,
+        "q50": 0.33384612767659844,
+        "q99": 1.005347793113256,
+        "asymetrie": 0.9350672808318553,
+        "n_distinct_approx": 2549001,
+        "n_zeros": 0,
+        "n_negatifs": 13721,
+        "extremite": 4.6253022928112975
+      },
+      "remarquable": false
+    },
+    "D_106": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 4990102,
+      "taux_manquants": 0.9021325507538619,
+      "statistiques": {
+        "min": 7.532992289949193e-08,
+        "max": 626.829194745863,
+        "moyenne": 0.20524207957574422,
+        "ecart_type": 1.257594499214822,
+        "q01": 0.0006310618925194136,
+        "q50": 0.1363443728522823,
+        "q99": 1.0086136840052662,
+        "asymetrie": 333.4926376006645,
+        "n_distinct_approx": 502905,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 620.86445473646
+      },
+      "remarquable": true
+    },
+    "D_107": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 101548,
+      "taux_manquants": 0.01835829333026723,
+      "statistiques": {
+        "min": 6.403922221398517e-09,
+        "max": 7.009004013330228,
+        "moyenne": 0.20689644250830558,
+        "ecart_type": 0.25725456882349945,
+        "q01": 0.00018606394160412958,
+        "q50": 0.0092996021552652,
+        "q99": 1.0064935677200764,
+        "asymetrie": 1.476683093526637,
+        "n_distinct_approx": 5489617,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 5.964886898956821
+      },
+      "remarquable": false
+    },
+    "B_36": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 1.160855576110009e-09,
+        "max": 1.0023400294860374,
+        "moyenne": 0.006359806051266746,
+        "ecart_type": 0.021239295725377326,
+        "q01": 9.97966533181699e-05,
+        "q50": 0.0050286433352938,
+        "q99": 0.00995496744547475,
+        "asymetrie": 17.547073743391913,
+        "n_distinct_approx": 5359222,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 100.69689130404221
+      },
+      "remarquable": false
+    },
+    "B_37": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 56,
+      "taux_manquants": 1.0123925892139332e-05,
+      "statistiques": {
+        "min": -7.604273054959358,
+        "max": 1.3278119274068874,
+        "moyenne": 0.1231896083138149,
+        "ecart_type": 0.21177701392246412,
+        "q01": 0.00045574704454522233,
+        "q50": 0.0311408868783964,
+        "q99": 1.0051865296759002,
+        "asymetrie": 2.685726947196679,
+        "n_distinct_approx": 5644327,
+        "n_zeros": 0,
+        "n_negatifs": 19862,
+        "extremite": 7.5689218778461065
+      },
+      "remarquable": false
+    },
+    "R_26": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "R",
+      "famille": "Risque",
+      "categorielle": false,
+      "n_manquants": 4922146,
+      "taux_manquants": 0.8898471666837507,
+      "statistiques": {
+        "min": 2.9707001384382542e-08,
+        "max": 9.509053396045594,
+        "moyenne": 0.08464977717689683,
+        "ecart_type": 0.24432950231809594,
+        "q01": 0.00020738186951140352,
+        "q50": 0.0368506121934403,
+        "q99": 1.0001410391907384,
+        "asymetrie": 11.631401238874165,
+        "n_distinct_approx": 628739,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 8.509476898347248
+      },
+      "remarquable": false
+    },
+    "R_27": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "R",
+      "famille": "Risque",
+      "categorielle": false,
+      "n_manquants": 128703,
+      "taux_manquants": 0.023267493466000152,
+      "statistiques": {
+        "min": -0.0257109932455966,
+        "max": 1.0099999997379483,
+        "moyenne": 0.893694081255056,
+        "ecart_type": 0.31230733959872653,
+        "q01": 0.004323993911329835,
+        "q50": 1.0043649266095696,
+        "q99": 1.0098873272907363,
+        "asymetrie": -2.4493192989015067,
+        "n_distinct_approx": 5308349,
+        "n_zeros": 0,
+        "n_negatifs": 21290,
+        "extremite": 0.02986881697047123
+      },
+      "remarquable": false
+    },
+    "B_38": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": true,
+      "n_manquants": 2016,
+      "taux_manquants": 0.00036446133211701597,
+      "modalites": [
+        {
+          "modalite": "2.0",
+          "n": 1953232,
+          "part": 0.3531138574670552
+        },
+        {
+          "modalite": "3.0",
+          "n": 1255315,
+          "part": 0.22694135770162296
+        },
+        {
+          "modalite": "1.0",
+          "n": 1160047,
+          "part": 0.20971839034640277
+        },
+        {
+          "modalite": "5.0",
+          "n": 444856,
+          "part": 0.0804230210120274
+        },
+        {
+          "modalite": "4.0",
+          "n": 294917,
+          "part": 0.053316390220215275
+        },
+        {
+          "modalite": "7.0",
+          "n": 259028,
+          "part": 0.04682821921409048
+        },
+        {
+          "modalite": "6.0",
+          "n": 162040,
+          "part": 0.02929430270646888
+        },
+        {
+          "modalite": null,
+          "n": 2016,
+          "part": 0.00036446133211701597
+        }
+      ]
+    },
+    "D_108": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 5502513,
+      "taux_manquants": 0.994768461295237,
+      "statistiques": {
+        "min": 3.917639360595526e-07,
+        "max": 9.008855929641069,
+        "moyenne": 0.07148190218148918,
+        "ecart_type": 0.32173101963870837,
+        "q01": 0.0001121927368235263,
+        "q50": 0.00535045177815245,
+        "q99": 1.009619630165964,
+        "asymetrie": 7.816945977246862,
+        "n_distinct_approx": 28225,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 7.9239003130539984
+      },
+      "remarquable": false
+    },
+    "D_109": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 1597,
+      "taux_manquants": 0.000288712672316902,
+      "statistiques": {
+        "min": 3.1195673266815046e-10,
+        "max": 1.0099995090554998,
+        "moyenne": 0.006660048741831556,
+        "ecart_type": 0.040806460770013486,
+        "q01": 9.952170401438139e-05,
+        "q50": 0.0050098127175335,
+        "q99": 0.009916390331062107,
+        "asymetrie": 24.302708071425037,
+        "n_distinct_approx": 5516355,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 101.87394338444942
+      },
+      "remarquable": false
+    },
+    "D_110": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 5500117,
+      "taux_manquants": 0.9943353018945662,
+      "statistiques": {
+        "min": -0.0237499422707655,
+        "max": 1.0099996563514988,
+        "moyenne": 0.7392625718592231,
+        "ecart_type": 0.3082941202208973,
+        "q01": 0.005638410485157372,
+        "q50": 0.8788453479460475,
+        "q99": 1.0097421774760813,
+        "asymetrie": -0.8315851472762745,
+        "n_distinct_approx": 30251,
+        "n_zeros": 0,
+        "n_negatifs": 243,
+        "extremite": 0.029268242707617007
+      },
+      "remarquable": false
+    },
+    "D_111": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 5500117,
+      "taux_manquants": 0.9943353018945662,
+      "statistiques": {
+        "min": 3.091679908044931e-06,
+        "max": 1.0099995086638465,
+        "moyenne": 0.8745450853233259,
+        "ecart_type": 0.2694919084266672,
+        "q01": 0.00206555004585523,
+        "q50": 1.0036826828940955,
+        "q99": 1.0098748199437724,
+        "asymetrie": -1.9713006576775263,
+        "n_distinct_approx": 31537,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.0020464768756851136
+      },
+      "remarquable": false
+    },
+    "B_39": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 5497819,
+      "taux_manquants": 0.9939198593642066,
+      "statistiques": {
+        "min": -0.9793140255532508,
+        "max": 2.0608986049342155,
+        "moyenne": 0.2554725803849775,
+        "ecart_type": 0.297894584568218,
+        "q01": 0.0004401419505862548,
+        "q50": 0.14922533529109736,
+        "q99": 1.00917717303485,
+        "asymetrie": 1.6677831995244912,
+        "n_distinct_approx": 33059,
+        "n_zeros": 0,
+        "n_negatifs": 217,
+        "extremite": 1.0426120975938584
+      },
+      "remarquable": false
+    },
+    "D_112": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 2650,
+      "taux_manquants": 0.00047907863596730765,
+      "statistiques": {
+        "min": 4.3446399642377296e-08,
+        "max": 1.009999999415333,
+        "moyenne": 0.8410442449380195,
+        "ecart_type": 0.3694077250572877,
+        "q01": 0.0017714298212623,
+        "q50": 1.0040132126371282,
+        "q99": 1.009880421392671,
+        "asymetrie": -1.8090886011727758,
+        "n_distinct_approx": 5449960,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.001757137759580416
+      },
+      "remarquable": false
+    },
+    "B_40": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 53,
+      "taux_manquants": 9.581572719346154e-06,
+      "statistiques": {
+        "min": 1.2012753594081717e-08,
+        "max": 5755.075986356201,
+        "moyenne": 0.20326090381353237,
+        "ecart_type": 8.081344842468331,
+        "q01": 0.0007085422762955661,
+        "q50": 0.0583085764711602,
+        "q99": 1.0051588286512512,
+        "asymetrie": 475.8815210683754,
+        "n_distinct_approx": 5622413,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 5728.577019270805
+      },
+      "remarquable": true
+    },
+    "S_27": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "S",
+      "famille": "Dépenses",
+      "categorielle": false,
+      "n_manquants": 1400935,
+      "taux_manquants": 0.25326718070900384,
+      "statistiques": {
+        "min": 4.4170773483287453e-10,
+        "max": 5.456268982023772,
+        "moyenne": 0.2779785778987406,
+        "ecart_type": 0.3250326553596334,
+        "q01": 0.00025377558641968525,
+        "q50": 0.2905142721836784,
+        "q99": 1.0050566058822539,
+        "asymetrie": 4.788330447125603,
+        "n_distinct_approx": 4332244,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 4.429936144617537
+      },
+      "remarquable": false
+    },
+    "D_113": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 176716,
+      "taux_manquants": 0.03194749442777311,
+      "statistiques": {
+        "min": 1.463473564555784e-11,
+        "max": 25.007557964674724,
+        "moyenne": 0.15695598034979463,
+        "ecart_type": 0.2266650416569719,
+        "q01": 0.00017383799684256976,
+        "q50": 0.0087113935879277,
+        "q99": 1.0020631892297838,
+        "asymetrie": 2.6576388656548056,
+        "n_distinct_approx": 5487882,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 23.960225493866556
+      },
+      "remarquable": false
+    },
+    "D_114": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": true,
+      "n_manquants": 176716,
+      "taux_manquants": 0.03194749442777311,
+      "modalites": [
+        {
+          "modalite": "1.0",
+          "n": 3316478,
+          "part": 0.5995674552662583
+        },
+        {
+          "modalite": "0.0",
+          "n": 2038257,
+          "part": 0.36848505030596856
+        },
+        {
+          "modalite": null,
+          "n": 176716,
+          "part": 0.03194749442777311
+        }
+      ]
+    },
+    "D_115": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 176716,
+      "taux_manquants": 0.03194749442777311,
+      "statistiques": {
+        "min": 2.228053573816169e-07,
+        "max": 1.9995397891296307,
+        "moyenne": 0.2781288431994262,
+        "ecart_type": 0.25621199838850556,
+        "q01": 0.005611246514007287,
+        "q50": 0.1991381129489706,
+        "q99": 1.005045538142594,
+        "asymetrie": 1.0774385287954458,
+        "n_distinct_approx": 5178617,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.9950571631542677
+      },
+      "remarquable": false
+    },
+    "D_116": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": true,
+      "n_manquants": 176716,
+      "taux_manquants": 0.03194749442777311,
+      "modalites": [
+        {
+          "modalite": "0.0",
+          "n": 5348109,
+          "part": 0.9668546281979177
+        },
+        {
+          "modalite": "1.0",
+          "n": 6626,
+          "part": 0.0011978773743092001
+        },
+        {
+          "modalite": null,
+          "n": 176716,
+          "part": 0.03194749442777311
+        }
+      ]
+    },
+    "D_117": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": true,
+      "n_manquants": 176716,
+      "taux_manquants": 0.03194749442777311,
+      "modalites": [
+        {
+          "modalite": "-1.0",
+          "n": 1456084,
+          "part": 0.26323725908446083
+        },
+        {
+          "modalite": "3.0",
+          "n": 1166400,
+          "part": 0.2108669135819878
+        },
+        {
+          "modalite": "4.0",
+          "n": 1138666,
+          "part": 0.2058530392839058
+        },
+        {
+          "modalite": "2.0",
+          "n": 666808,
+          "part": 0.12054847814795792
+        },
+        {
+          "modalite": "5.0",
+          "n": 459290,
+          "part": 0.08303246291072632
+        },
+        {
+          "modalite": "6.0",
+          "n": 344520,
+          "part": 0.06228383836356862
+        },
+        {
+          "modalite": "1.0",
+          "n": 122967,
+          "part": 0.022230514199619595
+        },
+        {
+          "modalite": null,
+          "n": 176716,
+          "part": 0.03194749442777311
+        }
+      ]
+    },
+    "D_118": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 176716,
+      "taux_manquants": 0.03194749442777311,
+      "statistiques": {
+        "min": 2.5519062821777186e-08,
+        "max": 1.9709074899577808,
+        "moyenne": 0.28351192159845795,
+        "ecart_type": 0.2559501807573417,
+        "q01": 0.0017053440039674801,
+        "q50": 0.2204558349233321,
+        "q99": 1.0048644398998354,
+        "asymetrie": 1.0012451198131789,
+        "n_distinct_approx": 5357338,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.963000838062704
+      },
+      "remarquable": false
+    },
+    "D_119": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 176716,
+      "taux_manquants": 0.03194749442777311,
+      "statistiques": {
+        "min": 7.076708925080057e-08,
+        "max": 1.9770066990806103,
+        "moyenne": 0.2794081249707374,
+        "ecart_type": 0.2564670308692939,
+        "q01": 0.0016879846476068603,
+        "q50": 0.2133945924833301,
+        "q99": 1.0054209525704254,
+        "asymetrie": 1.0220022015153245,
+        "n_distinct_approx": 5250826,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.9679723368266353
+      },
+      "remarquable": false
+    },
+    "D_120": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": true,
+      "n_manquants": 176716,
+      "taux_manquants": 0.03194749442777311,
+      "modalites": [
+        {
+          "modalite": "0.0",
+          "n": 4729723,
+          "part": 0.8550600918276235
+        },
+        {
+          "modalite": "1.0",
+          "n": 625012,
+          "part": 0.11299241374460336
+        },
+        {
+          "modalite": null,
+          "n": 176716,
+          "part": 0.03194749442777311
+        }
+      ]
+    },
+    "D_121": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 176716,
+      "taux_manquants": 0.03194749442777311,
+      "statistiques": {
+        "min": -0.0320754701614068,
+        "max": 1.7911148155352958,
+        "moyenne": 0.5322440781572167,
+        "ecart_type": 0.23380790267603832,
+        "q01": 0.004951132273783786,
+        "q50": 0.5953796353402778,
+        "q99": 1.0046451036999717,
+        "asymetrie": -0.3894132987380537,
+        "n_distinct_approx": 5509633,
+        "n_zeros": 0,
+        "n_negatifs": 47443,
+        "extremite": 0.7867104677177628
+      },
+      "remarquable": false
+    },
+    "D_122": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 176716,
+      "taux_manquants": 0.03194749442777311,
+      "statistiques": {
+        "min": 4.0330947662647896e-08,
+        "max": 2.009276229032558,
+        "moyenne": 0.4044234629629172,
+        "ecart_type": 0.2369062249876467,
+        "q01": 0.009179478980814107,
+        "q50": 0.4291804249309584,
+        "q99": 1.0084010213518773,
+        "asymetrie": 0.7141780330906322,
+        "n_distinct_approx": 5340196,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 1.0016549536208894
+      },
+      "remarquable": false
+    },
+    "D_123": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 176716,
+      "taux_manquants": 0.03194749442777311,
+      "statistiques": {
+        "min": 8.57864307368672e-10,
+        "max": 104.00615868344808,
+        "moyenne": 0.05050568820415785,
+        "ecart_type": 0.24560412090558942,
+        "q01": 0.00010476449149275099,
+        "q50": 0.0052361941615587,
+        "q99": 1.0078282349486323,
+        "asymetrie": 100.18659408539258,
+        "n_distinct_approx": 5527067,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 102.20892285239293
+      },
+      "remarquable": true
+    },
+    "D_124": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 176716,
+      "taux_manquants": 0.03194749442777311,
+      "statistiques": {
+        "min": -0.0454543793091853,
+        "max": 9.094334743722644,
+        "moyenne": 0.305547950397161,
+        "ecart_type": 0.22612679011926676,
+        "q01": 0.0008077312500204175,
+        "q50": 0.2741950155594808,
+        "q99": 1.0074598368584706,
+        "asymetrie": 1.2503055862968957,
+        "n_distinct_approx": 5625463,
+        "n_zeros": 0,
+        "n_negatifs": 34138,
+        "extremite": 8.033435644557885
+      },
+      "remarquable": false
+    },
+    "D_125": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 176716,
+      "taux_manquants": 0.03194749442777311,
+      "statistiques": {
+        "min": 4.410463673165665e-09,
+        "max": 14.008477392892544,
+        "moyenne": 0.08434247568335794,
+        "ecart_type": 0.2922580077224258,
+        "q01": 0.00010764471598776021,
+        "q50": 0.0053994871028749,
+        "q99": 1.0092974654193188,
+        "asymetrie": 4.060639376716554,
+        "n_distinct_approx": 5478816,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 12.880807614977481
+      },
+      "remarquable": false
+    },
+    "D_126": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": true,
+      "n_manquants": 116816,
+      "taux_manquants": 0.021118509411002646,
+      "modalites": [
+        {
+          "modalite": "1.0",
+          "n": 4262414,
+          "part": 0.770577918886021
+        },
+        {
+          "modalite": "0.0",
+          "n": 891323,
+          "part": 0.16113728567784474
+        },
+        {
+          "modalite": "-1.0",
+          "n": 260898,
+          "part": 0.04716628602513156
+        },
+        {
+          "modalite": null,
+          "n": 116816,
+          "part": 0.021118509411002646
+        }
+      ]
+    },
+    "D_127": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 1.0060080724016982e-09,
+        "max": 1.0099999960157997,
+        "moyenne": 0.10754785230303238,
+        "ecart_type": 0.3033792782558702,
+        "q01": 0.00011128598936630709,
+        "q50": 0.0055724301442861,
+        "q99": 1.0090239822399103,
+        "asymetrie": 2.6199284610648514,
+        "n_distinct_approx": 5244597,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.000967391707445648
+      },
+      "remarquable": false
+    },
+    "D_128": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 101548,
+      "taux_manquants": 0.01835829333026723,
+      "statistiques": {
+        "min": 3.235348691177364e-09,
+        "max": 1.0234716631646796,
+        "moyenne": 0.5841211980093854,
+        "ecart_type": 0.4931496606417752,
+        "q01": 0.00023810270816993382,
+        "q50": 1.0004184919174326,
+        "q99": 1.008877015062488,
+        "asymetrie": -0.3227973150545169,
+        "n_distinct_approx": 5225567,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.01446964609775518
+      },
+      "remarquable": false
+    },
+    "D_129": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 101548,
+      "taux_manquants": 0.01835829333026723,
+      "statistiques": {
+        "min": 2.42287579999001e-10,
+        "max": 1.0099999971771794,
+        "moyenne": 0.43994732560733546,
+        "ecart_type": 0.4957559175559081,
+        "q01": 0.0001764926558770283,
+        "q50": 0.0088507221101298,
+        "q99": 1.0097697550876945,
+        "asymetrie": 0.2624241025626273,
+        "n_distinct_approx": 5293316,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.00022805430469124676
+      },
+      "remarquable": false
+    },
+    "B_41": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 690,
+      "taux_manquants": 0.00012474122974243104,
+      "statistiques": {
+        "min": 2.0307129411367693e-09,
+        "max": 22.004879042044784,
+        "moyenne": 0.03234880545149228,
+        "ecart_type": 0.22230590218864643,
+        "q01": 0.0001014490900734384,
+        "q50": 0.0051065350085521,
+        "q99": 1.0065317753046243,
+        "asymetrie": 15.300495014232784,
+        "n_distinct_approx": 5665406,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 20.864183758969652
+      },
+      "remarquable": false
+    },
+    "B_42": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "B",
+      "famille": "Solde",
+      "categorielle": false,
+      "n_manquants": 5459973,
+      "taux_manquants": 0.9870778933050297,
+      "statistiques": {
+        "min": 3.108574445339449e-06,
+        "max": 9.05183699270306,
+        "moyenne": 0.11003766643376328,
+        "ecart_type": 0.3137036148279992,
+        "q01": 0.00047919302917301805,
+        "q50": 0.0215988375129929,
+        "q99": 1.003580705260068,
+        "asymetrie": 13.878819576756651,
+        "n_distinct_approx": 71425,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 8.023371701976295
+      },
+      "remarquable": false
+    },
+    "D_130": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 101548,
+      "taux_manquants": 0.01835829333026723,
+      "statistiques": {
+        "min": 6.097073512734142e-11,
+        "max": 1.0280444096044516,
+        "moyenne": 0.20166216736756928,
+        "ecart_type": 0.3974941889554058,
+        "q01": 0.00012423576738876572,
+        "q50": 0.0062241603846311,
+        "q99": 1.0095279463652755,
+        "asymetrie": 1.5262659289050582,
+        "n_distinct_approx": 5611539,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.018343961929968036
+      },
+      "remarquable": false
+    },
+    "D_131": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 101548,
+      "taux_manquants": 0.01835829333026723,
+      "statistiques": {
+        "min": 5.173169237426834e-10,
+        "max": 1.4916238249969112,
+        "moyenne": 0.10337938777724173,
+        "ecart_type": 0.2953313217112158,
+        "q01": 0.00011197728531185109,
+        "q50": 0.0055604173834306,
+        "q99": 1.0058024081751786,
+        "asymetrie": 2.6701351246254372,
+        "n_distinct_approx": 5290143,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.4830725259977489
+      },
+      "remarquable": false
+    },
+    "D_132": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 4988874,
+      "taux_manquants": 0.9019105475217986,
+      "statistiques": {
+        "min": -0.0151019866772518,
+        "max": 6.039005598187905,
+        "moyenne": 0.21019902236551463,
+        "ecart_type": 0.24763037411183067,
+        "q01": 0.004658814997966508,
+        "q50": 0.1614836543142979,
+        "q99": 1.005091400722878,
+        "asymetrie": 7.239830563663271,
+        "n_distinct_approx": 524152,
+        "n_zeros": 0,
+        "n_negatifs": 1719,
+        "extremite": 5.03173753963388
+      },
+      "remarquable": false
+    },
+    "D_133": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 42716,
+      "taux_manquants": 0.0077223860430111375,
+      "statistiques": {
+        "min": 6.380581907272642e-10,
+        "max": 1.5099995456902016,
+        "moyenne": 0.04614353674390665,
+        "ecart_type": 0.17209009808276904,
+        "q01": 0.00010818523699288852,
+        "q50": 0.0054398610845783,
+        "q99": 1.0004383118809892,
+        "asymetrie": 5.173252829527877,
+        "n_distinct_approx": 5433787,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.5093930695846753
+      },
+      "remarquable": false
+    },
+    "R_28": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "R",
+      "famille": "Risque",
+      "categorielle": false,
+      "n_manquants": 0,
+      "taux_manquants": 0.0,
+      "statistiques": {
+        "min": 1.0979224740470526e-09,
+        "max": 1.0099956346812466,
+        "moyenne": 0.005742032549440429,
+        "ecart_type": 0.02737901478079224,
+        "q01": 0.00010027643163242006,
+        "q50": 0.0050043317156639,
+        "q99": 0.00990707986557455,
+        "asymetrie": 36.06642342520054,
+        "n_distinct_approx": 5573194,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 101.97905582101154
+      },
+      "remarquable": false
+    },
+    "D_134": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 5336752,
+      "taux_manquants": 0.9648014598701137,
+      "statistiques": {
+        "min": -0.0124442006641261,
+        "max": 1.0099998439935904,
+        "moyenne": 0.3300822286504354,
+        "ecart_type": 0.296216200024646,
+        "q01": 0.004652420328757946,
+        "q50": 0.2177689557742031,
+        "q99": 1.008750861432388,
+        "asymetrie": 1.1242632367495302,
+        "n_distinct_approx": 195422,
+        "n_zeros": 0,
+        "n_negatifs": 967,
+        "extremite": 0.0170268375022002
+      },
+      "remarquable": false
+    },
+    "D_135": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 5336752,
+      "taux_manquants": 0.9648014598701137,
+      "statistiques": {
+        "min": 5.008303849307617e-08,
+        "max": 1.0099986146572169,
+        "moyenne": 0.029973224305482028,
+        "ecart_type": 0.15610029298417424,
+        "q01": 0.00010382006841698996,
+        "q50": 0.0051091913034669,
+        "q99": 1.0060541250033634,
+        "asymetrie": 6.084143362991117,
+        "n_distinct_approx": 193608,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.003921157570610306
+      },
+      "remarquable": false
+    },
+    "D_136": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 5336752,
+      "taux_manquants": 0.9648014598701137,
+      "statistiques": {
+        "min": 6.31677341755843e-08,
+        "max": 1.7599103045031437,
+        "moyenne": 0.24277254420349303,
+        "ecart_type": 0.2101320329828642,
+        "q01": 0.00037305513989515407,
+        "q50": 0.2539468345142346,
+        "q99": 1.0068461037927803,
+        "asymetrie": 1.7774437631029831,
+        "n_distinct_approx": 182472,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.7482209302259041
+      },
+      "remarquable": false
+    },
+    "D_137": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 5336752,
+      "taux_manquants": 0.9648014598701137,
+      "statistiques": {
+        "min": 1.0787865332151371e-08,
+        "max": 1.009997646372751,
+        "moyenne": 0.01424409114110647,
+        "ecart_type": 0.09571115019871339,
+        "q01": 9.296025135973868e-05,
+        "q50": 0.0050698297145925,
+        "q99": 0.009992070115191001,
+        "asymetrie": 10.247433211434878,
+        "n_distinct_approx": 203517,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 101.01974723114414
+      },
+      "remarquable": false
+    },
+    "D_138": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 5336752,
+      "taux_manquants": 0.9648014598701137,
+      "statistiques": {
+        "min": 3.3079232127919414e-08,
+        "max": 3.0053825226360766,
+        "moyenne": 0.16461834078330922,
+        "ecart_type": 0.26702078655814954,
+        "q01": 0.00013619381908816982,
+        "q50": 0.0070378137929372,
+        "q99": 1.0068863057346402,
+        "asymetrie": 1.6807093415806158,
+        "n_distinct_approx": 195724,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 1.9850965927372788
+      },
+      "remarquable": false
+    },
+    "D_139": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 101548,
+      "taux_manquants": 0.01835829333026723,
+      "statistiques": {
+        "min": 3.7673473007870937e-10,
+        "max": 1.0099999942934916,
+        "moyenne": 0.1789304776865735,
+        "ecart_type": 0.3790614114749662,
+        "q01": 0.00012128688888199262,
+        "q50": 0.0060530103836601,
+        "q99": 1.0094267489413624,
+        "asymetrie": 1.7203182451007142,
+        "n_distinct_approx": 5201919,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.000567960219856026
+      },
+      "remarquable": false
+    },
+    "D_140": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 40632,
+      "taux_manquants": 0.00734563137231081,
+      "statistiques": {
+        "min": 3.7250732820570675e-09,
+        "max": 1.009999985316682,
+        "moyenne": 0.026643478381721476,
+        "ecart_type": 0.14554802827503951,
+        "q01": 0.00010231119810693486,
+        "q50": 0.0051105226434233,
+        "q99": 1.0053776318374203,
+        "asymetrie": 6.570652324127916,
+        "n_distinct_approx": 5538216,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.004598097043028887
+      },
+      "remarquable": false
+    },
+    "D_141": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 101548,
+      "taux_manquants": 0.01835829333026723,
+      "statistiques": {
+        "min": 1.650099723526921e-10,
+        "max": 1.339910388202192,
+        "moyenne": 0.16452117159614046,
+        "ecart_type": 0.3482770867776466,
+        "q01": 0.00012131692686942804,
+        "q50": 0.0060515895393092,
+        "q99": 1.0052563504667529,
+        "asymetrie": 1.7346167219985833,
+        "n_distinct_approx": 5442201,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.33294435729382055
+      },
+      "remarquable": false
+    },
+    "D_142": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 4587043,
+      "taux_manquants": 0.82926577492958,
+      "statistiques": {
+        "min": -0.0145393397907504,
+        "max": 2.2293682152868834,
+        "moyenne": 0.39079940260543006,
+        "ecart_type": 0.23618226862243202,
+        "q01": 0.005026012861886435,
+        "q50": 0.3821359437583849,
+        "q99": 1.0053658044795193,
+        "asymetrie": 0.4583918685907913,
+        "n_distinct_approx": 923203,
+        "n_zeros": 0,
+        "n_negatifs": 4555,
+        "extremite": 1.2235866463214966
+      },
+      "remarquable": false
+    },
+    "D_143": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 101548,
+      "taux_manquants": 0.01835829333026723,
+      "statistiques": {
+        "min": 5.549692129180883e-09,
+        "max": 1.00999999917923,
+        "moyenne": 0.178802175057146,
+        "ecart_type": 0.3789497616019077,
+        "q01": 0.00012107068112151306,
+        "q50": 0.0060531510443337,
+        "q99": 1.0094186570764254,
+        "asymetrie": 1.7214886311799242,
+        "n_distinct_approx": 5596502,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.0005759868156236549
+      },
+      "remarquable": false
+    },
+    "D_144": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 40727,
+      "taux_manquants": 0.00736280588944926,
+      "statistiques": {
+        "min": 2.5009905724182604e-09,
+        "max": 1.3433309550075665,
+        "moyenne": 0.05238951504583641,
+        "ecart_type": 0.18251349644695938,
+        "q01": 0.00011000872885883788,
+        "q50": 0.005508129101691401,
+        "q99": 1.008653246680319,
+        "asymetrie": 4.417776546973311,
+        "n_distinct_approx": 5473236,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 0.3318426972025913
+      },
+      "remarquable": false
+    },
+    "D_145": {
+      "type_deduit_csv": "DOUBLE",
+      "type_parquet": "DOUBLE",
+      "prefixe": "D",
+      "famille": "Délinquance",
+      "categorielle": false,
+      "n_manquants": 101548,
+      "taux_manquants": 0.01835829333026723,
+      "statistiques": {
+        "min": 1.226024014533422e-09,
+        "max": 4.82762988488277,
+        "moyenne": 0.06233496140897735,
+        "ecart_type": 0.19349367960733235,
+        "q01": 0.00012182322336185831,
+        "q50": 0.0060532475505329,
+        "q99": 1.007123083567749,
+        "asymetrie": 5.539598229885916,
+        "n_distinct_approx": 5532127,
+        "n_zeros": 0,
+        "n_negatifs": 0,
+        "extremite": 3.7939444087770413
+      },
+      "remarquable": false
+    }
+  }
+}
