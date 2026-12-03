@@ -1,0 +1,15 @@
+data/
+*.csv
+*.parquet
+*.zip
+*.feather
+.env
+kaggle.json
+*.pem
+.venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+mlruns/
+node_modules/
+.DS_Store
