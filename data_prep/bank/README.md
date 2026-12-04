@@ -36,6 +36,14 @@ python3 -m venv .venv
 
 Sous Windows, créer l'environnement avec `python -m venv .venv` et lancer les deux commandes Python avec `./.venv/Scripts/python.exe`. L'exécution complète utilise DuckDB avec quatre threads et une limite mémoire de 2 Go. `--threads` et `--memory-limit` permettent d'ajuster cette configuration.
 
-Le traitement vérifie l'empreinte et le schéma avant de produire `bank_transactions.parquet`, `bank_customers.parquet` et `quality.json`. Les Parquet sont relus et contrôlés avant publication du dossier. Pour vérifier la reproductibilité, relancer vers un nouveau dossier puis comparer les empreintes des Parquet et le rapport JSON.
+Le traitement vérifie l'empreinte et le schéma avant de produire `bank_transactions.parquet`, `bank_customers.parquet` et `quality.json`. Le script relit les Parquet, vérifie leurs types et leurs clés, puis compare chaque opération à la source avant publication du dossier. Le rapport JSON contient la provenance, l'attribution, la licence et les transformations. Pour vérifier la reproductibilité, relancer vers un nouveau dossier puis comparer les empreintes des Parquet et le rapport JSON.
+
+## Exécuter les tests
+
+```bash
+.venv/bin/python -m unittest discover -s data_prep/bank -p 'test_*.py' -v
+```
+
+Les tests utilisent trois opérations synthétiques pour vérifier la reproductibilité, la traçabilité des lignes après le tri, le rejet des entrées invalides et la détection d'un écart dans le Parquet.
 
 [Dictionnaire et proposition de contrat](../../docs/contracts/bank-ttrs.md) · [Rapport qualité](quality_report.md)

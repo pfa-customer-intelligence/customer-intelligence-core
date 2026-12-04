@@ -12,7 +12,11 @@ import duckdb
 
 REVISION = "654843adb3669a2fafba1be89703b403ddea85fb"
 INPUT_SHA256 = "3bd97b192998e62a21aaa329af8e41dda2b1a355e92698012c455d3f8b0cca25"
-INPUT_URL = f"https://huggingface.co/datasets/pytorch-lifestream/ttrs/resolve/{REVISION}/ttrs.csv.gz"
+SOURCE_RELEASE = f"https://huggingface.co/datasets/pytorch-lifestream/ttrs/resolve/{REVISION}"
+INPUT_URL = f"{SOURCE_RELEASE}/ttrs.csv.gz"
+LICENSE_URL = f"{SOURCE_RELEASE}/LICENSE.txt"
+PUBLICATION_URL = "https://arxiv.org/abs/2110.05589"
+SOURCE_AUTHORS = ["Sergey Kolesnikov", "Oleg Lashinin", "Michail Pechatov", "Alexander Kosov"]
 SCHEMA_VERSION = "bank-ttrs-0.1"
 HEADER = (
     "party_rk", "financial_account_type_cd", "transaction_type_desc", "merchant_type",
@@ -21,6 +25,19 @@ HEADER = (
 EXPECTED_COVERAGE = (14_287_287, 50_000, "2019-01-01", "2020-02-29")
 TRANSACTIONS = "bank_transactions.parquet"
 CUSTOMERS = "bank_customers.parquet"
+PARQUET_SCHEMAS = {
+    TRANSACTIONS: (
+        ("source", "VARCHAR"), ("data_origin", "VARCHAR"), ("is_simulated", "BOOLEAN"),
+        ("transaction_id", "VARCHAR"), ("source_row_number", "BIGINT"),
+        ("customer_id", "VARCHAR"), ("transaction_date", "DATE"), ("amount_raw", "BIGINT"),
+        ("currency", "VARCHAR"), ("account_type_code", "SMALLINT"),
+        ("transaction_type_code", "SMALLINT"), ("merchant_type_code", "SMALLINT"),
+        ("merchant_group_code", "INTEGER"), ("merchant_category_code", "SMALLINT"),
+    ),
+    CUSTOMERS: (
+        ("source", "VARCHAR"), ("customer_id", "VARCHAR"), ("source_customer_id", "BIGINT"),
+    ),
+}
 
 
 def file_sha256(path):
@@ -45,12 +62,18 @@ def load_source(db, path):
         CREATE TABLE transactions AS
         SELECT
             row_number() OVER () AS source_row_number,
-            try_cast(party_rk AS BIGINT) AS source_customer_id,
-            try_cast(financial_account_type_cd AS SMALLINT) AS account_type_code,
-            try_cast(transaction_type_desc AS SMALLINT) AS transaction_type_code,
-            try_cast(merchant_type AS SMALLINT) AS merchant_type_code,
-            try_cast(merchant_group_rk AS INTEGER) AS merchant_group_code,
-            try_cast(category AS SMALLINT) AS merchant_category_code,
+            CASE WHEN regexp_full_match(party_rk, '[0-9]+')
+                THEN try_cast(party_rk AS BIGINT) END AS source_customer_id,
+            CASE WHEN regexp_full_match(financial_account_type_cd, '[0-9]+')
+                THEN try_cast(financial_account_type_cd AS SMALLINT) END AS account_type_code,
+            CASE WHEN regexp_full_match(transaction_type_desc, '[0-9]+')
+                THEN try_cast(transaction_type_desc AS SMALLINT) END AS transaction_type_code,
+            CASE WHEN regexp_full_match(merchant_type, '[0-9]+')
+                THEN try_cast(merchant_type AS SMALLINT) END AS merchant_type_code,
+            CASE WHEN regexp_full_match(merchant_group_rk, '[0-9]+')
+                THEN try_cast(merchant_group_rk AS INTEGER) END AS merchant_group_code,
+            CASE WHEN regexp_full_match(category, '[0-9]+')
+                THEN try_cast(category AS SMALLINT) END AS merchant_category_code,
             CASE WHEN regexp_full_match(transaction_dttm, '[0-9]{4}-[0-9]{2}-[0-9]{2}')
                 THEN try_cast(transaction_dttm AS DATE) END AS transaction_date,
             CASE WHEN regexp_full_match(transaction_amt, '-?[0-9]+')
@@ -144,6 +167,13 @@ def export_tables(db, destination):
 
 
 def verify_tables(db, destination, profile):
+    for name, expected in PARQUET_SCHEMAS.items():
+        fields = db.execute(
+            "DESCRIBE SELECT * FROM read_parquet(?)", [str(destination / name)]
+        ).fetchall()
+        if tuple((field[0], field[1]) for field in fields) != expected:
+            raise ValueError(f"Schéma Parquet inattendu : {name}.")
+
     tx_path = str(destination / TRANSACTIONS)
     customer_path = str(destination / CUSTOMERS)
     rows, unique_rows, first_row, last_row, unique_ids, invalid_rows = db.execute(
@@ -182,7 +212,27 @@ def verify_tables(db, destination, profile):
             or customers != profile["customers"] or unique_keys != customers
             or invalid_customers or orphaned_keys):
         raise ValueError("Échec des contrôles de clés, de provenance ou de volume des Parquet.")
+    mismatched_values = db.execute(
+        """
+        SELECT count(*)
+        FROM read_parquet(?) AS exported JOIN transactions AS staged USING (source_row_number)
+        WHERE exported.customer_id IS DISTINCT FROM ('bank:ttrs:' || staged.source_customer_id)
+           OR exported.transaction_date IS DISTINCT FROM staged.transaction_date
+           OR exported.amount_raw IS DISTINCT FROM staged.amount_raw
+           OR exported.account_type_code IS DISTINCT FROM staged.account_type_code
+           OR exported.transaction_type_code IS DISTINCT FROM staged.transaction_type_code
+           OR exported.merchant_type_code IS DISTINCT FROM staged.merchant_type_code
+           OR exported.merchant_group_code IS DISTINCT FROM staged.merchant_group_code
+           OR exported.merchant_category_code IS DISTINCT FROM staged.merchant_category_code
+        """,
+        [tx_path],
+    ).fetchone()[0]
+    if mismatched_values:
+        raise ValueError(f"{mismatched_values} opérations exportées diffèrent des valeurs source.")
+
     return {
+        "parquet_schemas_valid": True,
+        "transactions_with_value_mismatch": mismatched_values,
         "transaction_rows": rows,
         "unique_transaction_ids": unique_ids,
         "customer_rows": customers,
@@ -217,7 +267,14 @@ def run(source, output, threads, memory):
         report = {
             "dataset": "TTRS", "source": "bank", "source_revision": REVISION, "source_url": INPUT_URL,
             "source_sha256": INPUT_SHA256, "source_bytes": source.stat().st_size,
-            "license": "CC-BY-NC-SA-4.0", "schema_version": SCHEMA_VERSION,
+            "source_publication": PUBLICATION_URL, "source_authors": SOURCE_AUTHORS,
+            "license": "CC-BY-NC-SA-4.0", "license_url": LICENSE_URL,
+            "transformations": [
+                "Typed source columns and renamed fields",
+                "Added source-scoped customer keys and stable transaction identifiers",
+                "Sorted transactions by source date and record number",
+            ],
+            "schema_version": SCHEMA_VERSION,
             "duckdb_version": duckdb.__version__, "profile": profile, "validation": validation,
             "exports": {
                 name: {"bytes": (destination / name).stat().st_size, "sha256": file_sha256(destination / name)}

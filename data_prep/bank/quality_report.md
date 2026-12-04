@@ -1,6 +1,6 @@
 # T04 — Rapport qualité TTRS
 
-Analyse du fichier complet de la révision `654843adb3669a2fafba1be89703b403ddea85fb`, sans échantillonnage. Exécution réalisée le 3 décembre 2026 avec Python 3.11 et DuckDB 1.4.4. Le rapport machine `quality.json` accompagne les fichiers et détaille les effectifs mensuels, les types d'opération et les empreintes des sorties.
+Analyse du fichier complet de la révision `654843adb3669a2fafba1be89703b403ddea85fb`, sans échantillonnage. Contrôles effectués les 3 et 4 décembre 2026 avec Python 3.11 et DuckDB 1.4.4. Le rapport machine `quality.json` accompagne les fichiers et détaille les effectifs mensuels, les types d'opération et les empreintes des sorties.
 
 ## Résultats
 
@@ -14,12 +14,13 @@ Analyse du fichier complet de la révision `654843adb3669a2fafba1be89703b403ddea
 | Dates distinctes | 425 |
 | Lignes invalides d'après les contrôles de type et de domaine | 0 |
 | Clés client orphelines après relecture des Parquet | 0 |
-| Montants bruts nuls au sens numérique, conservés | 6 |
+| Opérations dont une valeur exportée diffère de la source | 0 |
+| Montants bruts égaux à zéro, conservés | 6 |
 | Catégories observées | 37 |
 | Groupes de lignes égales sur les huit champs source | 169 654 |
 | Lignes égales au-delà de la première dans chaque groupe | 238 855 |
 
-Le fichier a passé le contrôle SHA-256. Les types des deux Parquet ont été comparés au dictionnaire et quatre enregistrements à des positions différentes ont été contrôlés directement dans le CSV après le tri de l'export. Un fichier à empreinte invalide a été refusé sans publication d'export.
+Le script vérifie l'empreinte de l'archive, le schéma exact des deux Parquet, les clés et les valeurs de chaque opération par numéro de ligne source. Les tests couvrent une empreinte erronée, un en-tête incompatible, un identifiant fractionnaire et un montant modifié dans le Parquet. Les contrôles antérieurs par sondage ont comparé quatre opérations au CSV d'origine.
 
 Deux exécutions complètes vers des dossiers distincts ont produit les mêmes empreintes SHA-256 pour les deux Parquet et pour le rapport JSON.
 
