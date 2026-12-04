@@ -1,5 +1,6 @@
 data/
 *.csv
+*.csv.gz
 *.parquet
 *.zip
 *.feather
