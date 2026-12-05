@@ -37,10 +37,10 @@ Provenance exacte, URL, licence et conditions de réutilisation : **à compléte
 
 ## 4. Comment relancer
 
-**Prérequis** : Python 3, Jupyter, et les bibliothèques `pandas`, `numpy`, `matplotlib`, `pyarrow`.
+**Prérequis** : Python 3.13.5, Jupyter, et les bibliothèques `pandas`, `numpy`, `matplotlib`, `pyarrow`.
 
 ```
-pip install pandas numpy matplotlib pyarrow
+pip install pandas==3.0.3 numpy==2.4.5 matplotlib==3.10.9 pyarrow==24.0.0
 ```
 
 **Étapes**
