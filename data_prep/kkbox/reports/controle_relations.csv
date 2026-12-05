@@ -1,0 +1,4 @@
+relation,lignes_enfant,lignes_orphelines,cles_enfant_distinctes,cles_absentes_dans_members,couverture_pct
+train.msno -> members.msno,970960,109993,970960,109993,88.67
+transactions.msno -> members.msno,1431009,127853,1197050,119616,90.01
+user_logs.msno -> members.msno,18392162,412,1103873,40,100.0

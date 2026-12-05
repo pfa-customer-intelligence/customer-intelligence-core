@@ -1,0 +1,4 @@
+parent,cle_parent,enfant,cle_enfant,cardinalite,description
+members,msno,train,msno,1:1 attendu au niveau membre,Cible churn
+members,msno,transactions,msno,1:N,Historique des paiements
+members,msno,user_logs,msno,1:N,"Historique d'activité ; (msno,date) attendu unique"
