@@ -1,0 +1,51 @@
+name: customer-intelligence-storage
+
+services:
+  minio:
+    image: customer-intelligence/minio:t05-2025-10-15
+    build:
+      context: .
+    command: ["minio", "server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Renseigner MINIO_ROOT_USER dans .env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Renseigner MINIO_ROOT_PASSWORD dans .env}
+    ports:
+      - "127.0.0.1:${MINIO_API_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "mc ready local"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  minio-init:
+    pull_policy: never
+    image: customer-intelligence/minio:t05-2025-10-15
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Renseigner MINIO_ROOT_USER dans .env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Renseigner MINIO_ROOT_PASSWORD dans .env}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?Renseigner MINIO_ACCESS_KEY dans .env}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?Renseigner MINIO_SECRET_KEY dans .env}
+    volumes:
+      - ./dataset-policy.json:/etc/minio/dataset-policy.json:ro
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        if [ "$$MINIO_ACCESS_KEY" = "$$MINIO_ROOT_USER" ]; then
+          echo "Utiliser un compte de transfert distinct du compte administrateur." >&2
+          exit 1
+        fi
+        mc alias set storage http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"
+        mc mb --ignore-existing storage/bronze storage/silver
+        mc admin policy create storage dataset-transfer /etc/minio/dataset-policy.json
+        mc admin user add storage "$$MINIO_ACCESS_KEY" "$$MINIO_SECRET_KEY"
+        mc admin policy attach storage dataset-transfer --user "$$MINIO_ACCESS_KEY"
+
+volumes:
+  minio-data:

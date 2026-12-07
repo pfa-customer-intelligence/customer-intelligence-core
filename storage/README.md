@@ -1,0 +1,51 @@
+# T05 — Stockage des datasets
+
+MinIO fournit deux buckets privés sur un volume Docker local. Bronze conserve les fichiers d'origine et, lorsqu'elle existe, leur représentation Parquet. Silver reçoit les tables Parquet issues des prétraitements. Les rapports, manifestes et dictionnaires peuvent accompagner les objets de leur couche.
+
+## Démarrer
+
+Depuis la racine du dépôt avec Docker Compose v2 et Python 3.11 ou ultérieur.
+
+1. Copier `.env.example` vers `.env`. Renseigner `MINIO_ROOT_USER` et `MINIO_ROOT_PASSWORD` pour l'administration, puis `MINIO_ACCESS_KEY` et `MINIO_SECRET_KEY` pour le compte de transfert. Choisir deux identifiants distincts et deux mots de passe longs distincts. Les ports hôte par défaut sont 9000 (API) et 9001 (console). Si `MINIO_API_PORT` change, adapter le port de `MINIO_ENDPOINT`.
+2. Construire puis démarrer MinIO. La première compilation télécharge les sources et les dépendances Go.
+
+```sh
+docker compose --env-file .env -f storage/compose.yaml build minio
+docker compose --env-file .env -f storage/compose.yaml up -d
+docker compose --env-file .env -f storage/compose.yaml wait minio-init
+python -m pip install -r storage/requirements.txt
+```
+
+Versions MinIO Community `RELEASE.2025-10-15T17-29-55Z`, client `mc` `RELEASE.2025-08-13T08-35-41Z`. La construction utilise les sources amont. L'API et la console écoutent sur la boucle locale. Le compte de transfert peut lister, déposer et relire dans les deux buckets. L'administration et la suppression restent réservées à l'administrateur. Un arrêt avec `docker compose --env-file .env -f storage/compose.yaml down` conserve le volume de données.
+
+## Déposer et relire
+
+```sh
+python storage/transfer.py put bronze telco essai-01 synthetic original data/exemple.csv
+python storage/transfer.py get bronze '<clé affichée après bronze/>' data/exemple-relu.csv
+```
+
+Créer un petit `data/exemple.csv` de test avant de lancer ces commandes. Le dépôt affiche une URI `s3://<couche>/<source>/<lot>/<origine>/<rôle>/<sha256>/<fichier>`. Passer uniquement la clé après le nom du bucket à `get`. La relecture vérifie le SHA-256 avant de créer ou remplacer le fichier de destination. Un nouveau contenu obtient une nouvelle clé. Relancer un dépôt interrompu permet de reprendre les fichiers manquants avec la même commande. Pendant le transfert, utiliser des exports stables.
+
+Utiliser un identifiant de lot commun aux objets d'une remise, en Bronze et en Silver. Les rôles `original`, `data` et `provenance` désignent les fichiers d'origine, les Parquet et les pièces d'accompagnement. Les trois origines sont `observed`, `synthetic` et `replayed`. Les identifiants de lot et les noms de fichiers acceptent lettres ASCII, chiffres, points, tirets et tirets bas. Les métadonnées d'objet enregistrent la source, le lot, l'origine, le rôle et le SHA-256. Conserver les manifestes et rapports d'origine pour les liens entre fichiers source et exports. Le lot est un regroupement de fichiers transférés individuellement. L'orchestration et la publication des lots relèvent de T06.
+
+## Remises T01 à T04
+
+Les chemins ci-dessous correspondent aux branches relues. Après validation et réception des fichiers, déposer les originaux en Bronze sous `original` et leurs copies Parquet disponibles sous `data`. Déposer les Parquet nettoyés en Silver sous `data` et les manifestes ou rapports sous `provenance`. Utiliser le même lot pour les données et leurs pièces d'accompagnement. Consigner la version source et le commit producteur dans le dossier de remise si le rapport ne les indique pas.
+
+| Source | Fichiers Bronze | Fichiers Silver et provenance |
+| --- | --- | --- |
+| Telco ([T01](https://github.com/pfa-customer-intelligence/customer-intelligence-core/pull/34)) | `train.csv`, `validation.csv`, `test.csv`, classés `synthetic` selon le rapport T01 | Convertir `output/telco_clean.csv` en `telco_clean.parquet` avec `output/dictionnaire_donnees.csv`. Conserver le CSV nettoyé, le dictionnaire et le rapport comme pièces d'accompagnement. Garder `telco_validation.csv` séparé du jeu d'entraînement en raison des colonnes de fuite. |
+| KKBox ([T02](https://github.com/pfa-customer-intelligence/customer-intelligence-core/pull/33)) | `members_v3.csv`, `train_v2.csv`, `transactions_v2.csv`, `user_logs_v2.csv` | `members_clean.parquet`, `train_clean.parquet`, `transactions_clean.parquet`, `user_logs_clean.parquet`. Conserver `reports/manifeste_sources.csv` et les rapports de qualité. |
+| AmEx ([T03](https://github.com/pfa-customer-intelligence/customer-intelligence-core/pull/32)) | `raw/train_data.csv`, `raw/train_labels.csv` et la copie `interim/train_data.parquet` si fournie | `silver/statements.parquet`, `silver/labels.parquet` et `silver/manifest.json`. |
+| Transactions bancaires TTRS ([T04](https://github.com/pfa-customer-intelligence/customer-intelligence-core/pull/31)) | `ttrs.csv.gz` de la révision documentée | `bank_transactions.parquet`, `bank_customers.parquet` et `quality.json`, avec l'attribution et la licence TTRS. |
+
+Pour Telco, depuis la racine, adapter le chemin `data/telco` au dossier de remise. Le convertisseur reprend les types de T01, notamment le code postal et l'identifiant au format texte. Il utilise uniquement le CSV nettoyé.
+
+```sh
+python storage/convert_telco.py data/telco/output/telco_clean.csv data/telco/output/dictionnaire_donnees.csv data/telco/telco_clean.parquet
+python storage/transfer.py put silver telco telco-r1 synthetic data data/telco/telco_clean.parquet
+python storage/transfer.py put silver telco telco-r1 synthetic provenance data/telco/output/telco_clean.csv data/telco/output/dictionnaire_donnees.csv data/telco/quality_report.md
+```
+
+Les exports réels restent hors Git. Vérifier les conditions d'accès et la validation du groupe avant leur mise à disposition. Le test de dépôt et de relecture peut être exécuté avec des fixtures synthétiques jusqu'à réception des quatre remises validées.
