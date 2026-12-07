@@ -134,3 +134,72 @@ Le détail chiffré est dans `reports/quality_report.md` (section « Limites et 
 
 Versions exactes dans [`requirements.txt`](requirements.txt) (Python 3.12, DuckDB, Polars, pyarrow,
 matplotlib, Jupyter). Le `manifest.json` de chaque export enregistre les versions effectivement utilisées.
+
+## Visualisations
+
+Les figures sont produites par `make_figures.py` à partir des rapports versionnés de ce dossier, sans relire les données : chaque chiffre affiché vient d'un rapport, et une figure dont la statistique manque n'est pas produite. Le style (matplotlib, 10 × 6 pouces, 120 dpi, titres en français, note du rapport d'origine sous chaque graphique) est commun aux quatre sources de la phase 1 (T01 à T04). Les PNG sont déterministes : relancer le script sur les mêmes rapports redonne des fichiers identiques octet pour octet.
+
+Pour AmEx, les figures 06, 08 et 10 viennent en plus des exports Silver hors dépôt (`<data-root>/silver/statements.parquet` et `labels.parquet`, `--data-root` valant `~/code/pfa-ci/data/amex` par défaut). Ils sont lus colonne par colonne et par lots avec pyarrow, sur toutes les lignes, sans échantillonnage. Aucune figure ne montre un client individuel ni un `customer_ID`. Sans les exports, le script produit seulement les figures 01 à 05.
+
+Régénérer les figures, depuis la racine du dépôt :
+
+```bash
+pip install -r data_prep/amex/requirements.txt
+python data_prep/amex/make_figures.py --data-root ~/code/pfa-ci/data/amex
+```
+
+### 01 — Valeurs manquantes
+
+![01 — Valeurs manquantes](reports/figures/01_valeurs_manquantes.png)
+
+Les 30 colonnes de `statements.parquet` les plus incomplètes, sur 192 ; 13 dépassent 95 % de valeurs manquantes (`docs/dictionary.md`, taux calculés sur l'export Silver).
+
+### 02 — Lignes avant / après
+
+![02 — Lignes avant / après](reports/figures/02_lignes_avant_apres.png)
+
+5 531 451 relevés, 458 913 labels et 458 913 clients avant et après : aucune ligne retirée (contrôles a et d de `quality_report.md`, clients bruts de `column_profile.json`).
+
+### 03 — Types de colonnes
+
+![03 — Types de colonnes](reports/figures/03_types_colonnes.png)
+
+`statements` : 176 FLOAT, 13 VARCHAR, 1 BIGINT (`B_31`), 1 BOOLEAN et 1 DATE ; `labels` : 2 VARCHAR et 1 TINYINT (`docs/dictionary.md`).
+
+### 04 — Cible
+
+![04 — Cible](reports/figures/04_cible.png)
+
+25,89 % de clients en défaut de paiement (118 828 sur 458 913). La cible est un défaut à 120 jours après le dernier relevé, pas un churn (contrôle e).
+
+### 05 — Couverture temporelle
+
+![05 — Couverture temporelle](reports/figures/05_couverture_temporelle.png)
+
+Relevés de mars 2017 à mars 2018, de 395 630 à 458 913 par mois (`column_profile.json`).
+
+### 06 — Relevés par client
+
+![06 — Relevés par client](reports/figures/06_releves_par_client.png)
+
+84,1 % des clients ont 13 relevés et 72 879 en ont moins ; la distribution calculée sur l'export Silver est identique au profil d'inspection.
+
+### 08 — Manquants par famille
+
+![08 — Manquants par famille](reports/figures/08_manquants_par_famille.png)
+
+Les variables D_ (délinquance) sont les plus incomplètes, avec 23,4 % de cellules manquantes contre 2,1 % à 8,7 % pour les autres familles (comptes de NULL des métadonnées Parquet).
+
+### 09 — Défaut par mois du dernier relevé
+
+Pas de figure : tous les 458 913 clients ont leur dernier relevé en mars 2018, avec un taux de défaut de 25,89 %, donc aucune comparaison par mois n'est possible.
+
+### 10 — Variables selon la cible
+
+![10 — Variables selon la cible](reports/figures/10_variables_selon_cible.png)
+
+Distribution de `D_39`, `B_1`, `R_1`, `B_4`, `B_5` et `R_2`, sans valeur manquante, entre leurs quantiles q01 et q99, comparée entre défaut et non-défaut.
+
+### Non disponibles dans les rapports
+
+Aucune : les cinq figures communes sont produites.
