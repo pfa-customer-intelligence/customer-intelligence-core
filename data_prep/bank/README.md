@@ -36,7 +36,7 @@ python3 -m venv .venv
 
 Sous Windows, créer l'environnement avec `python -m venv .venv` et lancer les deux commandes Python avec `./.venv/Scripts/python.exe`. L'exécution complète utilise DuckDB avec quatre threads et une limite mémoire de 2 Go. `--threads` et `--memory-limit` permettent d'ajuster cette configuration.
 
-Le traitement vérifie l'empreinte et le schéma avant de produire `bank_transactions.parquet`, `bank_customers.parquet` et `quality.json`. Le script relit les Parquet, vérifie leurs types et leurs clés, puis compare chaque opération à la source avant publication du dossier. Le rapport JSON contient la provenance, l'attribution, la licence et les transformations. Pour vérifier la reproductibilité, relancer vers un nouveau dossier puis comparer les empreintes des Parquet et le rapport JSON.
+Le traitement vérifie l'empreinte et le schéma avant de produire `bank_transactions.parquet`, `bank_customers.parquet` et `quality.json`. Le script relit les Parquet, vérifie leurs types et leurs clés, puis compare chaque opération à la table DuckDB intermédiaire chargée depuis l'archive, par numéro de ligne source, avant publication du dossier. Cette comparaison ne relit pas le CSV : le lien avec le fichier d'origine repose sur la lecture séquentielle de l'archive (numéro de ligne attribué avant le tri) et sur un sondage dont la trace reste à joindre (voir « Export à régénérer »). Le rapport JSON contient la provenance, l'attribution, la licence et les transformations. Pour vérifier la reproductibilité, relancer vers un nouveau dossier puis comparer les empreintes des Parquet et le rapport JSON.
 
 ## Exécuter les tests
 
@@ -47,6 +47,27 @@ Le traitement vérifie l'empreinte et le schéma avant de produire `bank_transac
 Les tests utilisent trois opérations synthétiques pour vérifier la reproductibilité, la traçabilité des lignes après le tri, le rejet des entrées invalides et la détection d'un écart dans le Parquet.
 
 [Dictionnaire et proposition de contrat](../../docs/contracts/bank-ttrs.md) · [Rapport qualité](quality_report.md)
+
+## Export à régénérer
+
+Les corrections après relecture ne changent pas ce que produit `prepare_ttrs.py`. Les preuves ci-dessous exigent l'archive TTRS, absente du poste de correction ; elles sont à produire par la personne qui a les données, puis à reporter dans `quality_report.md`.
+
+| Élément | Raison | Où le reporter |
+| --- | --- | --- |
+| SHA-256 de `quality.json` | `quality_report.md` affirme qu'il est identique sur deux exécutions sans le publier | `quality_report.md`, section des contrôles |
+| Bloc `validation` de `quality.json`, ou journal de la console (les trois messages et « Export candidat validé localement ») | preuve d'une exécution complète | `quality_report.md` |
+| Commande et sortie du sondage des quatre opérations comparées au CSV | la phrase de `quality_report.md` n'a aucune trace | `quality_report.md` |
+
+Commandes, depuis la racine du dépôt, avec l'archive hors du dépôt :
+
+```bash
+python data_prep/bank/prepare_ttrs.py --input ../data/bank/raw/ttrs.csv.gz --output-dir ../data/bank/silver/ttrs-654843a-run2
+sha256sum ../data/bank/silver/ttrs-654843a-run2/*
+python -c "import json; print(json.dumps(json.load(open('../data/bank/silver/ttrs-654843a-run2/quality.json'))['validation'], indent=2))"
+# Sondage : pour un numéro de ligne source n, comparer la ligne n+1 du CSV et la ligne Parquet de même source_row_number
+zcat ../data/bank/raw/ttrs.csv.gz | sed -n '<n+1>p'
+python -c "import duckdb; print(duckdb.sql(\"SELECT * FROM read_parquet('../data/bank/silver/ttrs-654843a-run2/bank_transactions.parquet') WHERE source_row_number = <n>\"))"
+```
 
 ## Visualisations
 

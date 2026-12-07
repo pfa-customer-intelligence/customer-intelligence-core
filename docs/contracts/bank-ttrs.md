@@ -35,7 +35,7 @@ Une ligne par identifiant client présent dans les opérations.
 
 ## Contrôles et usages
 
-- `currency` est le seul champ nullable des exports. L'en-tête, les formats entiers, les types, le domaine des codes et la couverture de cette révision sont contrôlés. Les schémas Parquet sont comparés à la présente proposition après relecture, puis chaque opération est comparée aux valeurs issues de l'archive.
+- `currency` est le seul champ nullable des exports. L'en-tête, les formats entiers, les types, le domaine des codes et la couverture de cette révision sont contrôlés. Les schémas Parquet sont comparés à la présente proposition après relecture, puis chaque opération est comparée, par numéro de ligne source, à la table DuckDB intermédiaire chargée depuis l'archive (et non au CSV relu).
 - Les clés de transaction et de client sont uniques. Les opérations se rattachent à la table des clients TTRS via `customer_id`. Les identifiants des autres sources appartiennent à leur propre périmètre.
 - Le numéro de ligne est attribué avant le tri. Deux lignes dont les huit valeurs métier sont identiques sont conservées et comptées. Les champs observables ne permettent pas de distinguer répétitions métier et opérations distinctes ayant les mêmes valeurs.
 - Pour T15, les variables disponibles incluent la récence, le nombre d'opérations, les jours actifs et la diversité des catégories. Les agrégats en devise et les comparaisons de valeur monétaire restent suspendus à la confirmation de l'unité.
