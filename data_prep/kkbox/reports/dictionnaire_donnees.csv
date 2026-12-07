@@ -1,0 +1,25 @@
+table,colonne,description,regle_traitement
+members,msno,Identifiant membre,Clé logique unique
+members,city,Ville,Attribut ; nullable
+members,bd,Âge déclaré,"Numérique ; 0 ou hors [BD_MIN,BD_MAX] converti en manquant"
+members,bd_raw_invalid,Âge d'origine invalide,Booléen ; vrai si bd a été converti en manquant
+*,source_system,Périmètre source,"Constante 'kkbox' ; clé client = (source_system, msno)"
+*,is_simulated,Indicateur de simulation,Faux : données observées (DAT-02)
+members,gender,Genre déclaré,Nullable ; non supprimé
+members,registered_via,Canal d'inscription,Numérique ; nullable
+members,registration_init_time,Date d'inscription,YYYYMMDD converti en datetime
+train,msno,Identifiant membre,Clé logique ; lien vers members
+train,is_churn,Indicateur de churn,Cible binaire 0/1
+transactions,msno,Identifiant membre,Lien vers members ; plusieurs transactions par membre
+transactions,transaction_date,Date de transaction,YYYYMMDD converti en datetime
+transactions,membership_expire_date,Date d'expiration,Normalement >= transaction_date ; sinon signalé
+transactions,flag_expire_before_tx,Expiration antérieure à la transaction,"1 = anomalie signalée (souvent is_cancel=1), ligne conservée"
+transactions,payment_plan_days,Durée du forfait,Numérique ; valeurs négatives rejetées
+transactions,plan_list_price,Prix catalogue,Numérique ; valeurs négatives rejetées
+transactions,actual_amount_paid,Montant payé,Numérique ; valeurs négatives rejetées
+transactions,is_auto_renew / is_cancel,Indicateurs,Valeurs 0/1 uniquement
+user_logs,msno,Identifiant membre,Lien vers members ; plusieurs logs par membre
+user_logs,date,Date du journal,YYYYMMDD converti en datetime
+user_logs,num_25...num_100,Écoutes par seuil,Numériques et non négatives
+user_logs,num_unq,Titres uniques,Numérique et non négatif
+user_logs,total_secs,Durée d'écoute,"Numérique, non négative et <= MAX_SECS_PER_DAY ; sinon rejet"

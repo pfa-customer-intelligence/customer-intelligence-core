@@ -1,0 +1,5 @@
+table,lignes_source,colonnes,valeurs_manquantes,doublons_exacts_intra_morceau
+members,6769473,6,4429505,0
+train,970960,2,0,0
+transactions,1431009,9,0,0
+user_logs,18396362,9,0,0

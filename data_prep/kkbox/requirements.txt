@@ -1,0 +1,2 @@
+# Figures de visualisation (make_figures.py). Le notebook utilise la commande pip de la section 4.
+matplotlib==3.11.2

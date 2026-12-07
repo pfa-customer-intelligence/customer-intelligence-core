@@ -1,0 +1,36 @@
+{
+  "members": {
+    "msno": 0,
+    "city": 0,
+    "bd": 0,
+    "gender": 4429505,
+    "registered_via": 0,
+    "registration_init_time": 0
+  },
+  "train": {
+    "msno": 0,
+    "is_churn": 0
+  },
+  "transactions": {
+    "msno": 0,
+    "payment_method_id": 0,
+    "payment_plan_days": 0,
+    "plan_list_price": 0,
+    "actual_amount_paid": 0,
+    "is_auto_renew": 0,
+    "transaction_date": 0,
+    "membership_expire_date": 0,
+    "is_cancel": 0
+  },
+  "user_logs": {
+    "msno": 0,
+    "date": 0,
+    "num_25": 0,
+    "num_50": 0,
+    "num_75": 0,
+    "num_985": 0,
+    "num_100": 0,
+    "num_unq": 0,
+    "total_secs": 0
+  }
+}
