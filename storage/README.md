@@ -60,14 +60,26 @@ python storage/transfer.py put silver amex amex-r1 observed provenance data/amex
 
 La copie Parquet intermédiaire AmEx suit le rôle Bronze `data`. Le rapport déclare les empreintes des CSV bruts et des deux Parquet Silver. Le rapport Silver KKBox déclare uniquement les nombres de lignes. Vérifier que les quatre Parquet KKBox ont bien été générés par l'exécution du notebook livrée par T02.
 
-Pour Telco, depuis la racine, adapter le chemin `data/telco` au dossier de remise. Le convertisseur reprend les types de T01, notamment le code postal et l'identifiant au format texte. Il utilise uniquement le CSV nettoyé.
+Pour Telco, depuis la racine, adapter le chemin `data/telco` au dossier de remise. Le convertisseur reprend les types de T01, notamment le code postal et l'identifiant au format texte. Il utilise uniquement le CSV nettoyé, affiche son nombre de lignes et son SHA-256, et refuse l'écriture si `--lignes-attendues` ne correspond pas au rapport T01 (7 043 lignes dans `quality_report.md`). T01 ne publie aucun manifeste d'empreintes : la provenance Telco repose donc sur l'empreinte calculée par T05 au moment de la conversion et du dépôt. Les types du dictionnaire (`str`, `int64`, `float64`) sont ceux écrits par pandas 3, fixé par T01 ; un dictionnaire produit avec pandas 2 (`object`) est refusé.
 
 ```sh
-python storage/convert_telco.py data/telco/output/telco_clean.csv data/telco/output/dictionnaire_donnees.csv data/telco/telco_clean.parquet
+python storage/convert_telco.py data/telco/output/telco_clean.csv data/telco/output/dictionnaire_donnees.csv data/telco/telco_clean.parquet --lignes-attendues 7043
 python storage/transfer.py put silver telco telco-r1 synthetic data data/telco/telco_clean.parquet
 python storage/transfer.py put silver telco telco-r1 synthetic provenance data/telco/output/telco_clean.csv data/telco/output/dictionnaire_donnees.csv data/telco/output/telco_validation.csv data/telco/quality_report.md
 ```
 
 Exécuter les vérifications de compatibilité des rapports et de la conversion Telco avec `python -m unittest discover -s storage -v`.
+
+## Test d'intégration MinIO
+
+`storage/test_integration.py` démarre MinIO avec `storage/compose.yaml` dans un projet Compose isolé (ports hôte 19000 et 19001, volume dédié), dépose un petit CSV synthétique en Bronze avec `transfer.py put`, vérifie l'idempotence, la taille et les métadonnées de provenance (`sha256`, `source`, `batch`, `origin`, `role`), le relit avec `transfer.py get` et compare contenu et SHA-256. Il arrête ensuite MinIO, le redémarre, rejoue `minio-init` et relit l'objet pour vérifier la persistance. Les conteneurs et le volume du test sont supprimés à la fin, même en cas d'échec. Il lit les identifiants dans le `.env` de la racine, créé à partir de `.env.example` et jamais commité. Sans `T05_MINIO_INTEGRATION=1`, il est ignoré.
+
+Depuis la racine, avec Docker démarré et les dépendances installées :
+
+```sh
+T05_MINIO_INTEGRATION=1 python -m unittest discover -s storage -v
+```
+
+`T05_TEST_API_PORT` et `T05_TEST_CONSOLE_PORT` changent les ports du test, `T05_ENV_FILE` le fichier d'identifiants.
 
 Les exports réels restent hors Git. Vérifier les conditions d'accès et la validation du groupe avant leur mise à disposition. Le test de dépôt et de relecture peut être exécuté avec des fixtures synthétiques jusqu'à réception des quatre remises validées.

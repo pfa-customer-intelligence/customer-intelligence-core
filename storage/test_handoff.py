@@ -83,7 +83,10 @@ class HandoffTest(TestCase):
             writer.writerow(["colonne", "type"])
             writer.writerows([(name, "str") for name in ("Customer ID", "Zip Code", "City")])
         output = self.root / "telco_clean.parquet"
-        convert(path, dictionary, output)
+        rows, digest = convert(path, dictionary, output)
+        self.assertEqual((rows, digest), (3, hashlib.sha256(path.read_bytes()).hexdigest()))
+        with self.assertRaisesRegex(ValueError, "4 attendues"):
+            convert(path, dictionary, output, expected_rows=4)
         table = parquet.read_table(output)
         self.assertEqual(table["Customer ID"].to_pylist(), ["001", "002", "003"])
         self.assertEqual(table["Zip Code"].to_pylist(), ["01234", "02345", "03456"])
