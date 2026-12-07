@@ -160,3 +160,39 @@ Critères de la fiche : les tables se relient par des clés documentées ; le vo
 
 Responsable de la tâche : à compléter
 Validé par : à compléter
+
+## Visualisations
+
+Les figures sont produites par `make_figures.py` à partir des rapports versionnés de ce dossier, sans relire les données : chaque chiffre affiché vient d'un rapport, et une figure dont la statistique manque n'est pas produite. Le style (matplotlib, 10 × 6 pouces, 120 dpi, titres en français, note du rapport d'origine sous chaque graphique) est commun aux quatre sources de la phase 1 (T01 à T04). Les PNG sont déterministes : relancer le script sur les mêmes rapports redonne des fichiers identiques octet pour octet.
+
+Régénérer les figures, depuis la racine du dépôt :
+
+```bash
+pip install -r data_prep/kkbox/requirements.txt
+python data_prep/kkbox/make_figures.py
+```
+
+### 01 — Valeurs manquantes
+
+![01 — Valeurs manquantes](reports/figures/01_valeurs_manquantes.png)
+
+À l'état initial (avant nettoyage), seule `members.gender` a des valeurs manquantes : 65,4 % des 6 769 473 lignes de `members`. Les 25 autres colonnes sont complètes (`valeurs_manquantes.json`, `audit_initial.csv`).
+
+### 02 — Lignes avant / après
+
+![02 — Lignes avant / après](reports/figures/02_lignes_avant_apres.png)
+
+Lignes source et exportées par table : seules 4 200 lignes de `user_logs` ne sont pas retenues. Les rapports donnent ce nombre par table, sans motif (`synthese_exports.csv`).
+
+### 05 — Couverture temporelle
+
+![05 — Couverture temporelle](reports/figures/05_couverture_temporelle.png)
+
+Transactions de janvier 2015 à mars 2017, journaux d'écoute uniquement en mars 2017, en échelle logarithmique (`activite_mensuelle.csv`).
+
+### Non disponibles dans les rapports
+
+| Figure | Raison |
+| --- | --- |
+| `03_types_colonnes.png` | `dictionnaire_donnees.csv` ne donne pas de type par colonne |
+| `04_cible.png` | les effectifs de `is_churn` par classe ne figurent pas dans `reports/` |
