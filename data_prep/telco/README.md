@@ -18,6 +18,30 @@ Python 3.14, pandas 3.0.2.
 ## Hypothèses et limites
 Voir quality_report.md. Les CSV ne sont pas dans Git : ils sont à déposer dans MinIO (T05).
 
+## Export à régénérer
+
+Les corrections après relecture changent ce que produit `telco_preprocessing.py`. Les fichiers versionnés de ce dossier n'ont pas été modifiés à la main : ils doivent être régénérés par la personne qui a les données.
+
+| Fichier | Changement | Raison |
+| --- | --- | --- |
+| `output/telco_clean.csv` | 2 colonnes en tête, `source` (`telco`) et `customer_key` (`telco:<Customer ID>`) ; lignes triées par `Customer ID` | Clé client conforme à DAT-01 ; ordre des lignes indépendant de l'ordre des fichiers |
+| `output/telco_validation.csv` | mêmes 2 colonnes en tête ; même tri | idem |
+| `output/dictionnaire_donnees.csv`, `dictionary.md` | 2 lignes de plus (45 colonnes au lieu de 43) | nouvelles colonnes |
+| `quality_report.md` | dimensions de `telco_clean.csv` (45 colonnes) et date du jour | régénéré par le script |
+| `figures/*.png` | figures 02 à 04 et phrases de la section « Visualisations » (43 → 45 colonnes) | relues dans `dictionary.md` et `quality_report.md` |
+
+Commandes, avec `train.csv`, `validation.csv` et `test.csv` dans `data_prep/telco/data/` :
+
+```bash
+cd data_prep/telco
+python telco_preprocessing.py
+cd ../..
+python data_prep/telco/make_figures.py
+sha256sum data_prep/telco/output/telco_clean.csv data_prep/telco/output/telco_validation.csv
+```
+
+Joindre à la PR ou au ticket le journal de la console et les deux empreintes SHA-256.
+
 ## Visualisations
 
 Les figures sont produites par `make_figures.py` à partir des rapports versionnés de ce dossier, sans relire les données : chaque chiffre affiché vient d'un rapport, et une figure dont la statistique manque n'est pas produite. Le style (matplotlib, 10 × 6 pouces, 120 dpi, titres en français, note du rapport d'origine sous chaque graphique) est commun aux quatre sources de la phase 1 (T01 à T04). Les PNG sont déterministes : relancer le script sur les mêmes rapports redonne des fichiers identiques octet pour octet.

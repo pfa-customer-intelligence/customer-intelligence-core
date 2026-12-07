@@ -6,10 +6,12 @@ import pandas as pd
 os.makedirs("output", exist_ok=True)
 
 # ===== CHARGEMENT =====
-fichiers = glob.glob("data/*.csv")
+fichiers = sorted(glob.glob("data/*.csv"))
 print("Fichiers trouvés :", fichiers)
 
 df = pd.concat([pd.read_csv(f) for f in fichiers], ignore_index=True)
+# Ordre déterministe : tri explicite par identifiant après l'assemblage des 3 CSV
+df = df.sort_values("Customer ID", kind="stable", ignore_index=True)
 
 print("\nForme (lignes, colonnes) :", df.shape)
 print("Doublons sur Customer ID :", df["Customer ID"].duplicated().sum())
@@ -35,6 +37,11 @@ print("Montants négatifs :", (df[["Monthly Charge", "Total Charges"]] < 0).sum(
 print("\nCustomer Status contre Churn :")
 print(pd.crosstab(df["Customer Status"], df["Churn"]))
 
+# ===== CLÉ CLIENT (DAT-01 : périmètre source + identifiant source) =====
+# Noms provisoires en attendant le contrat commun (issue #36). Customer ID d'origine conservé.
+df.insert(0, "source", "telco")
+df.insert(1, "customer_key", "telco:" + df["Customer ID"].astype(str))
+
 # ===== FUITES ET EXPORT =====
 print("\n===== FUITES ET EXPORT =====")
 
@@ -42,7 +49,7 @@ fuite = ["Customer Status", "Churn Reason", "Churn Category", "Churn Score"]
 validation = ["CLTV"]
 inutiles = ["Country", "Quarter", "State", "Lat Long"]
 
-df_valid = df[["Customer ID", "Churn"] + fuite + validation]
+df_valid = df[["source", "customer_key", "Customer ID", "Churn"] + fuite + validation]
 df_valid.to_csv("output/telco_validation.csv", index=False)
 
 df_clean = df.drop(columns=fuite + validation + inutiles)
@@ -55,6 +62,8 @@ print("Fichier validation :", df_valid.shape)
 print("\n===== DICTIONNAIRE ET RAPPORT =====")
 
 desc = {
+ "source": "Périmètre source, constante « telco » (DAT-01)",
+ "customer_key": "Clé client : « telco: » + Customer ID (DAT-01)",
  "Age": "Âge du client (années)",
  "Avg Monthly GB Download": "Volume moyen téléchargé par mois (Go)",
  "Avg Monthly Long Distance Charges": "Frais moyens mensuels d'appels longue distance",
