@@ -1,6 +1,6 @@
 # T03 — Rapport de qualité de l'export Silver AmEx
 
-*Généré le 2026-12-03T15:59:56+00:00 par `data_prep/amex/preprocess_amex.py`. Durée totale : 7 min 07 s.*
+*Généré le 2026-12-07T13:08:53+00:00 par `data_prep/amex/preprocess_amex.py`. Durée totale : 5 min 43 s.*
 
 > Résultat global : **tous les contrôles sont OK**.
 >
@@ -264,35 +264,35 @@ Les 15 plus grands écarts absolus :
 
 ## Reproductibilité et ressources
 
-- **Export reproductible : vérifié.** Deux exécutions complètes et indépendantes de `preprocess_amex.py` sur les mêmes CSV ont produit des fichiers Silver **identiques octet pour octet** :
+- Comparaison avec le manifest de l'exécution précédente (2026-12-03T15:59:56+00:00, `--memory-limit 4GB`, commit `bee5c0d`, script modifié ou non commité : True) :
 
-| Fichier | Passage 1 (`--memory-limit 6GB`) | Passage 2 (`--memory-limit 4GB`) | Identique |
+| Fichier | Exécution précédente | Cette exécution | Identique |
 | :--- | :--- | :--- | :--- |
 | `statements.parquet` | `3c4947f76fc7f723e3388a763dab66440fb704c0ac4474f4dc3af255efb1bc36` | `3c4947f76fc7f723e3388a763dab66440fb704c0ac4474f4dc3af255efb1bc36` | ✅ oui |
 | `labels.parquet` | `4c2181320ae4fc6bee34f4de260b3af9bfb9e1a5157dcc58297e085136e82b8e` | `4c2181320ae4fc6bee34f4de260b3af9bfb9e1a5157dcc58297e085136e82b8e` | ✅ oui |
 
-- **Limite mémoire utilisée pour ce rapport : `--memory-limit 4GB`** (DuckDB), sur une machine de 7 Go de RAM ; pic mémoire du processus ≈ 3,7 Go. Le passage à 6 Go a été interrompu une fois faute de mémoire système et n'est plus recommandé sur ce type de machine.
-- **Export par tranches.** Un tri global de 5,5 M lignes × 190 colonnes dépassant la limite mémoire, `statements.parquet` est écrit en 16 tranches consécutives de `customer_ID` (bornes déterministes), chacune triée par DuckDB puis ajoutée dans l'ordre au même fichier par pyarrow. Le contrôle i confirme le tri global ; les empreintes ne dépendent pas de la limite mémoire. Si la mémoire manque, augmenter `N_RANGES` dans le script plutôt que la limite.
-- La table de travail `~/code/pfa-ci/data/amex/tmp/stage_statements.parquet` est supprimée en fin d'exécution.
+- Limite mémoire DuckDB de cette exécution : `--memory-limit 4GB` ; pic de mémoire résidente du processus : 3.39 Go.
+- Export par tranches : `statements.parquet` est écrit en 16 tranches consécutives de `customer_ID` (bornes déterministes), chacune triée par DuckDB puis ajoutée dans l'ordre au même fichier par pyarrow ; le contrôle i vérifie le tri global. Si la mémoire manque, augmenter `N_RANGES` plutôt que la limite.
+- Table de travail `~/code/pfa-ci/data/amex/tmp/stage_statements.parquet` : supprimée en fin d’exécution (dossier temporaire `~/code/pfa-ci/data/amex/tmp`).
 
 ## Durées des étapes
 
 | Étape | Durée |
 | :--- | ---: |
-| 0. Empreintes des CSV d'entrée (SHA-256) | 2 min 27 s |
-| 1. Lecture de train_data.csv (DuckDB) vers la table de travail | 1 min 19 s |
-| 2. Profil d'entrée (lignes, NULL, modalités brutes) | 3.4 s |
-| 3a. Export statements.parquet (trié customer_ID, S_2) | 1 min 43 s |
+| 0. Empreintes des CSV d'entrée (SHA-256) | 1 min 06 s |
+| 1. Lecture de train_data.csv (DuckDB) vers la table de travail | 1 min 47 s |
+| 2. Profil d'entrée (lignes, NULL, modalités brutes) | 8.9 s |
+| 3a. Export statements.parquet (trié customer_ID, S_2) | 2 min 06 s |
 | 3b. Export labels.parquet (trié customer_ID) | 0.5 s |
-| 4a. Contrôle a — nombre de lignes | 0.1 s |
-| 4b. Contrôle b — unicité des clés | 0.6 s |
-| 4c. Contrôle c — dates S_2 | 0.3 s |
+| 4a. Contrôle a — nombre de lignes | 0.0 s |
+| 4b. Contrôle b — unicité des clés | 0.5 s |
+| 4c. Contrôle c — dates S_2 | 0.2 s |
 | 4d. Contrôle d — correspondance statements ↔ labels | 0.3 s |
 | 4e. Contrôle e — valeurs de target | 0.0 s |
-| 4f. Contrôle f — NULL par colonne avant / après | 9.8 s |
-| 4g. Contrôle g — modalités catégorielles (bijection brut ↔ canonique) | 0.8 s |
-| 4h. Contrôle h — écart float32 (176 colonnes) | 1 min 05 s |
-| 4i. Contrôle i — tri de statements | 0.4 s |
-| 5. Informations complémentaires et rapports | 0.4 s |
-| 6. Empreintes des sorties et manifest | 14.6 s |
-| **Total** | **7 min 07 s** |
+| 4f. Contrôle f — NULL par colonne avant / après | 4.6 s |
+| 4g. Contrôle g — modalités catégorielles (bijection brut ↔ canonique) | 0.5 s |
+| 4h. Contrôle h — écart float32 (176 colonnes) | 20.6 s |
+| 4i. Contrôle i — tri de statements | 0.3 s |
+| 5. Informations complémentaires et rapports | 0.2 s |
+| 6. Empreintes des sorties et manifest | 7.7 s |
+| **Total** | **5 min 43 s** |

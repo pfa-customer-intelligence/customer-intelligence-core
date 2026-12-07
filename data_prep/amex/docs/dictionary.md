@@ -1,6 +1,6 @@
 # Dictionnaire des données Silver AmEx
 
-*Généré par `data_prep/amex/preprocess_amex.py` le 2026-12-03T15:59:56+00:00. Taux de manquants calculés sur l'export Silver ; signalements issus de `reports/column_profile.json` et des décisions validées.*
+*Généré par `data_prep/amex/preprocess_amex.py` le 2026-12-07T13:08:53+00:00. Taux de manquants calculés sur l'export Silver ; signalements issus de `reports/column_profile.json` et des décisions proposées (issue #36).*
 
 ## Tables
 

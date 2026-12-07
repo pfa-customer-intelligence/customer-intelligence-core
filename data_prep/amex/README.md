@@ -80,6 +80,29 @@ Reproductibilité : à chaque exécution, le script compare les empreintes SHA-2
 (générée par le script, comme tout le rapport). Le dossier temporaire se change avec `--tmp-dir`
 (défaut `~/code/pfa-ci/data/amex/tmp`). `docs/dictionary.md` n'est réécrit que si tous les contrôles passent.
 
+## Preuve d'exécution de l'export actuel
+
+Exécution complète du 2026-12-07T13:08:53+00:00 avec le script commité, commande :
+`.venv/bin/python data_prep/amex/preprocess_amex.py --data-dir ~/code/pfa-ci/data/amex/raw --out-dir ~/code/pfa-ci/data/amex/silver --memory-limit 4GB`.
+Tous les contrôles a à i sont OK ; 5 531 451 relevés et 458 913 clients.
+
+Bloc `git` de `manifest.json` :
+
+```json
+{
+  "commit_head": "d7f95f8343e9d387b1c1240b0d642ffaf8685198",
+  "commit_script": "d7f95f8343e9d387b1c1240b0d642ffaf8685198",
+  "script_modifie_ou_non_commite": false
+}
+```
+
+`sha256sum` des deux Parquet (dans `~/code/pfa-ci/data/amex/silver`) :
+
+```
+3c4947f76fc7f723e3388a763dab66440fb704c0ac4474f4dc3af255efb1bc36  statements.parquet
+4c2181320ae4fc6bee34f4de260b3af9bfb9e1a5157dcc58297e085136e82b8e  labels.parquet
+```
+
 ## Sorties (hors dépôt)
 
 Toutes les données sont écrites dans `~/code/pfa-ci/data/amex/` (en dehors du dépôt) :
