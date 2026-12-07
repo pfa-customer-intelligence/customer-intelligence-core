@@ -17,7 +17,8 @@ Le périmètre de ce dataset reste **séparé** des autres sources (Telco, AmEx,
 | `KKBox_T02_Pretraitement_Complet_v2.ipynb` | Notebook exécutable : audit, nettoyage, contrôles, exports, rapports |
 | `data/processed/kkbox/*_clean.parquet` et `*_clean.csv` | Les 4 tables nettoyées (même contenu, deux formats) |
 | `data/processed/kkbox/rejected/` | Lignes écartées, avec leurs colonnes d'origine |
-| `data/processed/kkbox/reports/` | Rapports, dictionnaires, contrôles, empreintes des sources |
+| `data/processed/kkbox/orphelins/` | Listes des `msno` absents de `members` (identifiants : jamais versionnées) |
+| `data_prep/kkbox/reports/` | Rapports agrégés, dictionnaires, contrôles, empreintes des sources, écrits directement par le notebook |
 
 Les tables `*_clean` sont volumineuses (surtout `user_logs`) et **ne sont pas versionnées dans Git**. Elles sont transmises par le stockage commun (T05) ou par partage de fichiers.
 
@@ -33,7 +34,9 @@ Fichiers de la compétition KKBox Churn Prediction, version « churn_comp_refres
 | user_logs | `user_logs_v2.csv` | Activité d'écoute quotidienne |
 
 Les empreintes SHA-256 et les tailles des fichiers utilisés sont dans `reports/manifeste_sources.csv`.
-Provenance exacte, URL, licence et conditions de réutilisation : **à compléter par le groupe** (fiche d'admission, cahier des charges 4.1 et SEC-03).
+Provenance : compétition Kaggle « WSDM - KKBox's Churn Prediction Challenge », <https://www.kaggle.com/competitions/kkbox-churn-prediction-challenge>. Les données ne sont téléchargeables qu'après connexion à Kaggle et acceptation du règlement de la compétition.
+
+Conditions d'usage : règlement de la compétition, <https://www.kaggle.com/competitions/kkbox-churn-prediction-challenge/rules>. **Conditions à résumer** : le texte du règlement n'a pas pu être lu sans session Kaggle connectée, il n'est donc pas résumé ici.
 
 ## 4. Comment relancer
 
@@ -48,8 +51,8 @@ pip install pandas==3.0.3 numpy==2.4.5 matplotlib==3.10.9 pyarrow==24.0.0
 1. Placer les quatre fichiers sources dans un dossier. Par défaut, le notebook attend la structure suivante :
    - `members_v3.csv` à la racine du dossier de données
    - `data/churn_comp_refresh/` contenant `train_v2.csv`, `transactions_v2.csv` et `user_logs_v2.csv`
-2. Indiquer le dossier de données, soit en modifiant `DATA_DIR` dans la cellule 2, soit avec la variable d'environnement `KKBOX_DIR`.
-3. Lancer Jupyter **depuis la racine du dépôt** pour que les sorties soient créées dans `data/processed/kkbox/`.
+2. Indiquer le dossier de données avec la variable d'environnement `KKBOX_DATA_ROOT` (par défaut `~/code/pfa-ci/data/kkbox`).
+3. Lancer Jupyter depuis le dépôt, à la racine ou dans `data_prep/kkbox/` : les tables nettoyées sont créées dans `data/processed/kkbox/` (hors Git) et les rapports directement dans `data_prep/kkbox/reports/`, sans copie manuelle.
 4. Exécuter toutes les cellules dans l'ordre.
 
 **Mémoire** : les gros fichiers sont lus par morceaux (`CHUNK_SIZE`). Avec `GLOBAL_DEDUP = True`, le traitement de `user_logs` utilise plusieurs gigaoctets de mémoire vive. Si la machine est limitée, passer ce paramètre à `False` (les doublons entre morceaux ne sont alors plus supprimés, ce qui est à indiquer dans le rapport).
@@ -113,6 +116,9 @@ Parmi les 109 993 membres de `train` absents de `members`, 108 210 (98,4 %) ont 
 1. **Population d'entraînement du churn** : les 970 960 membres de `train`. `members_clean` conserve les 6 769 473 membres comme table de référence ; les membres sans cible ne servent pas à entraîner.
 2. **Orphelins conservés** : les 109 993 membres de `train` absents de `members` sont gardés avec leurs attributs vides. Dans les tâches suivantes, partir de `train` avec des jointures à gauche vers `members`.
 3. **Journaux sur un seul mois** (mars 2017) : l'historique d'écoute est court. Cela limite les variables d'activité (T10) et la survie (T12), à signaler au groupe si nécessaire.
+   - **Origine de la limite.** Le notebook ne lit que les fichiers `*_v2` du dossier `churn_comp_refresh` (`train_v2.csv`, `transactions_v2.csv`, `user_logs_v2.csv`) et `members_v3.csv`. Aucun filtre de date n'est appliqué (`LABEL_CUTOFF = None`) : la période vient donc des fichiers choisis, pas du nettoyage.
+   - **Ce que montrent les sorties enregistrées.** Journaux retenus du 2017-03-01 au 2017-03-31 ; transactions retenues du 2015-01-01 au 2017-03-31, dont 1 069 822 sur 1 431 009 (74,8 %) en mars 2017 (`reports/activite_mensuelle.csv`).
+   - **Non documenté.** Les fichiers de la compétition sans suffixe `_v2` (`train.csv`, `transactions.csv`, `user_logs.csv`) ne sont pas lus par le notebook ; leur période n'est pas mesurée ici et la raison de leur exclusion reste à justifier par le groupe.
 4. **`LABEL_CUTOFF` non fixée** : les transactions et les journaux vont jusqu'au 2017-03-31. Tant que la fenêtre de la cible n'est pas documentée, le contrôle de fuite temporelle n'est pas actif. À décider avant T10 et T11.
 5. **Âge peu exploitable** : 4 546 765 valeurs de `bd` (environ 67 %) sont devenues manquantes, la plupart valant 0 (« non renseigné »). Le genre est lui aussi très incomplet.
 6. **Indicateur informatif** : dans `controle_temporel.csv`, `transactions_duree_incoherente_avec_forfait` n'est pas une anomalie. Dans KKBox, la date d'expiration cumule les renouvellements et ne vaut pas toujours « transaction + durée du forfait ».
@@ -120,14 +126,14 @@ Parmi les 109 993 membres de `train` absents de `members`, 108 210 (98,4 %) ont 
 8. **Doublons de clé** (`msno`, `date`) dans `user_logs` : contrôlés (aucun détecté) mais non fusionnés.
 9. **Rejets de lignes** : conservés dans `rejected/` pour inspection ; ils ne sont pas transmis aux tâches suivantes.
 
-## 10. Description des rapports (`reports/`)
+## 10. Description des rapports (`data_prep/kkbox/reports/`)
 
 | Fichier | Contenu |
 |---|---|
 | `manifeste_sources.csv` | Taille et SHA-256 des fichiers source |
 | `audit_initial.csv`, `valeurs_manquantes.json` | État initial : lignes, valeurs manquantes par colonne |
 | `controle_relations.csv` | Couverture des clés entre tables |
-| `orphelins_*.csv` | Clés absentes de `members` |
+| `orphelins_*.csv` | Clés absentes de `members` ; écrites dans `data/processed/kkbox/orphelins/`, hors Git, car elles contiennent des identifiants |
 | `couverture_historique_train.csv` | Part des membres de `train` avec transactions ou journaux |
 | `controle_temporel.csv`, `activite_mensuelle.csv` | Cohérence des dates et volumes par mois |
 | `dictionnaire_donnees.csv`, `dictionnaire_relations.csv` | Colonnes, règles, relations |
@@ -160,6 +166,30 @@ Critères de la fiche : les tables se relient par des clés documentées ; le vo
 
 Responsable de la tâche : à compléter
 Validé par : à compléter
+
+## Export à régénérer
+
+Les corrections après relecture changent l'emplacement de certaines sorties du notebook. Le notebook n'a pas été réexécuté (pas de données sur le poste de correction) : ses sorties enregistrées et les fichiers de `reports/` restent ceux de la dernière exécution de l'autrice.
+
+| Fichier | Changement | Raison |
+| --- | --- | --- |
+| `data_prep/kkbox/reports/*.csv`, `valeurs_manquantes.json`, `rapport_qualite.md` | écrits directement par le notebook dans `data_prep/kkbox/reports/` | suppression de la copie manuelle depuis `data/processed/kkbox/reports/` |
+| `data_prep/kkbox/reports/rapport_qualite.json` | nouveau fichier versionné ; chemins `sources` et `output` relatifs au lieu de chemins absolus | il était écrit hors dépôt et contenait des chemins du poste |
+| `data/processed/kkbox/orphelins/orphelins_*.csv` | nouvel emplacement, hors Git | ces listes contiennent des `msno` |
+| Sorties enregistrées du notebook | chemins relatifs au lieu de `C:\...` ; exécution dans l'ordre (trou actuel entre 8 et 10) | cellule 2 modifiée |
+| `reports/figures/*.png` | à relancer si un rapport change | figures relues dans `reports/` |
+
+Commandes, depuis la racine du dépôt, avec les fichiers sources dans `KKBOX_DATA_ROOT` :
+
+```bash
+export KKBOX_DATA_ROOT=~/code/pfa-ci/data/kkbox
+jupyter nbconvert --to notebook --execute --inplace data_prep/kkbox/KKBox_T02_Pretraitement_Complet_v2.ipynb
+python data_prep/kkbox/make_figures.py
+sha256sum data/processed/kkbox/*_clean.parquet
+git status --short data_prep/kkbox
+```
+
+Joindre les empreintes SHA-256 des 4 Parquet et vérifier qu'aucun fichier `orphelins_*.csv` n'apparaît dans `git status`.
 
 ## Visualisations
 
