@@ -47,3 +47,39 @@ Le traitement vérifie l'empreinte et le schéma avant de produire `bank_transac
 Les tests utilisent trois opérations synthétiques pour vérifier la reproductibilité, la traçabilité des lignes après le tri, le rejet des entrées invalides et la détection d'un écart dans le Parquet.
 
 [Dictionnaire et proposition de contrat](../../docs/contracts/bank-ttrs.md) · [Rapport qualité](quality_report.md)
+
+## Visualisations
+
+Les figures sont produites par `make_figures.py` à partir des rapports versionnés de ce dossier, sans relire les données : chaque chiffre affiché vient d'un rapport, et une figure dont la statistique manque n'est pas produite. Le style (matplotlib, 10 × 6 pouces, 120 dpi, titres en français, note du rapport d'origine sous chaque graphique) est commun aux quatre sources de la phase 1 (T01 à T04). Les PNG sont déterministes : relancer le script sur les mêmes rapports redonne des fichiers identiques octet pour octet.
+
+Régénérer les figures, depuis la racine du dépôt :
+
+```bash
+pip install -r data_prep/bank/requirements.txt
+python data_prep/bank/make_figures.py
+```
+
+### 02 — Lignes avant / après
+
+![02 — Lignes avant / après](figures/02_lignes_avant_apres.png)
+
+14 287 287 opérations en entrée comme en sortie, 50 000 clients distincts pour 50 000 lignes dans la table clients, 0 ligne invalide aux contrôles de type et de domaine (`quality_report.md`).
+
+### 03 — Types de colonnes
+
+![03 — Types de colonnes](figures/03_types_colonnes.png)
+
+Types déclarés dans le contrat : 14 champs pour `bank_transactions.parquet` et 3 pour `bank_customers.parquet` (`docs/contracts/bank-ttrs.md`).
+
+### 05 — Couverture temporelle
+
+![05 — Couverture temporelle](figures/05_couverture_temporelle.png)
+
+Période du 2019-01-01 au 2020-02-29, avec 425 dates distinctes. Les effectifs mensuels sont dans `quality.json`, qui n'est pas versionné.
+
+### Non disponibles dans les rapports
+
+| Figure | Raison |
+| --- | --- |
+| `01_valeurs_manquantes.png` | aucun nombre de valeurs manquantes par colonne dans les rapports ; `quality.json` n'est pas versionné |
+| `04_cible.png` | sans objet : la source n'a pas de cible (segmentation descriptive) |
