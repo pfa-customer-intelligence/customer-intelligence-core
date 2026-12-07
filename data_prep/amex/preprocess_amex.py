@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """T03 - Nettoyage, contrôles et export Silver AmEx (American Express - Default Prediction).
 
-Applique EXACTEMENT les 13 décisions validées par le groupe (voir README.md), sans en ajouter :
+Applique EXACTEMENT les 13 décisions proposées, à confirmer dans docs/contracts/ (issue #36) (voir README.md),
+sans en ajouter :
 pas de rééquilibrage, pas de suppression de colonne ou de ligne, pas d'imputation, pas d'écrêtage,
 pas de débruitage, pas d'agrégation, pas de découpage. La cible `target` est un DÉFAUT DE PAIEMENT
 (120 jours après le dernier relevé), pas un churn.
@@ -13,11 +14,12 @@ pas de débruitage, pas d'agrégation, pas de découpage. La cible `target` est 
   3. Export Silver : statements.parquet (trié customer_ID, S_2, par tranches de clients pour borner la
      mémoire, écrit avec pyarrow) et labels.parquet.
   4. Contrôles bloquants a à i sur les fichiers écrits.
-  5. Rapports (reports/quality_report.md, docs/dictionary.md) ; manifest.json seulement si tout est OK.
+  5. Rapports : reports/quality_report.md toujours ; docs/dictionary.md et manifest.json seulement si tout est OK.
+     La section « Reproductibilité et ressources » compare les empreintes à celles du manifest précédent.
 
 Usage :
   .venv/bin/python data_prep/amex/preprocess_amex.py [--data-dir ~/code/pfa-ci/data/amex/raw]
-      [--out-dir ~/code/pfa-ci/data/amex/silver] [--memory-limit 6GB]
+      [--out-dir ~/code/pfa-ci/data/amex/silver] [--tmp-dir ~/code/pfa-ci/data/amex/tmp] [--memory-limit 6GB]
 Code de sortie : 0 si tous les contrôles passent, 1 sinon (aucun manifest n'est alors écrit).
 """
 from __future__ import annotations
@@ -26,6 +28,7 @@ import argparse
 import hashlib
 import json
 import math
+import resource
 import subprocess
 import sys
 import time
@@ -106,6 +109,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--data-dir", type=Path, default=Path("~/code/pfa-ci/data/amex/raw"))
     ap.add_argument("--out-dir", type=Path, default=Path("~/code/pfa-ci/data/amex/silver"))
+    ap.add_argument("--tmp-dir", type=Path, default=Path("~/code/pfa-ci/data/amex/tmp"),
+                    help="dossier temporaire de DuckDB et de la table de travail")
     ap.add_argument("--memory-limit", default="6GB")
     args = ap.parse_args()
 
@@ -113,7 +118,7 @@ def main() -> int:
     run_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     raw = args.data_dir.expanduser().resolve()
     out = args.out_dir.expanduser().resolve()
-    tmp_dir = Path("~/code/pfa-ci/data/amex/tmp").expanduser()
+    tmp_dir = args.tmp_dir.expanduser().resolve()
     tmp_dir.mkdir(parents=True, exist_ok=True)
     out.mkdir(parents=True, exist_ok=True)
     REPORTS.mkdir(exist_ok=True)
@@ -121,6 +126,7 @@ def main() -> int:
     data_csv, labels_csv = raw / "train_data.csv", raw / "train_labels.csv"
     stage = tmp_dir / "stage_statements.parquet"
     st_out, lab_out, manifest = out / "statements.parquet", out / "labels.parquet", out / "manifest.json"
+    previous = read_previous_manifest(manifest)  # pour la section « Reproductibilité et ressources »
     manifest.unlink(missing_ok=True)  # un manifest n'existe que pour un export entièrement contrôlé
 
     con = duckdb.connect()
@@ -402,9 +408,10 @@ def main() -> int:
                                                                    "labels": lab_out.stat().st_size})
         flags = column_flags(ctx)
         ctx["flags"] = flags
-        (DOCS / "dictionary.md").write_text(render_dictionary(ctx), encoding="utf-8")
 
     ok = checks.all_ok
+    if ok:  # le dictionnaire n'est réécrit que si tous les contrôles passent
+        (DOCS / "dictionary.md").write_text(render_dictionary(ctx), encoding="utf-8")
     result = {}
     if ok:
         with Step("6. Empreintes des sorties et manifest"):
@@ -419,7 +426,8 @@ def main() -> int:
                 "script": "data_prep/amex/preprocess_amex.py", "git": git_info(),
                 "versions": {"python": sys.version.split()[0], "duckdb": duckdb.__version__,
                              "pyarrow": pyarrow.__version__},
-                "parametres": {"data_dir": tilde(raw), "out_dir": tilde(out), "memory_limit": args.memory_limit},
+                "parametres": {"data_dir": tilde(raw), "out_dir": tilde(out), "tmp_dir": tilde(tmp_dir),
+                               "memory_limit": args.memory_limit},
                 "entrees": inputs,
                 "sorties": outputs,
                 "controles": checks.items,
@@ -428,7 +436,9 @@ def main() -> int:
     stage.unlink(missing_ok=True)
     total = time.perf_counter() - t_start
     ctx.update(checks=checks.items, ok=ok, total=total, timings=list(TIMINGS),
-               outputs=result.get("sorties"))
+               outputs=result.get("sorties"), previous=previous, memory_limit=args.memory_limit,
+               tmp_dir=tmp_dir, stage=stage, stage_removed=not stage.exists(),
+               peak_rss=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024)
     (REPORTS / "quality_report.md").write_text(render_quality(ctx), encoding="utf-8")
     if ok:
         result["duree_totale_s"] = round(total, 1)
@@ -533,6 +543,48 @@ def limits_section(ctx) -> list[str]:
     ]
 
 
+def read_previous_manifest(path: Path) -> dict | None:
+    """Résumé du manifest de l'exécution précédente (s'il existe), avant son remplacement."""
+    try:
+        m = json.loads(path.read_text(encoding="utf-8"))
+        return {"date_execution": m.get("date_execution"), "git": m.get("git", {}),
+                "memory_limit": m.get("parametres", {}).get("memory_limit"),
+                "sha256": {o["fichier"]: o["sha256"] for o in m.get("sorties", [])}}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def reproducibility_section(ctx) -> list[str]:
+    L = ["## Reproductibilité et ressources\n"]
+    prev, outs = ctx.get("previous"), ctx.get("outputs")
+    if not outs:
+        L.append("- Comparaison des empreintes : sans objet, aucun manifest écrit pour cette exécution.")
+    elif not prev:
+        L.append("- Comparaison des empreintes : aucun manifest précédent lisible dans le dossier de sortie.")
+    else:
+        g = prev["git"]
+        L.append(f"- Comparaison avec le manifest de l'exécution précédente ({prev['date_execution']}, "
+                 f"`--memory-limit {prev['memory_limit']}`, commit `{(g.get('commit_head') or '?')[:7]}`, "
+                 f"script modifié ou non commité : {g.get('script_modifie_ou_non_commite')}) :\n")
+        rows = []
+        for o in outs:
+            old = prev["sha256"].get(o["fichier"])
+            rows.append([f"`{o['fichier']}`", f"`{old}`" if old else "absent", f"`{o['sha256']}`",
+                         "✅ oui" if old == o["sha256"] else "❌ non"])
+        L.append(md_table(["Fichier", "Exécution précédente", "Cette exécution", "Identique"], rows, "llll"))
+        L.append("")
+    L.append(f"- Limite mémoire DuckDB de cette exécution : `--memory-limit {ctx['memory_limit']}` ; "
+             f"pic de mémoire résidente du processus : {fmt_size(ctx['peak_rss'])}.")
+    L.append(f"- Export par tranches : `statements.parquet` est écrit en {N_RANGES} tranches consécutives de "
+             f"`customer_ID` (bornes déterministes), chacune triée par DuckDB puis ajoutée dans l'ordre au même "
+             f"fichier par pyarrow ; le contrôle i vérifie le tri global. Si la mémoire manque, augmenter "
+             f"`N_RANGES` plutôt que la limite.")
+    L.append(f"- Table de travail `{tilde(ctx['stage'])}` : "
+             f"{'supprimée en fin d’exécution' if ctx['stage_removed'] else 'non supprimée'} "
+             f"(dossier temporaire `{tilde(ctx['tmp_dir'])}`).\n")
+    return L
+
+
 def render_quality(ctx) -> str:
     L = []
     w = L.append
@@ -579,6 +631,7 @@ def render_quality(ctx) -> str:
     w(md_table(hdr, rows, "lrrrl"))
     w("\n</details>\n")
     w("\n".join(limits_section(ctx)))
+    w("\n".join(reproducibility_section(ctx)))
     w("## Durées des étapes\n")
     w(md_table(["Étape", "Durée"], [[n, fmt_dur(s)] for n, s in ctx["timings"]]
                + [["**Total**", f"**{fmt_dur(ctx['total'])}**"]], "lr"))
@@ -591,7 +644,7 @@ def render_dictionary(ctx) -> str:
     fl, n = ctx["flags"], ctx["n_st"]
     w("# Dictionnaire des données Silver AmEx\n")
     w(f"*Généré par `data_prep/amex/preprocess_amex.py` le {ctx['run_at']}. Taux de manquants calculés sur "
-      f"l'export Silver ; signalements issus de `reports/column_profile.json` et des décisions validées.*\n")
+      f"l'export Silver ; signalements issus de `reports/column_profile.json` et des décisions proposées (issue #36).*\n")
     w("## Tables\n")
     w(md_table(["Table", "Fichier", "Grain", "Clé", "Lignes", "Colonnes", "Tri"], [
         ["`statements`", "`statements.parquet`", "un relevé mensuel d'un client", "(customer_ID, S_2)",

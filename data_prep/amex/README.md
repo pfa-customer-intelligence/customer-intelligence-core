@@ -22,9 +22,11 @@ inspection des données brutes, puis nettoyage contrôlé et export en couche **
 
 - Compétition Kaggle : <https://www.kaggle.com/competitions/amex-default-prediction>.
 - Les données ne sont accessibles qu'après **connexion à Kaggle et acceptation du règlement de la compétition**
-  (bouton *Join Competition* / *I Understand and Accept* sur la page *Rules*). Leur usage est limité aux
-  conditions de ce règlement : elles **ne doivent jamais être commitées** (le `.gitignore` exclut `data/`,
-  `*.csv` et `*.parquet`).
+  (bouton *Join Competition* / *I Understand and Accept* sur la page *Rules*). Elles **ne doivent jamais être
+  commitées** (le `.gitignore` exclut `data/`, `*.csv` et `*.parquet`).
+- Conditions d'usage : règlement de la compétition, <https://www.kaggle.com/competitions/amex-default-prediction/rules>.
+  **Conditions à résumer** : le texte du règlement n'a pas pu être lu sans session Kaggle connectée, il n'est donc
+  pas résumé ici.
 - Téléchargement avec la CLI `kaggle` (à installer hors du projet, par ex. `pipx install kaggle`) et un jeton
   API placé dans `~/.kaggle/kaggle.json` (droits `600`) :
 
@@ -73,8 +75,10 @@ triée des clients, donc déterministes), chacune triée par `customer_ID`, `S_2
 l'ordre au même fichier Parquet par pyarrow. Le résultat est globalement trié (contrôle i). Si la mémoire manque
 encore, augmenter `N_RANGES` en tête du script plutôt que la limite mémoire. Il réutilise la configuration et les fonctions de `inspect_amex.py` et a besoin de
 `reports/column_profile.json` (produit par l'inspection) pour les signalements du dictionnaire.
-L'export est **reproductible** : deux exécutions complètes (limites 6GB puis 4GB) ont produit des Parquet
-d'empreinte SHA-256 identique (voir `reports/quality_report.md`, section « Reproductibilité et ressources »).
+Reproductibilité : à chaque exécution, le script compare les empreintes SHA-256 des Parquet à celles du
+`manifest.json` précédent et l'écrit dans `reports/quality_report.md`, section « Reproductibilité et ressources »
+(générée par le script, comme tout le rapport). Le dossier temporaire se change avec `--tmp-dir`
+(défaut `~/code/pfa-ci/data/amex/tmp`). `docs/dictionary.md` n'est réécrit que si tous les contrôles passent.
 
 ## Sorties (hors dépôt)
 
@@ -93,7 +97,9 @@ Typage Silver : `customer_ID` texte, `S_2` `DATE`, variables numériques `FLOAT`
 (`BIGINT`, type d'origine, décision 11), variables catégorielles texte canonique, `target` `TINYINT`
 (entier 8 bits), `source` texte (`'amex'`), `is_synthetic` booléen (`false`). Détail : `docs/dictionary.md`.
 
-## Décisions validées par le groupe
+## Décisions proposées
+
+13 décisions proposées, à confirmer dans docs/contracts/ (issue #36).
 
 Le script applique exactement ces décisions, sans en ajouter.
 
@@ -113,7 +119,7 @@ Le script applique exactement ces décisions, sans en ajouter.
 | 12 | Aucune suppression du bruit | Valeurs d'origine conservées ; bruit probable dans [0 ; 0,01] documenté comme suspicion |
 | 13 | Deux tables séparées reliées par customer_ID | `statements` et `labels` ; correspondance 1 ↔ 1 contrôlée (d) |
 
-Précision du contrôle h (validée par le groupe) : l'écart dû au float32 est mesuré par colonne ; il est OK
+Précision du contrôle h (proposée, à confirmer dans docs/contracts/, issue #36) : l'écart dû au float32 est mesuré par colonne ; il est OK
 s'il reste ≤ 1e-4 en absolu, ou à défaut ≤ 1e-6 en relatif (seules les colonnes dont les valeurs atteignent
 plusieurs milliers dépassent 1e-4 en absolu, avec un écart relatif ≈ 6e-8 inhérent au float32).
 
