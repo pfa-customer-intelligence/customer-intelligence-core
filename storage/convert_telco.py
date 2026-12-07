@@ -24,7 +24,13 @@ def convert(source, dictionary, destination):
         if next(csv.reader(stream), []) != list(fields):
             raise ValueError("Les colonnes de l'export diffèrent du dictionnaire T01.")
     data = arrow_csv.read_csv(
-        source, convert_options=arrow_csv.ConvertOptions(column_types=fields)
+        source,
+        convert_options=arrow_csv.ConvertOptions(
+            column_types=fields,
+            null_values=[""],
+            strings_can_be_null=True,
+            quoted_strings_can_be_null=False,
+        ),
     )
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=destination.parent) as directory:
