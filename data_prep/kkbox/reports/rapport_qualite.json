@@ -1,0 +1,127 @@
+{
+  "task": "T02 - Prétraiter KKBox",
+  "sources": {
+    "members": "members_v3.csv",
+    "train": "data\\churn_comp_refresh\\train_v2.csv",
+    "transactions": "data\\churn_comp_refresh\\transactions_v2.csv",
+    "user_logs": "data\\churn_comp_refresh\\user_logs_v2.csv"
+  },
+  "output": "data\\processed\\kkbox",
+  "chunk_size": 200000,
+  "exports": [
+    {
+      "table": "members",
+      "lignes_source": 6769473,
+      "lignes_exportees": 6769473,
+      "lignes_non_retenues": 0
+    },
+    {
+      "table": "train",
+      "lignes_source": 970960,
+      "lignes_exportees": 970960,
+      "lignes_non_retenues": 0
+    },
+    {
+      "table": "transactions",
+      "lignes_source": 1431009,
+      "lignes_exportees": 1431009,
+      "lignes_non_retenues": 0
+    },
+    {
+      "table": "user_logs",
+      "lignes_source": 18396362,
+      "lignes_exportees": 18392162,
+      "lignes_non_retenues": 4200
+    }
+  ],
+  "sources_sha256": {
+    "members": "5bacf7d28ee97b7f017feca8650f84169cfcd97bad8995e81344c41e31989edd",
+    "train": "1f7590a3467174f5a147db3fb85dd1393074b6c13da0fd6e70af31bf37dee5cc",
+    "transactions": "1d3015e32ed1661e9cfe813a9779b1b33e9d1d0829f1203633440045d4c6ea36",
+    "user_logs": "0188c4111de1c4fa4dc3fb6253542f14e142e4d05bbf2f3a4c1c345f0014bdce"
+  },
+  "parametres": {
+    "BD_MIN": 10,
+    "BD_MAX": 100,
+    "MAX_SECS_PER_DAY": 86400,
+    "GLOBAL_DEDUP": true,
+    "LABEL_CUTOFF": null
+  },
+  "periode_transactions": [
+    "2015-01-01 00:00:00",
+    "2017-03-31 00:00:00"
+  ],
+  "periode_logs": [
+    "2017-03-01 00:00:00",
+    "2017-03-31 00:00:00"
+  ],
+  "transactions_quality": {
+    "source": 1431009,
+    "clé_absente": 0,
+    "indicateurs_invalides": 0,
+    "valeurs_negatives": 0,
+    "dates_invalides": 0,
+    "rejetées": 0,
+    "doublons_exacts": 0,
+    "expiration_avant_transaction_signalées": 5106,
+    "retenues": 1431009
+  },
+  "logs_quality": {
+    "source": 18396362,
+    "clé_absente": 0,
+    "date_invalide": 0,
+    "mesure_manquante": 0,
+    "valeur_negative": 0,
+    "total_secs_impossible": 4200,
+    "rejetées": 4200,
+    "doublons_exacts": 0,
+    "cle_msno_date_dupliquee_signalee": 0,
+    "retenues": 18392162
+  },
+  "temporal_quality": {
+    "transactions_forfait_positif": 1428791,
+    "transactions_duree_incoherente_avec_forfait": 988175,
+    "transactions_date_inscription_connue": 1303156,
+    "transactions_avant_inscription": 6,
+    "logs_date_inscription_connue": 18391750,
+    "logs_avant_inscription": 0
+  },
+  "relations": [
+    {
+      "relation": "train.msno -> members.msno",
+      "lignes_enfant": 970960,
+      "lignes_orphelines": 109993,
+      "cles_enfant_distinctes": 970960,
+      "cles_absentes_dans_members": 109993,
+      "couverture_pct": 88.67
+    },
+    {
+      "relation": "transactions.msno -> members.msno",
+      "lignes_enfant": 1431009,
+      "lignes_orphelines": 127853,
+      "cles_enfant_distinctes": 1197050,
+      "cles_absentes_dans_members": 119616,
+      "couverture_pct": 90.01
+    },
+    {
+      "relation": "user_logs.msno -> members.msno",
+      "lignes_enfant": 18392162,
+      "lignes_orphelines": 412,
+      "cles_enfant_distinctes": 1103873,
+      "cles_absentes_dans_members": 40,
+      "couverture_pct": 100.0
+    }
+  ],
+  "limits": [
+    "Doublons exacts supprimés sur l'ensemble du fichier si GLOBAL_DEDUP=True (hash 64 bits : collision théorique négligeable mais non nulle).",
+    "Aucun échantillonnage dans les exports : volume retenu = volume source moins rejets et doublons (voir synthese_exports.csv). Seuls les graphiques utilisent un échantillon.",
+    "bd=0 (non renseigné) et âges hors [BD_MIN, BD_MAX] sont mis à manquant ; bornes à valider par le groupe.",
+    "Les transactions dont l'expiration précède la date de transaction sont conservées et signalées (flag_expire_before_tx).",
+    "Les lignes orphelines (msno absent de members) sont conservées et listées ; décision d'exclusion laissée au groupe.",
+    "La clé (msno, date) des user_logs est vérifiée mais les doublons de clé aux mesures différentes ne sont pas fusionnés.",
+    "LABEL_CUTOFF non fixée tant que la fenêtre de la cible train_v2 n'est pas documentée : le contrôle de fuite temporelle n'est alors pas effectué.",
+    "Les valeurs manquantes de gender et registered_via sont conservées.",
+    "Les dates d'événement antérieures à l'inscription sont comptabilisées mais pas supprimées automatiquement.",
+    "Les volumes et métriques ne sont définitifs qu'après exécution sur les fichiers sources réels."
+  ]
+}
