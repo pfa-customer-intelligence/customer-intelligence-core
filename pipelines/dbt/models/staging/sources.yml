@@ -1,0 +1,39 @@
+version: 2
+
+sources:
+  - name: silver
+    description: Tables Silver produites par T02, T03 et T04.
+    schema: silver
+    tables:
+      - name: telco_clean
+        description: Export T01, une ligne par client, clé `customer_key` = `telco:<Customer ID>` (DAT-01).
+        columns:
+          - name: customer_key
+            tests: [not_null, unique]
+      - name: kkbox_members_clean
+        description: Export T02, une ligne par membre, clé `members_key` = `kkbox:<msno>` (DAT-01).
+        columns:
+          - name: members_key
+            tests: [not_null, unique]
+      - name: amex_labels
+        description: Export T03, une ligne par client, clé `customer_id` = `amex:<customer_ID>` (DAT-01).
+        columns:
+          - name: customer_id
+            tests: [not_null, unique]
+      - name: bank_customers
+        description: Export T04, une ligne par client, clé `customer_id` = `bank:ttrs:<party_rk>` (DAT-01).
+        columns:
+          - name: customer_id
+            tests: [not_null, unique]
+
+  - name: publish
+    description: Objets écrits par T09, lus par les contrôles.
+    schema: publish
+    tables:
+      - name: customer_assignment
+        description: Affectation client vers groupe proposée par T09.
+        columns:
+          - name: gold_customer_id
+            tests: [not_null, unique]
+          - name: group_id
+            tests: [not_null]

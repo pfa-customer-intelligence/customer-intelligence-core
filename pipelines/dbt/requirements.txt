@@ -1,0 +1,7 @@
+# Dépendances de T08.
+#
+# dbt-postgres n'est pas installé : aucun serveur PostgreSQL n'est disponible sur
+# le poste de correction. La cible locale des tests est DuckDB.
+dbt-core==1.12.8
+dbt-duckdb==1.9.4
+duckdb==1.4.4

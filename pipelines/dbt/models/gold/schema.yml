@@ -1,0 +1,45 @@
+version: 2
+
+models:
+  - name: gold_customer_key
+    description: Clé client Gold, une ligne par client publié.
+    columns:
+      - name: gold_customer_id
+        description: Clé Gold `<couverture>:<source>:<identifiant>`.
+        tests: [not_null, unique]
+      - name: customer_id
+        description: Clé Silver DAT-01, `<source>:<identifiant>`.
+        tests: [not_null]
+      - name: source
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['telco', 'kkbox', 'amex', 'bank']
+      - name: group_id
+        tests: [not_null]
+
+  - name: gold_segment_size
+    description: Effectif publié par groupe et par cohorte.
+    columns:
+      - name: group_id
+        tests: [not_null]
+      - name: customer_count
+        tests: [not_null]
+
+  - name: gold_indicator_value
+    description: Valeurs d'indicateurs par groupe ; NULL tant que non calculées.
+    columns:
+      - name: indicator_id
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('indicator_dictionary')
+                field: indicator_id
+
+  - name: gold_group_coverage
+    description: Effectif figé des groupes verrouillés.
+    columns:
+      - name: group_id
+        tests: [not_null]

@@ -14,3 +14,9 @@ __pycache__/
 mlruns/
 node_modules/
 .DS_Store
+
+# dbt (T08, T09) : artefacts de construction et identifiant anonyme de poste.
+target/
+dbt_packages/
+logs/
+.user.yml
