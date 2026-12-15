@@ -5,7 +5,7 @@ Le Gold est construit à partir de la zone de dépôt `staging` alimentée par l
 ## Principes
 
 - Une table Gold par table importée : `gold_telco_customers`, `gold_kkbox_members`, `gold_kkbox_train`, `gold_kkbox_transactions`, `gold_kkbox_user_logs`, `gold_amex_statements`, `gold_amex_labels`, `gold_bank_customers`, `gold_bank_transactions`.
-- Chaque vue ne lit que le **dernier lot réussi** de sa source, filtré sur `_batch_pk` via `ingestion.v_current_batches`. Aucune révision (`telco-r1`, `ttrs-654843a`, …) n'est écrite en dur : le `batch_id` vient du registre T06.
+- Chaque vue ne lit que le **dernier lot publié** de sa source, filtré sur `_batch_pk` via `publish.v_published_batches` (journal T09) ; en mode candidat (`--vars candidate_batch_pk`), elle lit le seul lot candidat dans `ingestion.batches`. Aucune révision (`telco-r1`, `ttrs-654843a`, …) n'est écrite en dur : le `batch_id` vient du registre T06.
 - La colonne `customer_key` est fournie par T01–T04 puis vérifiée et écrite par T06 au format `<source>:<identifiant>`. Le Gold **ne la recalcule pas** : deux sources portant le même identifiant restent deux clients distincts (DAT-01).
 - Aucune valeur absente n'est remplacée par zéro : une colonne sans donnée reste `NULL`.
 - Le calcul des indicateurs et la segmentation (groupes, cohortes) relèvent de tâches ultérieures, notamment T15 : ils ne sont pas dans ce modèle.

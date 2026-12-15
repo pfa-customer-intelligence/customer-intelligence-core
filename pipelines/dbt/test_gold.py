@@ -76,6 +76,12 @@ class GoldBuildTest(unittest.TestCase):
                 "('amex', 1, 'amex-r1'), ('bank', 1, 'bank-r1')) "
                 "AS t(source, batch_pk, batch_id)"
             )
+            # T09 : les vues gold lisent le dernier lot publié ; ici, le lot 1 de chaque source.
+            connection.execute("CREATE SCHEMA publish")
+            connection.execute(
+                "CREATE VIEW publish.v_published_batches AS "
+                "SELECT source, batch_id, batch_pk FROM ingestion.v_current_batches"
+            )
         cls.build = dbt("build", environment=cls.environment)
 
     def test_build_and_all_quality_tests_pass(self):
@@ -180,6 +186,17 @@ class PostgresImportTest(unittest.TestCase):
                     "('telco:C1', (SELECT batch_pk FROM ingestion.v_current_batches "
                     "              WHERE source = 'telco'))"
                 )
+
+            # T09 : les vues gold lisent le dernier lot publié ; les deux lots sont publiés.
+            from pipelines.airflow.publication import apply_schema, publish_batch
+
+            apply_schema(dsn)
+            with psycopg.connect(dsn, autocommit=True) as connection:
+                telco_pk = connection.execute(
+                    "SELECT batch_pk FROM ingestion.batches WHERE source = 'telco' AND batch_id = 'telco-r1'"
+                ).fetchone()[0]
+            self.assertTrue(publish_batch(result.batch_pk, dsn))
+            self.assertTrue(publish_batch(telco_pk, dsn))
 
             build = dbt("build", environment=environment)
             self.assertEqual(build.returncode, 0, build.stdout[-4000:] + build.stderr[-2000:])

@@ -3,6 +3,6 @@
 -- customer_key est déjà au format <source>:<identifiant> : ne pas le recalculer.
 select s.*, b.batch_id
 from {{ source('staging', 'kkbox_user_logs') }} as s
-join {{ source('ingestion', 'v_current_batches') }} as b
+join {{ current_batches() }} as b
   on b.source = 'kkbox'
  and s._batch_pk = b.batch_pk
