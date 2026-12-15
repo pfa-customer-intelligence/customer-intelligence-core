@@ -1,0 +1,24 @@
+name: customer_intelligence
+version: '1.0.0'
+config-version: 2
+profile: customer_intelligence
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+
+target-path: "target"
+clean-targets: ["target", "dbt_packages"]
+
+models:
+  customer_intelligence:
+    staging:
+      +schema: staging_current
+      +materialized: view
+    gold:
+      +schema: gold
+      +materialized: view
+
+seeds:
+  customer_intelligence:
+    +schema: reference

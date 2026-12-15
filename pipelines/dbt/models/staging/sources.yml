@@ -1,0 +1,84 @@
+version: 2
+
+sources:
+  - name: staging
+    description: Zone de dépôt alimentée par l'import reproductible T06 (docs/contracts/ingestion-staging.md).
+    schema: staging
+    tables:
+      - name: telco_customers
+        description: Un client Telco par ligne ; customer_key est déjà préfixé par T01/T06 (DAT-01).
+        columns:
+          - name: customer_key
+            tests: [not_null, unique]
+          - name: _batch_pk
+            tests: [not_null]
+      - name: kkbox_members
+        description: Un membre KKBox par ligne ; clé customer_key préfixée.
+        columns:
+          - name: customer_key
+            tests: [not_null, unique]
+          - name: _batch_pk
+            tests: [not_null]
+      - name: kkbox_train
+        description: Historique d'entrainement KKBox, une ligne par membre.
+        columns:
+          - name: customer_key
+            tests: [not_null, unique]
+          - name: _batch_pk
+            tests: [not_null]
+      - name: kkbox_transactions
+        description: Transactions KKBox ; plusieurs lignes par membre possibles.
+        columns:
+          - name: customer_key
+            tests: [not_null]
+          - name: _batch_pk
+            tests: [not_null]
+      - name: kkbox_user_logs
+        description: Journaux d'activité KKBox ; plusieurs lignes par membre possibles.
+        columns:
+          - name: customer_key
+            tests: [not_null]
+          - name: _batch_pk
+            tests: [not_null]
+      - name: amex_statements
+        description: Relevés AmEx ; plusieurs relevés par client.
+        columns:
+          - name: customer_key
+            tests: [not_null]
+          - name: _batch_pk
+            tests: [not_null]
+      - name: amex_labels
+        description: Étiquettes AmEx, une ligne par client.
+        columns:
+          - name: customer_key
+            tests: [not_null, unique]
+          - name: _batch_pk
+            tests: [not_null]
+      - name: bank_customers
+        description: Clients TTRS, une ligne par client ; clé bank:ttrs:<party_rk> fournie par T04/T06.
+        columns:
+          - name: customer_key
+            tests: [not_null, unique]
+          - name: _batch_pk
+            tests: [not_null]
+      - name: bank_transactions
+        description: Transactions TTRS ; plusieurs lignes par client.
+        columns:
+          - name: customer_key
+            tests: [not_null]
+          - name: _batch_pk
+            tests: [not_null]
+
+  - name: ingestion
+    description: Registre T06 ; le dernier lot réussi de chaque source est le point d'entrée du Gold.
+    schema: ingestion
+    tables:
+      - name: v_current_batches
+        description: Dernier lot réussi par source (source, batch_pk, batch_id, origin, versions).
+        columns:
+          - name: source
+            tests: [not_null, unique]
+          - name: batch_pk
+            tests: [not_null]
+          - name: batch_id
+            tests: [not_null]

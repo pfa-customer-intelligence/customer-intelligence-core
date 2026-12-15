@@ -1,0 +1,71 @@
+version: 2
+
+models:
+  - name: gold_telco_customers
+    description: Client Telco du dernier lot réussi ; clé fournie par T01/T06.
+    columns:
+      - name: customer_key
+        tests: [not_null, unique]
+      - name: batch_id
+        tests: [not_null]
+  - name: gold_kkbox_members
+    description: Membre KKBox du dernier lot réussi.
+    columns:
+      - name: customer_key
+        tests: [not_null, unique]
+      - name: batch_id
+        tests: [not_null]
+  - name: gold_kkbox_train
+    description: Historique d'entrainement KKBox du dernier lot réussi.
+    columns:
+      - name: customer_key
+        tests: [not_null]
+      - name: batch_id
+        tests: [not_null]
+  - name: gold_kkbox_transactions
+    description: Transactions KKBox du dernier lot réussi.
+    columns:
+      - name: customer_key
+        tests: [not_null]
+      - name: batch_id
+        tests: [not_null]
+  - name: gold_kkbox_user_logs
+    description: Journaux d'activité KKBox du dernier lot réussi.
+    columns:
+      - name: customer_key
+        tests: [not_null]
+      - name: batch_id
+        tests: [not_null]
+  - name: gold_amex_statements
+    description: Relevés AmEx du dernier lot réussi.
+    columns:
+      - name: customer_key
+        tests: [not_null]
+      - name: batch_id
+        tests: [not_null]
+  - name: gold_amex_labels
+    description: Étiquettes AmEx du dernier lot réussi.
+    columns:
+      - name: customer_key
+        tests: [not_null, unique]
+      - name: batch_id
+        tests: [not_null]
+  - name: gold_bank_customers
+    description: Clients TTRS du dernier lot réussi ; clé bank:ttrs:<party_rk> fournie par T04/T06.
+    columns:
+      - name: customer_key
+        tests: [not_null, unique]
+      - name: batch_id
+        tests: [not_null]
+  - name: gold_bank_transactions
+    description: Transactions TTRS du dernier lot réussi.
+    columns:
+      - name: customer_key
+        tests: [not_null]
+      - name: batch_id
+        tests: [not_null]
+  - name: gold_indicator_dictionary
+    description: Dictionnaire des indicateurs, sans valeur calculée.
+    columns:
+      - name: indicator_id
+        tests: [not_null, unique]

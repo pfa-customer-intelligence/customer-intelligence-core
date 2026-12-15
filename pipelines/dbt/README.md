@@ -1,0 +1,68 @@
+# T08 — Modèle Gold
+
+Le Gold est construit à partir de la zone de dépôt `staging` alimentée par l'import reproductible T06 (issue #6). Il n'existe aucun schéma `silver` supposé et aucune jointure entre sources.
+
+## Principes
+
+- Une table Gold par table importée : `gold_telco_customers`, `gold_kkbox_members`, `gold_kkbox_train`, `gold_kkbox_transactions`, `gold_kkbox_user_logs`, `gold_amex_statements`, `gold_amex_labels`, `gold_bank_customers`, `gold_bank_transactions`.
+- Chaque vue ne lit que le **dernier lot réussi** de sa source, filtré sur `_batch_pk` via `ingestion.v_current_batches`. Aucune révision (`telco-r1`, `ttrs-654843a`, …) n'est écrite en dur : le `batch_id` vient du registre T06.
+- La colonne `customer_key` est fournie par T01–T04 puis vérifiée et écrite par T06 au format `<source>:<identifiant>`. Le Gold **ne la recalcule pas** : deux sources portant le même identifiant restent deux clients distincts (DAT-01).
+- Aucune valeur absente n'est remplacée par zéro : une colonne sans donnée reste `NULL`.
+- Le calcul des indicateurs et la segmentation (groupes, cohortes) relèvent de tâches ultérieures, notamment T15 : ils ne sont pas dans ce modèle.
+
+## Schémas
+
+| Objet | Schéma | Contenu |
+| --- | --- | --- |
+| Vues `gold_*` | `gold` | Une vue par table importée du dernier lot |
+| Dictionnaire `indicator_dictionary` | `reference` | 16 indicateurs, source unique de la liste |
+| Vues intermédiaires `stg_*` | `staging_current` | Lot courant de chaque source |
+| Sources | `staging`, `ingestion` | Zone de dépôt et registre T06 |
+
+Le schéma `target.schema` de dbt ne sert que de valeur par défaut ; le macro `generate_schema_name` utilise les schémas configurés tels quels, sans préfixe.
+
+## Contrats
+
+- [`docs/contracts/ingestion-staging.md`](../../docs/contracts/ingestion-staging.md) : lot, `staging`, registre `ingestion`, clé `customer_key`.
+- `pipelines/ingestion/contracts/*.yaml` : colonnes, types et clés par source.
+
+## Lancer dbt
+
+Avec PostgreSQL (cible modèle) :
+
+```sh
+python -m pip install -r pipelines/dbt/requirements.txt
+export POSTGRES_USER=... POSTGRES_PASSWORD=... POSTGRES_DB=customer_intelligence
+export DBT_TARGET=postgres
+dbt build --project-dir pipelines/dbt --profiles-dir pipelines/dbt --no-partial-parse
+```
+
+Avec DuckDB (recette locale) :
+
+```sh
+DBT_TARGET=duckdb DBT_DUCKDB_PATH=target/dev.duckdb \
+  dbt build --project-dir pipelines/dbt --profiles-dir pipelines/dbt --no-partial-parse
+```
+
+## Tests
+
+```sh
+python -m unittest pipelines.dbt.test_gold -v
+```
+
+Les tests DuckDB fabriquent un dépôt T06 synthétique (deux clients par source, une ligne d'un lot ancien, une colonne `NULL`) et vérifient trois critères : clés uniques et lot courant, même identifiant dans deux sources distinct, valeur absente laissée à `NULL`.
+
+Pour la même vérification sur PostgreSQL avec un vrai import T06 depuis des Parquet synthétiques :
+
+```sh
+T08_POSTGRES_DSN="host=localhost port=5432 dbname=customer_intelligence user=... password=..." \
+  python -m unittest pipelines.dbt.test_gold -v
+```
+
+Sans `T08_POSTGRES_DSN`, le test PostgreSQL est ignoré et aucun résultat PostgreSQL n'est revendiqué.
+
+## Limites
+
+- Le poste de correction ne dispose ni de PostgreSQL ni de Docker : la cible PostgreSQL est configurée et son test est fourni, mais il n'a pas pu être exécuté ici. Seul DuckDB a été vérifié.
+- Le calcul de `value` des indicateurs n'est pas implémenté : le dictionnaire est une liste de référence, sans valeur fabriquée.
+- Les vues Gold héritent des types des tables `staging` créées par T06 ; un changement de schéma entre deux lots est bloqué par T06, pas par dbt.
