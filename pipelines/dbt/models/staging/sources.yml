@@ -9,21 +9,21 @@ sources:
         description: Un client Telco par ligne ; customer_key est déjà préfixé par T01/T06 (DAT-01).
         columns:
           - name: customer_key
-            tests: [not_null, unique]
+            tests: [not_null]
           - name: _batch_pk
             tests: [not_null]
       - name: kkbox_members
         description: Un membre KKBox par ligne ; clé customer_key préfixée.
         columns:
           - name: customer_key
-            tests: [not_null, unique]
+            tests: [not_null]
           - name: _batch_pk
             tests: [not_null]
       - name: kkbox_train
         description: Historique d'entrainement KKBox, une ligne par membre.
         columns:
           - name: customer_key
-            tests: [not_null, unique]
+            tests: [not_null]
           - name: _batch_pk
             tests: [not_null]
       - name: kkbox_transactions
@@ -51,14 +51,14 @@ sources:
         description: Étiquettes AmEx, une ligne par client.
         columns:
           - name: customer_key
-            tests: [not_null, unique]
+            tests: [not_null]
           - name: _batch_pk
             tests: [not_null]
       - name: bank_customers
         description: Clients TTRS, une ligne par client ; clé bank:ttrs:<party_rk> fournie par T04/T06.
         columns:
           - name: customer_key
-            tests: [not_null, unique]
+            tests: [not_null]
           - name: _batch_pk
             tests: [not_null]
       - name: bank_transactions

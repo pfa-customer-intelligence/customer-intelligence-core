@@ -1,0 +1,14 @@
+# Dépendances de T09, en deux environnements.
+#
+# 1. Environnement Airflow : Airflow 2.10.5 installé avec son fichier de contraintes officiel,
+#    puis les dépendances de T06, que l'étape import appelle dans le même processus :
+#
+#    pip install apache-airflow==2.10.5 \
+#      --constraint https://raw.githubusercontent.com/apache/airflow/constraints-2.10.5/constraints-3.12.txt
+#    pip install -r pipelines/airflow/requirements.txt
+#
+# 2. Environnement dbt séparé (pipelines/dbt/requirements.txt et celui de T06) : dbt-core 1.12.8
+#    demande protobuf 6, alors qu'Airflow 2.10.5 (opentelemetry-proto 1.27.0) exige protobuf < 5.
+#    Le DAG lance dbt par la variable DBT_BIN, chemin de l'exécutable dbt de cet environnement.
+apache-airflow==2.10.5
+-r ../ingestion/requirements.txt
