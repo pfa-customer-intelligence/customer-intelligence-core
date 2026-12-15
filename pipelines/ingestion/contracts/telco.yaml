@@ -1,0 +1,60 @@
+# Contrat de dépôt Telco — proposition `staging-0.1`.
+# Types, colonnes et valeurs autorisées repris de data_prep/telco/dictionary.md (T01).
+# Les types sont des catégories : string, integer, number, boolean, datetime.
+contract_version: staging-0.1
+source: telco
+tables:
+  telco_clean:
+    file: telco_clean.parquet
+    target: telco_customers
+    customer_id_column: Customer ID
+    source_column: source
+    customer_key_column: customer_key
+    key: [Customer ID]
+    extra_columns: forbid
+    columns:
+      source: {type: string, nullable: false}
+      customer_key: {type: string, nullable: false}
+      "Age": {type: integer, nullable: false}
+      "Avg Monthly GB Download": {type: integer, nullable: false}
+      "Avg Monthly Long Distance Charges": {type: number, nullable: false}
+      "City": {type: string, nullable: false}
+      "Contract": {type: string, nullable: false}
+      "Customer ID": {type: string, nullable: false}
+      "Dependents": {type: integer, nullable: false, allowed: [0, 1]}
+      "Device Protection Plan": {type: integer, nullable: false, allowed: [0, 1]}
+      "Gender": {type: string, nullable: false}
+      "Internet Service": {type: integer, nullable: false, allowed: [0, 1]}
+      "Internet Type": {type: string, nullable: false}
+      "Latitude": {type: number, nullable: false}
+      "Longitude": {type: number, nullable: false}
+      "Married": {type: integer, nullable: false, allowed: [0, 1]}
+      "Monthly Charge": {type: number, nullable: false}
+      "Multiple Lines": {type: integer, nullable: false, allowed: [0, 1]}
+      "Number of Dependents": {type: integer, nullable: false}
+      "Number of Referrals": {type: integer, nullable: false}
+      "Offer": {type: string, nullable: false}
+      "Online Backup": {type: integer, nullable: false, allowed: [0, 1]}
+      "Online Security": {type: integer, nullable: false, allowed: [0, 1]}
+      "Paperless Billing": {type: integer, nullable: false, allowed: [0, 1]}
+      "Partner": {type: integer, nullable: false, allowed: [0, 1]}
+      "Payment Method": {type: string, nullable: false}
+      "Phone Service": {type: integer, nullable: false, allowed: [0, 1]}
+      "Population": {type: integer, nullable: false}
+      "Premium Tech Support": {type: integer, nullable: false, allowed: [0, 1]}
+      "Referred a Friend": {type: integer, nullable: false, allowed: [0, 1]}
+      "Satisfaction Score": {type: integer, nullable: false, min: 1, max: 5}
+      "Senior Citizen": {type: integer, nullable: false, allowed: [0, 1]}
+      "Streaming Movies": {type: integer, nullable: false, allowed: [0, 1]}
+      "Streaming Music": {type: integer, nullable: false, allowed: [0, 1]}
+      "Streaming TV": {type: integer, nullable: false, allowed: [0, 1]}
+      "Tenure in Months": {type: integer, nullable: false, min: 1, max: 72}
+      "Total Charges": {type: number, nullable: false}
+      "Total Extra Data Charges": {type: integer, nullable: false}
+      "Total Long Distance Charges": {type: number, nullable: false}
+      "Total Refunds": {type: number, nullable: false}
+      "Total Revenue": {type: number, nullable: false}
+      "Under 30": {type: integer, nullable: false, allowed: [0, 1]}
+      "Unlimited Data": {type: integer, nullable: false, allowed: [0, 1]}
+      "Zip Code": {type: string, nullable: false}
+      "Churn": {type: integer, nullable: false, allowed: [0, 1]}

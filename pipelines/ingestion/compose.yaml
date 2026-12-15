@@ -1,0 +1,24 @@
+name: customer-intelligence-ingestion
+
+# PostgreSQL local pour T06 (registre des lots `ingestion` et zone de dépôt `staging`).
+# T08 (modèle Gold) et T27 (déploiement) reprendront ce service ; la version de l'image est à figer
+# par le groupe après essai de compatibilité (cahier des charges, section 14.2).
+services:
+  postgres:
+    image: postgres:16.4
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?Renseigner POSTGRES_USER dans .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Renseigner POSTGRES_PASSWORD dans .env}
+      POSTGRES_DB: ${POSTGRES_DB:-customer_intelligence}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  postgres-data:

@@ -1,0 +1,66 @@
+# Contrat de dépôt KKBox — proposition `staging-0.1`.
+# Colonnes garanties par le notebook T02 ; d'autres colonnes (flag_expire_before_tx, source_system,
+# is_simulated, ...) sont acceptées et conservées avec le type du fichier.
+# Les orphelins msno -> members sont connus et mesurés par T02 : contrôle en avertissement.
+contract_version: staging-0.1
+source: kkbox
+manifest: synthese_exports.csv
+tables:
+  members:
+    file: members_clean.parquet
+    target: kkbox_members
+    customer_id_column: msno
+    source_column: source_system
+    key: [msno]
+    extra_columns: allow
+    columns:
+      msno: {type: string, nullable: false}
+      city: {type: number, nullable: true}
+      bd: {type: number, nullable: true}
+      gender: {type: string, nullable: true}
+      registered_via: {type: number, nullable: true}
+      registration_init_time: {type: datetime, nullable: true}
+  train:
+    file: train_clean.parquet
+    target: kkbox_train
+    customer_id_column: msno
+    source_column: source_system
+    key: [msno]
+    extra_columns: allow
+    columns:
+      msno: {type: string, nullable: false}
+      is_churn: {type: integer, nullable: false, allowed: [0, 1]}
+  transactions:
+    file: transactions_clean.parquet
+    target: kkbox_transactions
+    customer_id_column: msno
+    extra_columns: allow
+    columns:
+      msno: {type: string, nullable: false}
+      payment_method_id: {type: number, nullable: true}
+      payment_plan_days: {type: number, nullable: false, min: 0}
+      plan_list_price: {type: number, nullable: false, min: 0}
+      actual_amount_paid: {type: number, nullable: false, min: 0}
+      is_auto_renew: {type: number, nullable: false, allowed: [0, 1]}
+      transaction_date: {type: datetime, nullable: false}
+      membership_expire_date: {type: datetime, nullable: false}
+      is_cancel: {type: number, nullable: false, allowed: [0, 1]}
+  user_logs:
+    file: user_logs_clean.parquet
+    target: kkbox_user_logs
+    customer_id_column: msno
+    extra_columns: allow
+    columns:
+      msno: {type: string, nullable: false}
+      date: {type: datetime, nullable: false}
+      num_25: {type: number, nullable: false, min: 0}
+      num_50: {type: number, nullable: false, min: 0}
+      num_75: {type: number, nullable: false, min: 0}
+      num_985: {type: number, nullable: false, min: 0}
+      num_100: {type: number, nullable: false, min: 0}
+      num_unq: {type: number, nullable: false, min: 0}
+      total_secs: {type: number, nullable: false, min: 0, max: 86400}
+relations:
+  - {name: train_to_members, child: train.msno, parent: members.msno, severity: warn}
+  - {name: transactions_to_members, child: transactions.msno, parent: members.msno, severity: warn}
+  - {name: user_logs_to_members, child: user_logs.msno, parent: members.msno, severity: warn}
