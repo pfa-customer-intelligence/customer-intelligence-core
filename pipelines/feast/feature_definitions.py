@@ -1,10 +1,9 @@
 """Versioned offline Feast view for dated KKBox feature snapshots."""
 
-from datetime import timedelta
 from pathlib import Path
 
 from feast import Entity, FeatureService, FeatureView, Field, FileSource, ValueType
-from feast.types import Float64, String
+from feast.types import Float64, String, UnixTimestamp
 
 FEATURE_VERSION = "kkbox_behavior_v1"
 FEATURES = (
@@ -13,7 +12,10 @@ FEATURES = (
     "listening_days_30d",
     "listening_seconds_30d",
 )
+#: Timestamp Feast de la vue : instant où les valeurs du snapshot étaient connues.
 FEATURE_TIMESTAMP = "available_at"
+#: Métadonnées portées par chaque snapshot, restituées telles quelles par l'extraction.
+SNAPSHOT_TIME_FIELDS = ("observed_through", "published_at", "observation_end")
 
 
 def definitions(snapshot_path: Path):
@@ -22,10 +24,14 @@ def definitions(snapshot_path: Path):
     view = FeatureView(
         name=FEATURE_VERSION,
         entities=[customer],
-        ttl=timedelta(days=1),
+        # Pas de TTL : la fraîcheur est une politique explicite (contract.FreshnessPolicy),
+        # appliquée avant la jointure Feast, et non une constante cachée dans la vue.
+        ttl=None,
         schema=[
             *(Field(name=name, dtype=Float64) for name in FEATURES),
+            *(Field(name=name, dtype=UnixTimestamp) for name in SNAPSHOT_TIME_FIELDS),
             Field(name="batch_id", dtype=String),
+            Field(name="feature_version", dtype=String),
         ],
         source=source,
         online=False,
