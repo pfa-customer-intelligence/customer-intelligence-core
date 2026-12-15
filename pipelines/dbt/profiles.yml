@@ -8,11 +8,10 @@ customer_intelligence:
       user: "{{ env_var('POSTGRES_USER', 'postgres') }}"
       password: "{{ env_var('POSTGRES_PASSWORD', '') }}"
       dbname: "{{ env_var('POSTGRES_DB', 'customer_intelligence') }}"
-      schema: silver
+      schema: dbt
       threads: 4
-    # Cible locale, utilisée par les tests faute de serveur PostgreSQL.
     duckdb:
       type: duckdb
       path: "{{ env_var('DBT_DUCKDB_PATH', 'target/dev.duckdb') }}"
-      schema: silver
+      schema: dbt
       threads: 4

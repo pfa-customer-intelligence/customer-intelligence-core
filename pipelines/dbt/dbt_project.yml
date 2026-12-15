@@ -1,33 +1,24 @@
 name: customer_intelligence
-version: "1.0"
-
+version: '1.0.0'
+config-version: 2
 profile: customer_intelligence
 
 model-paths: ["models"]
 seed-paths: ["seeds"]
-test-paths: ["tests"]
 macro-paths: ["macros"]
-analysis-paths: ["analyses"]
-snapshot-paths: ["snapshots"]
 
-clean-targets:
-  - "target"
-  - "dbt_packages"
-  - "logs"
+target-path: "target"
+clean-targets: ["target", "dbt_packages"]
 
-# Les tables de T02 à T05 occupent déjà un schéma unique par couche. dbt réserve
-# les schémas personnalisés aux dossiers déclarés : un schéma par dossier ferait
-# donc échouer la vérification d'appartenance. Tout est donc matérialisé dans le
-# schéma du profil, et les couches se distinguent par le préfixe du nom de vue.
 models:
   customer_intelligence:
-    +materialized: view
+    staging:
+      +schema: staging_current
+      +materialized: view
+    gold:
+      +schema: gold
+      +materialized: view
 
 seeds:
   customer_intelligence:
-    indicator_dictionary:
-      +column_types:
-        indicator_id: varchar
-        grain: varchar
-        source: varchar
-        owner_task: varchar
+    +schema: reference

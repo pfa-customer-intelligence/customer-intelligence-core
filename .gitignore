@@ -1,5 +1,6 @@
 data/
 *.csv
+!pipelines/dbt/seeds/*.csv
 *.csv.gz
 *.parquet
 *.zip
