@@ -1,0 +1,44 @@
+# Contrat de dépôt TTRS (transactions bancaires) — proposition `staging-0.1`,
+# d'après docs/contracts/bank-ttrs.md (`bank-ttrs-0.1`). `currency` est le seul champ nullable.
+# customer_id est déjà préfixé `bank:` : il sert directement de clé client (DAT-01).
+contract_version: staging-0.1
+source: bank
+manifest: quality.json
+tables:
+  bank_customers:
+    file: bank_customers.parquet
+    target: bank_customers
+    customer_id_column: customer_id
+    customer_id_prefixed: true
+    source_column: source
+    key: [customer_id]
+    extra_columns: forbid
+    columns:
+      source: {type: string, nullable: false}
+      customer_id: {type: string, nullable: false}
+      source_customer_id: {type: integer, nullable: false}
+  bank_transactions:
+    file: bank_transactions.parquet
+    target: bank_transactions
+    customer_id_column: customer_id
+    customer_id_prefixed: true
+    source_column: source
+    key: [transaction_id]
+    extra_columns: forbid
+    columns:
+      source: {type: string, nullable: false}
+      data_origin: {type: string, nullable: false}
+      is_simulated: {type: boolean, nullable: false}
+      transaction_id: {type: string, nullable: false}
+      source_row_number: {type: integer, nullable: false, min: 1}
+      customer_id: {type: string, nullable: false}
+      transaction_date: {type: datetime, nullable: false}
+      amount_raw: {type: integer, nullable: false}
+      currency: {type: string, nullable: true}
+      account_type_code: {type: integer, nullable: false, allowed: [1, 2]}
+      transaction_type_code: {type: integer, nullable: false, allowed: [1, 2, 3, 4]}
+      merchant_type_code: {type: integer, nullable: false}
+      merchant_group_code: {type: integer, nullable: false}
+      merchant_category_code: {type: integer, nullable: false, min: 1, max: 37}
+relations:
+  - {name: transactions_to_customers, child: bank_transactions.customer_id, parent: bank_customers.customer_id, severity: block}

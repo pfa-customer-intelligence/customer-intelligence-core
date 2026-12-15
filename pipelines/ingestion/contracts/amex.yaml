@@ -1,0 +1,33 @@
+# Contrat de dépôt AmEx — proposition `staging-0.1`, d'après data_prep/amex/docs/dictionary.md (T03).
+# statements compte 190 variables anonymisées (B_*, D_*, P_*, R_*, S_*) : seules les colonnes de
+# clé sont déclarées ; les autres sont acceptées avec le type du fichier (extra_columns: allow).
+# Le défaut de paiement (`target`) reste dans labels ; il n'est jamais renommé en churn.
+contract_version: staging-0.1
+source: amex
+manifest: manifest.json
+tables:
+  statements:
+    file: statements.parquet
+    target: amex_statements
+    customer_id_column: customer_ID
+    source_column: source
+    key: [customer_ID, S_2]
+    extra_columns: allow
+    columns:
+      source: {type: string, nullable: false}
+      customer_ID: {type: string, nullable: false}
+      S_2: {type: datetime, nullable: false}
+  labels:
+    file: labels.parquet
+    target: amex_labels
+    customer_id_column: customer_ID
+    source_column: source
+    key: [customer_ID]
+    extra_columns: forbid
+    columns:
+      source: {type: string, nullable: false}
+      customer_ID: {type: string, nullable: false}
+      target: {type: integer, nullable: false, allowed: [0, 1]}
+relations:
+  - {name: statements_to_labels, child: statements.customer_ID, parent: labels.customer_ID, severity: block}
+  - {name: labels_to_statements, child: labels.customer_ID, parent: statements.customer_ID, severity: block}
