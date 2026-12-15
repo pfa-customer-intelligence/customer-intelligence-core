@@ -107,7 +107,7 @@ T06_POSTGRES_ADMIN_DSN="host=localhost port=5432 user=<rôle> password=<mot de p
 
 ## Hypothèses et limites
 
-- **Vérifié** avec des fichiers Parquet synthétiques, un stockage dans un dossier local, un client MinIO simulé et PostgreSQL 16.16 installé directement. **Non vérifié** : contre un vrai MinIO de T05, avec l'image `postgres:16.4` du `compose.yaml`, et sur les vrais exports.
+- **Vérifié** avec des fichiers Parquet synthétiques, un stockage dans un dossier local, un client MinIO simulé, PostgreSQL 16.16 installé directement et l'image `postgres:16.4` du `compose.yaml` (suite complète : 27 tests, dont 18 sur la base). **Non vérifié** : contre un vrai MinIO de T05 et sur les vrais exports.
 - Les contrats Telco, KKBox, AmEx et TTRS sont écrits d'après les dictionnaires et contrats de T01 à T04, sans les vrais Parquet. Lancer un premier import de chaque source et corriger les contrats si un type ou une colonne diffère. Les clés de `exports` du manifeste TTRS sont supposées être les noms de fichiers, comme le suppose `storage/handoff.py`.
 - Les types sont contrôlés par catégorie (entier, nombre, texte, date, booléen), pas à la largeur exacte. Les tables `staging` reprennent le type exact du fichier ; un changement de type ou de colonnes entre deux lots est bloqué.
 - Mesure sur un fichier synthétique de 100 000 relevés de 193 colonnes : environ 12 s, pic mémoire environ 700 Mo. Le volume complet (AmEx 5,5 millions de relevés, KKBox 18 millions de journaux) n'a pas été essayé : prévoir de l'espace disque pour les téléchargements et pour la table temporaire, et ajuster `--work-dir`.
