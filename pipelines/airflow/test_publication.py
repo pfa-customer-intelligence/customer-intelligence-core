@@ -92,8 +92,8 @@ class PipelineTestCase(unittest.TestCase):
         environment = mock.patch.dict(os.environ, {
             "POSTGRES_HOST": params.get("host", "localhost"),
             "POSTGRES_PORT": str(params.get("port", "5432")),
-            "POSTGRES_USER": params["user"],
-            "POSTGRES_PASSWORD": params["password"],
+            "POSTGRES_USER": params.get("user", ""),
+            "POSTGRES_PASSWORD": params.get("password", ""),
             "POSTGRES_DB": name,
         })
         environment.start()
