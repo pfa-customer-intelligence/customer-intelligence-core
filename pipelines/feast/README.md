@@ -13,20 +13,57 @@ Le premier contrat couvre le comportement KKBox et produit une extraction Parque
 | `listening_days_30d` | Nombre de jours avec un journal visible dans la fenêtre |
 | `listening_seconds_30d` | Somme de `total_secs` sur la fenêtre |
 
-En l’absence d’observation, la variable reste manquante. La clé `kkbox:<msno>` vient de T06. Une demande contient `customer_key` et `prediction_at`, avec fuseau. Un snapshot contient `customer_key`, `observed_through`, `available_at`, `batch_id` et les quatre variables ci-dessus. L’extraction restitue la demande, les quatre variables, le lot du snapshot et `feature_version` = `kkbox_behavior_v1`. La cible est jointe en aval. Un snapshot peut correspondre à une prédiction si `observed_through <= available_at <= prediction_at` et s’il a au plus un jour.
+## Contrat temporel
+
+Un seul format d’instant : **UTC, à la microseconde** (précision PostgreSQL). Une valeur plus fine est refusée, pas tronquée. Un snapshot porte `observed_through` (fin exclusive de l’observation), `available_at` (instant où il était connu), `batch_id`, `feature_version` et, depuis Gold, `observation_end` et `published_at`. Un snapshot est utilisable si `observed_through <= available_at <= prediction_at`.
+
+La **fraîcheur** est une politique explicite et configurable (`pipelines/feast/contract.py`), à valider par l’équipe :
+
+- fraîcheur d’observation : `prediction_at - observed_through <= max_snapshot_age` (défaut `P1D`) ;
+- fraîcheur de publication : `available_at - observed_through <= max_observation_lag` (défaut `P2D`) et, pour Gold, `published_at - observation_end <= publish_lag_tolerance` (défaut `P30D`).
+
+Une demande sans variable disponible garde sa ligne, variables nulles, avec le motif dans `unavailable_reason`.
 
 ## Reproduire
 
-Avec Python 3.12, depuis la racine. Utiliser des fichiers Parquet hors du dépôt.
+Avec Python 3.12, depuis la racine. Les fichiers Parquet (clés clients) restent hors du dépôt.
 
 ```sh
 python -m pip install -r pipelines/feast/requirements.txt
 python -m unittest pipelines.feast.test_extract -v
-python -m pipelines.feast.extract --requests ../data/features/requests.parquet --snapshots ../data/features/snapshots.parquet --output ../data/features/extraction.parquet
 ```
 
-Pour une extraction depuis Gold, remplacer `--snapshots …` par `--gold` et renseigner les variables `POSTGRES_*` indiquées dans [T08](../dbt/README.md). La lecture utilise les vues KKBox de T08 et le lot publié dans T09, dans une transaction en lecture seule. Les labels restent dans le jeu de données de T11.
+Jeu synthétique minimal (demandes, snapshots, labels) pour la recette complète Feast → T11 :
+
+```sh
+python -m pipelines.feast.make_fixture --output ../data/churn --customers 60 --seed 42
+python -m pipelines.feast.extract --requests ../data/churn/requests.parquet --snapshots ../data/churn/snapshots.parquet --output ../data/churn/extraction.parquet --max-snapshot-age P60D
+```
+
+Extraction depuis Gold (PostgreSQL + journal T09, variables `POSTGRES_*` de [T08](../dbt/README.md)) :
+
+```sh
+POSTGRES_HOST=localhost POSTGRES_PORT=5432 POSTGRES_USER=postgres POSTGRES_PASSWORD=... POSTGRES_DB=customer_intelligence \
+  python -m pipelines.feast.extract --gold --requests ../data/churn/requests.parquet --output ../data/churn/extraction-gold.parquet
+```
+
+Options de fraîcheur : `--max-snapshot-age P1D` et `--freshness-config ../data/churn/freshness.json` (voir `contract.DEFAULT_FRESHNESS_POLICY`).
+
+### PostgreSQL réel
+
+Les tests Gold utilisent une base jetable par test (`T10_POSTGRES_DSN`) :
+
+```sh
+docker run -d --name t10-pg -e POSTGRES_PASSWORD=${POSTGRES_PASSWORD} -p 127.0.0.1:55432:5432 postgres:16.4
+T10_POSTGRES_DSN="host=127.0.0.1 port=55432 user=postgres password=${POSTGRES_PASSWORD} dbname=postgres" \
+  python -m unittest pipelines.feast.test_gold -v
+docker rm -f t10-pg
+```
+
+## Adaptateur Gold
+
+`read_gold` relit `publish.published_batch` (T09) pour choisir, par demande, le lot `kkbox` le plus récemment publié **avant** `prediction_at`, puis calcule les variables sur `staging.kkbox_transactions` / `staging.kkbox_user_logs` de ce lot. Publier un lot plus récent ne change donc pas une demande historique. Les vues `gold.gold_kkbox_*` restent le dernier lot publié (contrat T08 inchangé).
 
 ## Recette en attente
 
-Les vues Gold ne montrent que le dernier lot publié. La lecture Gold laisse les variables manquantes pour les dates antérieures à sa publication. Le mode snapshots permet une relecture historique, à condition de disposer de snapshots dont la date de disponibilité est justifiée. Un export moderne ne constitue pas une preuve de disponibilité en 2017. Il reste à valider le raccordement au Gold partagé, les cohortes et dates de coupure KKBox, ainsi que la politique de fraîcheur avant la recette. Telco ne fournit pas d’historique prédictif daté comparable.
+Les vues Gold ne montrent que le dernier lot publié : l’historique est reconstitué via le journal T09 et les tables `staging`. Un export moderne ne constitue pas une preuve de disponibilité en 2017. Il reste à valider avec l’équipe : le raccordement au Gold partagé, les cohortes et dates de coupure KKBox, les bornes de fraîcheur. Telco ne fournit pas d’historique prédictif daté comparable.
