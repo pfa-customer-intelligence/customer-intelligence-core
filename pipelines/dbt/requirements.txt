@@ -2,5 +2,6 @@
 # tests locaux. Le même dbt build doit passer sur les deux.
 dbt-core==1.12.8
 dbt-duckdb==1.9.4
-dbt-postgres==1.12.8
+dbt-postgres==1.11.0
 duckdb==1.4.4
+psycopg[binary]==3.2.13

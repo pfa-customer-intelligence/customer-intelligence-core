@@ -11,7 +11,6 @@ kkbox_transaction_count,customer,T02,kkbox,Nombre de transactions,Nombre de tran
 amex_default_rate,customer_share,T03,amex,Taux de défaut de paiement,Part des clients dont target vaut 1 (défaut à 120 jours),ratio,"Le défaut AmEx n'est pas le churn ; 458 913 clients"
 amex_statement_count,customer,T03,amex,Nombre de relevés mensuels,Nombre de relevés S_2 par client,count,Dépend de statements.parquet
 amex_late_payment_share,customer,T03,amex,Part des mois en retard,Lecture de l'historique de paiement au niveau supplémentaire,ratio,Codage des colonnes S_* à documenter avant usage
-amex_risk_direction,customer,T03,amex,Catégorie de risque,Dernière catégorie de risque connue du client,category,Dérivé d'une sortie de modèle du producteur ; à considérer comme donnée dérivée
 bank_transaction_count,customer,T04,bank,Nombre d'opérations,Nombre d'opérations observées sur la révision TTRS,count,Le relevé bancaire n'est pas la source complète des dépenses d'un client
 bank_active_days,customer,T04,bank,Jours actifs,Jours distincts avec au moins une opération,jours,Période du 2019-01-01 au 2020-02-29
 bank_category_diversity,customer,T04,bank,Diversité des catégories,Nombre de catégories marchandes distinctes fréquentées,count,Catégories 1 à 37

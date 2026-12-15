@@ -15,7 +15,7 @@ Le Gold est construit à partir de la zone de dépôt `staging` alimentée par l
 | Objet | Schéma | Contenu |
 | --- | --- | --- |
 | Vues `gold_*` | `gold` | Une vue par table importée du dernier lot |
-| Dictionnaire `indicator_dictionary` | `reference` | 17 indicateurs, source unique de la liste |
+| Dictionnaire `indicator_dictionary` | `reference` | 16 indicateurs, source unique de la liste |
 | Vues intermédiaires `stg_*` | `staging_current` | Lot courant de chaque source |
 | Sources | `staging`, `ingestion` | Zone de dépôt et registre T06 |
 

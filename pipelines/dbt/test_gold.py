@@ -127,12 +127,12 @@ class PostgresImportTest(unittest.TestCase):
 
     def test_t06_import_then_dbt_build_on_postgres(self):
         import psycopg
-        from psycopg.conninfo import parse_conninfo
+        from psycopg.conninfo import conninfo_to_dict
         import pyarrow as pa
         import pyarrow.parquet as pq
 
         dsn = os.environ["T08_POSTGRES_DSN"]
-        params = parse_conninfo(dsn)
+        params = conninfo_to_dict(dsn)
         environment = {
             **os.environ,
             "DBT_TARGET": "postgres",
@@ -147,24 +147,14 @@ class PostgresImportTest(unittest.TestCase):
             from importer import run_import
             from objectstore import LocalStore
 
-            customers = pa.table({
-                "source": ["bank"] * 2,
-                "customer_id": ["bank:ttrs:C1", "bank:ttrs:C2"],
-                "source_customer_id": pa.array([1, 2], pa.int64()),
-            })
-            import io
-            buffer = io.BytesIO()
-            pq.write_table(customers, buffer)
-            content = buffer.getvalue()
-            digest = hashlib.sha256(content).hexdigest()
-            path = Path(root) / "silver" / "bank" / "bank-r1" / "observed" / "data" / digest / "bank_customers.parquet"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(content)
-            manifest = {"source": "bank", "exports": {
-                "bank_customers.parquet": {"sha256": digest, "bytes": len(content)}}}
-            mpath = Path(root) / "silver" / "bank" / "bank-r1" / "observed" / "provenance" / "quality.json"
-            mpath.parent.mkdir(parents=True, exist_ok=True)
-            mpath.write_text(json.dumps(manifest), encoding="utf-8")
+            from test_ingest import bank_transactions, deposit_bank
+
+            # currency est nullable : laissée vide dans la deuxième ligne.
+            transactions = bank_transactions()
+            transactions = transactions.set_column(
+                transactions.schema.get_field_index("currency"), "currency",
+                pa.array(["EUR", None, "EUR"], pa.string()))
+            deposit_bank(root, "bank-r1", transactions=transactions)
 
             result = run_import(LocalStore(root), dsn, "bank", "bank-r1", check_manifest=True)
             self.assertEqual(result.status, "loaded")
@@ -172,11 +162,12 @@ class PostgresImportTest(unittest.TestCase):
             # Un client d'une autre source, déposé sans fusion : même identifiant C1.
             with psycopg.connect(dsn, autocommit=True) as connection:
                 connection.execute("DROP SCHEMA IF EXISTS gold, staging_current, reference CASCADE")
-                connection.execute(
-                    "CREATE TABLE IF NOT EXISTS staging.telco_customers "
-                    "(customer_key text, _batch_pk bigint, _source text, _origin text, "
-                    "_row_number bigint, metric_value double precision)"
-                )
+                # telco, kkbox et amex ne sont pas importées ici : tables vides, avec
+                # les seules colonnes lues par les modèles, pour que dbt build compile.
+                for table in ("telco_customers", "kkbox_members", "kkbox_train", "kkbox_transactions",
+                              "kkbox_user_logs", "amex_statements", "amex_labels"):
+                    connection.execute(
+                        f"CREATE TABLE IF NOT EXISTS staging.{table} (customer_key text, _batch_pk bigint)")
                 connection.execute(
                     "INSERT INTO ingestion.batches "
                     "(source, batch_id, origin, input_fingerprint, contract_version, "
@@ -187,7 +178,7 @@ class PostgresImportTest(unittest.TestCase):
                 connection.execute(
                     "INSERT INTO staging.telco_customers VALUES "
                     "('telco:C1', (SELECT batch_pk FROM ingestion.v_current_batches "
-                    "              WHERE source = 'telco'), 'telco', 'observed', 1, NULL)"
+                    "              WHERE source = 'telco'))"
                 )
 
             build = dbt("build", environment=environment)
@@ -202,15 +193,13 @@ class PostgresImportTest(unittest.TestCase):
                     "SELECT customer_key FROM gold.gold_bank_customers "
                     "UNION ALL SELECT customer_key FROM gold.gold_telco_customers"
                 ).fetchall()}
-                self.assertIn("bank:ttrs:C1", keys)
+                self.assertIn("bank:ttrs:1", keys)
                 self.assertIn("telco:C1", keys)
-                nulls, zeros = connection.execute(
-                    "SELECT count(*) FILTER (WHERE metric_value IS NULL), "
-                    "count(*) FILTER (WHERE metric_value = 0) "
-                    "FROM gold.gold_bank_customers"
-                ).fetchone()
-                self.assertEqual(zeros, 0)
-                self.assertGreater(nulls, 0)
+                currencies = connection.execute(
+                    "SELECT source_row_number, currency FROM gold.gold_bank_transactions "
+                    "ORDER BY source_row_number"
+                ).fetchall()
+                self.assertEqual(currencies, [(1, "EUR"), (2, None), (3, "EUR")])
 
 
 if __name__ == "__main__":
