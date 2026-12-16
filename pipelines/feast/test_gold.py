@@ -18,7 +18,11 @@ Il démontre que :
 3. une demande antérieure à toute publication ne renvoie aucun snapshot (variables
    nulles à l'extraction) ;
 4. les variables sont calculées sur la fenêtre de 30 jours UTC précédant la date de
-   prédiction, sur les faits du lot retenu uniquement.
+   prédiction, sur les faits du lot retenu uniquement ;
+5. en rejeu historique, une demande de 2017 est servie par un lot publié en 2026,
+   avec ``available_at = observed_through`` ;
+6. un client présent dans le lot sans activité dans la fenêtre a des variables à 0, un
+   client absent du lot n'a pas de snapshot et reçoit ``customer_not_in_batch``.
 
 Prérequis, jamais ignoré : ``T10_POSTGRES_DSN`` (rôle autorisé à créer une base). Chaque
 exécution crée puis supprime sa propre base.
@@ -36,7 +40,7 @@ import pandas as pd
 
 from .extract import extract
 from .feature_definitions import FEATURES
-from .gold import read_gold
+from .gold import GoldRead, read_gold
 
 ADMIN_DSN = os.getenv("T10_POSTGRES_DSN")
 
@@ -120,6 +124,8 @@ class PostgresGoldTest(unittest.TestCase):
             _insert_logs(connection, 1, [
                 ("kkbox:membre", dt.date(2017, 2, 10), 600.0),
                 ("kkbox:membre", dt.date(2017, 2, 20), 900.0),
+                # Client présent dans le lot 1, sans activité dans les fenêtres testées.
+                ("kkbox:calme", dt.date(2016, 1, 1), 120.0),
             ])
             # Le lot 2 a des valeurs différentes pour le même client : on doit distinguer les lots.
             _insert_transactions(connection, 2, [
@@ -134,16 +140,35 @@ class PostgresGoldTest(unittest.TestCase):
         with self.psycopg.connect(ADMIN_DSN, autocommit=True) as admin:
             admin.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
 
-    def _read(self, rows):
-        requests = pd.DataFrame({
+    @staticmethod
+    def _requests(rows):
+        return pd.DataFrame({
             "customer_key": [row[0] for row in rows],
             "prediction_at": pd.to_datetime([row[1] for row in rows], utc=True),
         })
+
+    def _read(self, rows, availability="publication") -> GoldRead:
         with self.psycopg.connect(self.dsn, row_factory=self.psycopg.rows.dict_row) as connection:
-            return read_gold(requests, connection=connection)
+            return read_gold(self._requests(rows), connection=connection, availability=availability)
+
+    def _publish_only_late_batch(self):
+        """Journal réduit à un lot publié le 15 décembre 2026 portant une transaction de 2017."""
+        with self.psycopg.connect(self.dsn) as connection:
+            connection.execute("DELETE FROM publish.published_batch")
+            connection.execute(
+                "INSERT INTO publish.published_batch (source, batch_id, batch_pk, published_at) "
+                "VALUES ('kkbox', 'kkbox-2026-12', 3, %s)",
+                (dt.datetime(2026, 12, 15, tzinfo=dt.timezone.utc),),
+            )
+            _insert_transactions(connection, 3, [("kkbox:membre", 15.0, dt.date(2017, 2, 10))])
+            connection.commit()
+
+    def _extract(self, rows, availability="publication"):
+        snapshots, absent = self._read(rows, availability)
+        return extract(self._requests(rows), snapshots, availability_basis=availability, absent=absent)
 
     def test_historical_request_is_served_by_the_batch_published_at_its_date(self):
-        snapshots = self._read([("kkbox:membre", "2017-03-05T00:00Z"),
+        snapshots, _ = self._read([("kkbox:membre", "2017-03-05T00:00Z"),
                                 ("kkbox:membre", "2017-04-05T00:00Z")])
         self.assertEqual(snapshots["batch_id"].tolist(), ["kkbox-2017-02", "kkbox-2017-03"])
         # La fenêtre du 5 mars (30 jours avant le 5 mars) porte sur février : deux transactions.
@@ -158,8 +183,71 @@ class PostgresGoldTest(unittest.TestCase):
         self.assertEqual(second["paid_amount_30d"], 99.0)
 
     def test_request_before_any_publication_has_no_snapshot(self):
-        snapshots = self._read([("kkbox:membre", "2017-02-20T00:00Z")])
+        snapshots, absent = self._read([("kkbox:membre", "2017-02-20T00:00Z")])
         self.assertTrue(snapshots.empty)
+        # Sans lot retenu, la demande n'est pas « absente du lot » : son motif reste inchangé.
+        self.assertTrue(absent.empty)
+
+    def test_replay_serves_2017_requests_from_a_batch_published_in_2026(self):
+        self._publish_only_late_batch()
+        rows = [("kkbox:membre", "2017-03-01T00:00Z")]
+        published = self._extract(rows, "publication")
+        self.assertEqual(published.loc[0, "unavailable_reason"], "no_snapshot_before_prediction")
+        self.assertTrue(published.loc[0, list(FEATURES)].isna().all())
+        self.assertIsNone(published.loc[0, "availability_basis"])
+
+        replayed = self._extract(rows, "replay").iloc[0]
+        self.assertTrue(pd.isna(replayed["unavailable_reason"]))
+        self.assertEqual(replayed["transaction_count_30d"], 1.0)
+        self.assertEqual(replayed["paid_amount_30d"], 15.0)
+        self.assertEqual(replayed["batch_id"], "kkbox-2026-12")
+        midnight = pd.Timestamp("2017-03-01T00:00Z")
+        self.assertEqual(replayed["available_at"], midnight)
+        self.assertEqual(replayed["observed_through"], midnight)
+        self.assertTrue(pd.isna(replayed["published_at"]))
+        self.assertTrue(pd.isna(replayed["observation_end"]))
+        self.assertEqual(replayed["availability_basis"], "replay")
+
+    def test_replay_snapshots_omit_publication_columns(self):
+        self._publish_only_late_batch()
+        snapshots, absent = self._read([("kkbox:membre", "2017-03-01T00:00Z")], "replay")
+        self.assertNotIn("published_at", snapshots.columns)
+        self.assertNotIn("observation_end", snapshots.columns)
+        self.assertEqual(snapshots.loc[0, "available_at"], snapshots.loc[0, "observed_through"])
+        self.assertTrue(absent.empty)
+
+    def test_present_customer_without_activity_in_window_has_zero_features(self):
+        result = self._extract([("kkbox:calme", "2017-03-05T00:00Z")])
+        self.assertEqual(result.loc[0, list(FEATURES)].tolist(), [0.0, 0.0, 0.0, 0.0])
+        self.assertTrue(pd.isna(result.loc[0, "unavailable_reason"]))
+        self.assertEqual(result.loc[0, "batch_id"], "kkbox-2017-02")
+        self.assertEqual(result.loc[0, "availability_basis"], "publication")
+
+    def test_present_customer_with_only_transactions_has_zero_listening(self):
+        # Le lot de 2026 n'a qu'une transaction de membre, aucun journal d'écoute.
+        self._publish_only_late_batch()
+        result = self._extract([("kkbox:membre", "2017-03-01T00:00Z")], "replay")
+        self.assertEqual(result.loc[0, "listening_days_30d"], 0.0)
+        self.assertEqual(result.loc[0, "listening_seconds_30d"], 0.0)
+
+    def test_customer_absent_from_batch_is_reported(self):
+        rows = [("kkbox:inconnue", "2017-03-05T00:00Z"), ("kkbox:membre", "2017-03-05T00:00Z")]
+        snapshots, absent = self._read(rows)
+        self.assertEqual(snapshots["customer_key"].tolist(), ["kkbox:membre"])
+        self.assertEqual(absent["customer_key"].tolist(), ["kkbox:inconnue"])
+        self.assertEqual(absent.loc[0, "prediction_at"], pd.Timestamp("2017-03-05T00:00Z"))
+        result = self._extract(rows)
+        self.assertTrue(result.loc[0, list(FEATURES)].isna().all())
+        self.assertEqual(result.loc[0, "unavailable_reason"], "customer_not_in_batch")
+        self.assertIsNone(result.loc[0, "availability_basis"])
+        self.assertTrue(pd.isna(result.loc[1, "unavailable_reason"]))
+        # Même règle en rejeu.
+        replayed = self._extract(rows, "replay")
+        self.assertEqual(replayed.loc[0, "unavailable_reason"], "customer_not_in_batch")
+
+    def test_invalid_availability_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "availability"):
+            self._read([("kkbox:membre", "2017-03-05T00:00Z")], "latest")
 
     def test_extract_uses_gold_snapshots_and_preserves_contract(self):
         requests = pd.DataFrame({
@@ -167,7 +255,7 @@ class PostgresGoldTest(unittest.TestCase):
             "prediction_at": pd.to_datetime(["2017-03-05T00:00Z", "2017-03-05T00:00Z"], utc=True),
         })
         with self.psycopg.connect(self.dsn, row_factory=self.psycopg.rows.dict_row) as connection:
-            snapshots = read_gold(requests.iloc[:1].copy(), connection=connection)
+            snapshots, _ = read_gold(requests.iloc[:1].copy(), connection=connection)
         connection.close()
         result = extract(requests, snapshots)
         self.assertEqual(result.loc[0, "batch_id"], "kkbox-2017-02")

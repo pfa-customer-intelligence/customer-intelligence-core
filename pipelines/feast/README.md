@@ -22,7 +22,7 @@ La **fraîcheur** est une politique explicite et configurable (`pipelines/feast/
 - fraîcheur d’observation : `prediction_at - observed_through <= max_snapshot_age` (défaut `P1D`) ;
 - fraîcheur de publication : `available_at - observed_through <= max_observation_lag` (défaut `P2D`) et, pour Gold, `published_at - observation_end <= publish_lag_tolerance` (défaut `P30D`).
 
-Une demande sans variable disponible garde sa ligne, variables nulles, avec le motif dans `unavailable_reason`.
+Une demande sans variable disponible garde sa ligne, variables nulles, avec le motif dans `unavailable_reason` (`customer_not_in_batch` pour un client absent du lot Gold lu). Une variable à 0 signifie un client présent dans le lot sans activité dans la fenêtre ; `availability_basis` indique l’origine de la datation (`publication`, `replay` ou `snapshot`).
 
 ## Reproduire
 
@@ -47,6 +47,13 @@ POSTGRES_HOST=localhost POSTGRES_PORT=5432 POSTGRES_USER=postgres POSTGRES_PASSW
   python -m pipelines.feast.extract --gold --requests ../data/churn/requests.parquet --output ../data/churn/extraction-gold.parquet
 ```
 
+Rejeu historique pour l’apprentissage et le test sur 2015-2017 (dernier lot publié, `available_at = observed_through`, voir le [contrat](../../docs/contracts/kkbox-feast-v1.md#rejeu-historique)) :
+
+```sh
+POSTGRES_HOST=localhost POSTGRES_PORT=5432 POSTGRES_USER=postgres POSTGRES_PASSWORD=... POSTGRES_DB=customer_intelligence \
+  python -m pipelines.feast.extract --gold --availability replay --requests ../data/churn/requests.parquet --output ../data/churn/extraction-replay.parquet
+```
+
 Options de fraîcheur : `--max-snapshot-age P1D` et `--freshness-config ../data/churn/freshness.json` (voir `contract.DEFAULT_FRESHNESS_POLICY`).
 
 ### PostgreSQL réel
@@ -62,8 +69,8 @@ docker rm -f t10-pg
 
 ## Adaptateur Gold
 
-`read_gold` relit `publish.published_batch` (T09) pour choisir, par demande, le lot `kkbox` le plus récemment publié **avant** `prediction_at`, puis calcule les variables sur `staging.kkbox_transactions` / `staging.kkbox_user_logs` de ce lot. Publier un lot plus récent ne change donc pas une demande historique. Les vues `gold.gold_kkbox_*` restent le dernier lot publié (contrat T08 inchangé).
+`read_gold` relit `publish.published_batch` (T09) pour choisir, par demande, le lot `kkbox` le plus récemment publié **avant** `prediction_at` (mode `publication`, par défaut) ou le dernier lot inscrit (mode `replay`), puis calcule les variables sur `staging.kkbox_transactions` / `staging.kkbox_user_logs` de ce lot. En mode `publication`, publier un lot plus récent ne change donc pas une demande historique. Il rend aussi les demandes dont le client est absent du lot. Les vues `gold.gold_kkbox_*` restent le dernier lot publié (contrat T08 inchangé).
 
 ## Recette en attente
 
-Les vues Gold ne montrent que le dernier lot publié : l’historique est reconstitué via le journal T09 et les tables `staging`. Un export moderne ne constitue pas une preuve de disponibilité en 2017. Il reste à valider avec l’équipe : le raccordement au Gold partagé, les cohortes et dates de coupure KKBox, les bornes de fraîcheur. Telco ne fournit pas d’historique prédictif daté comparable.
+Il reste à valider avec l’équipe : le raccordement au Gold partagé, les cohortes et dates de coupure KKBox, les bornes de fraîcheur. Telco ne fournit pas d’historique prédictif daté comparable.

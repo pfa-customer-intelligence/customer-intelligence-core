@@ -14,18 +14,24 @@ Ils vérifient le contrat de datation et de fraîcheur de l'extraction :
    sont détectés comme une collision avant toute requête ;
 5. ``observed_through <= available_at <= prediction_at`` est contrôlé, le fuseau
    unique est UTC à la microseconde, et la sortie respecte le contrat (une ligne par
-   demande, clés sources, variables nulles si indisponibles).
+   demande, clés sources, variables nulles si indisponibles) ;
+6. ``availability_basis`` est renseigné pour une demande servie et nul sinon, une
+   demande listée comme absente du lot reçoit ``customer_not_in_batch``, et le chemin
+   Feast rend la même chose que le chemin politique, y compris pour des snapshots
+   rejoués sans ``published_at`` ni ``observation_end``.
 
 Le test PostgreSQL (``PostgresGoldTest``) vérifie l'adaptateur Gold réel contre une
 base PostgreSQL : il est ignoré sans ``T10_POSTGRES_DSN``.
 """
 
+import sys
 import unittest
+from unittest import mock
 
 import pandas as pd
 
 from .contract import FreshnessPolicy, to_contract_time
-from .extract import extract, extract_feast
+from .extract import extract, extract_feast, main
 from .feature_definitions import FEATURES, FEATURE_VERSION
 
 #: Politique des tests : bornes larges et explicites, pour ne dépendre que de la règle testée.
@@ -258,8 +264,62 @@ class FeastContractTest(unittest.TestCase):
         self.assertEqual(direct["customer_key"].tolist(), through_feast["customer_key"].tolist())
         self.assertEqual(direct["batch_id"].tolist(), through_feast["batch_id"].tolist())
         self.assertEqual(direct["unavailable_reason"].tolist(), through_feast["unavailable_reason"].tolist())
+        self.assertEqual(direct["availability_basis"].tolist(), through_feast["availability_basis"].tolist())
         for column in FEATURES:
             pd.testing.assert_series_equal(direct[column], through_feast[column])
+
+
+    def test_availability_basis_is_set_for_served_requests_only(self):
+        requests = requests_frame([("kkbox:membre", "2017-03-01T12:00Z"),
+                                   ("kkbox:inconnu", "2017-03-01T12:00Z")])
+        result = extract(requests, dated_snapshots(), OPEN)
+        self.assertEqual(result.loc[0, "availability_basis"], "snapshot")
+        self.assertIsNone(result.loc[1, "availability_basis"])
+        columns = result.columns.tolist()
+        self.assertEqual(columns.index("availability_basis"), columns.index("feature_version") + 1)
+        replay = extract(requests, dated_snapshots(), OPEN, availability_basis="replay")
+        self.assertEqual(replay.loc[0, "availability_basis"], "replay")
+        with self.assertRaisesRegex(ValueError, "availability_basis"):
+            extract(requests, dated_snapshots(), OPEN, availability_basis="latest")
+
+    def test_absent_requests_get_customer_not_in_batch(self):
+        requests = requests_frame([("kkbox:inconnu", "2017-03-01T12:00Z"),
+                                   ("kkbox:inconnu", "2017-03-02T12:00Z"),
+                                   ("kkbox:membre", "2017-03-01T12:00Z")])
+        # Seule la première demande est déclarée absente ; la seconde reste sans snapshot.
+        absent = requests.iloc[:1].copy()
+        result = extract(requests, dated_snapshots(), OPEN, absent=absent)
+        self.assertEqual(result.loc[0, "unavailable_reason"], "customer_not_in_batch")
+        self.assertTrue(result.loc[0, list(FEATURES)].isna().all())
+        self.assertEqual(result.loc[1, "unavailable_reason"], "no_snapshot_before_prediction")
+        self.assertTrue(pd.isna(result.loc[2, "unavailable_reason"]))
+        # Sans snapshot du tout, le motif d'absence s'applique aussi.
+        empty = extract(requests.iloc[:1], snapshots_frame([]), OPEN, absent=absent)
+        self.assertEqual(empty.loc[0, "unavailable_reason"], "customer_not_in_batch")
+
+    def test_feast_path_matches_policy_path_for_replayed_snapshots(self):
+        # Snapshots rejoués : available_at = observed_through, sans colonnes de publication.
+        frames = dated_snapshots().drop(columns=["observation_end", "published_at"]).iloc[[0, 2]]
+        frames["available_at"] = frames["observed_through"]
+        requests = requests_frame([("kkbox:membre", "2017-03-01T12:00Z"),
+                                   ("kkbox:inconnu", "2017-03-01T12:00Z"),
+                                   ("kkbox:membre", "2017-03-06T12:00Z")])
+        absent = requests.iloc[[1]].copy()
+        context = {"availability_basis": "replay", "absent": absent}
+        direct = extract(requests, frames, OPEN, **context)
+        through_feast = extract_feast(requests, frames, OPEN, **context)
+        pd.testing.assert_frame_equal(direct, through_feast)
+        self.assertEqual(direct["batch_id"].tolist(), ["kkbox-a", None, "kkbox-c"])
+        self.assertEqual(direct["availability_basis"].tolist(), ["replay", None, "replay"])
+        self.assertEqual(direct.loc[1, "unavailable_reason"], "customer_not_in_batch")
+        self.assertTrue(direct["published_at"].isna().all())
+
+    def test_availability_option_requires_gold(self):
+        argv = ["extract", "--snapshots", "s.parquet", "--requests", "r.parquet",
+                "--output", "/nonexistent/out.parquet", "--availability", "replay"]
+        with mock.patch.object(sys, "argv", argv), mock.patch("sys.stderr"):
+            with self.assertRaises(SystemExit):
+                main()
 
 
 if __name__ == "__main__":

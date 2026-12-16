@@ -8,8 +8,9 @@ observé) et ``published_at`` (date d'inscription du lot Gold dans le journal T0
 
 L'extraction renvoie une ligne par demande : les quatre variables du dernier snapshot
 exploitable, ``observed_through``, ``available_at``, ``observation_end``,
-``published_at``, ``batch_id``, ``feature_version`` et, pour une demande sans variable
-disponible, le motif dans ``unavailable_reason``.
+``published_at``, ``batch_id``, ``feature_version``, ``availability_basis`` (origine de la
+datation : ``publication``, ``replay`` ou ``snapshot``, pour une demande servie) et, pour
+une demande sans variable disponible, le motif dans ``unavailable_reason``.
 
 Un snapshot est exploitable pour une demande si :
 
@@ -42,9 +43,11 @@ from .contract import (
     to_contract_time,
 )
 from .feature_definitions import (
+    AVAILABILITY_BASES,
     FEATURE_TIMESTAMP,
     FEATURE_VERSION,
     FEATURES,
+    SNAPSHOT_TIME_FIELDS,
     definitions,
 )
 
@@ -54,8 +57,10 @@ SNAPSHOT_REQUIRED = {KEY, "observed_through", FEATURE_TIMESTAMP, "batch_id", "fe
 SNAPSHOT_OPTIONAL = {"observation_end", "published_at"}
 REQUEST_COLUMNS = {KEY, PREDICTION_TIME}
 TIME_OUTPUTS = ("observed_through", FEATURE_TIMESTAMP, "observation_end", "published_at")
-OUTPUT_METADATA = [*TIME_OUTPUTS, "batch_id", "feature_version", "unavailable_reason"]
+OUTPUT_METADATA = [*TIME_OUTPUTS, "batch_id", "feature_version", "availability_basis", "unavailable_reason"]
 REASON_COLUMN = "unavailable_reason"
+NO_SNAPSHOT = "no_snapshot_before_prediction"
+NOT_IN_BATCH = "customer_not_in_batch"
 SNAPSHOT_REQUIRED_ORDER = [KEY, "observed_through", FEATURE_TIMESTAMP, "batch_id",
                            "feature_version", *FEATURES]
 
@@ -184,7 +189,7 @@ def select_snapshots(
     pairs = left.merge(right, on=KEY, how="inner")
     pairs = pairs.loc[pairs[FEATURE_TIMESTAMP] <= pairs[PREDICTION_TIME]].copy()
     best = pd.DataFrame({"_snapshot": pd.Series([None] * len(requests), index=range(len(requests)), dtype="object"),
-                         "_reason": pd.Series("no_snapshot_before_prediction", index=range(len(requests)), dtype="object")})
+                         "_reason": pd.Series(NO_SNAPSHOT, index=range(len(requests)), dtype="object")})
     best.index.name = "_request"
     if pairs.empty:
         return best
@@ -205,17 +210,39 @@ def select_snapshots(
     return best
 
 
+def validate_availability_basis(availability_basis: str) -> None:
+    if availability_basis not in AVAILABILITY_BASES:
+        raise ValueError(f"availability_basis doit valoir l'une de {AVAILABILITY_BASES}, pas {availability_basis!r}.")
+
+
+def mark_absent(requests: pd.DataFrame, reasons: pd.Series, absent: pd.DataFrame | None) -> pd.Series:
+    """Remplace ``no_snapshot_before_prediction`` par ``customer_not_in_batch`` pour les
+    demandes ``absent`` (``customer_key``, ``prediction_at``) : client absent du lot lu."""
+    if absent is None or absent.empty:
+        return reasons
+    absent = absent[[KEY, PREDICTION_TIME]].copy()
+    absent[PREDICTION_TIME] = utc_column(absent, PREDICTION_TIME)
+    keys = pd.MultiIndex.from_frame(requests[[KEY, PREDICTION_TIME]])
+    hit = keys.isin(pd.MultiIndex.from_frame(absent)) & (reasons.to_numpy() == NO_SNAPSHOT)
+    return reasons.mask(hit, NOT_IN_BATCH)
+
+
 def extract(
     requests: pd.DataFrame,
     snapshots: pd.DataFrame,
     policy: FreshnessPolicy | None = None,
+    availability_basis: str = "snapshot",
+    absent: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Extraction Feast commune à l'apprentissage et au scoring par lot.
 
     Une ligne par demande, dans l'ordre des demandes. Sans snapshot exploitable :
-    variables nulles, métadonnées nulles, motif dans ``unavailable_reason``.
+    variables nulles, métadonnées nulles, motif dans ``unavailable_reason``
+    (``customer_not_in_batch`` pour une demande listée dans ``absent``).
+    ``availability_basis`` est recopié sur les demandes servies.
     """
     policy = policy or FreshnessPolicy()
+    validate_availability_basis(availability_basis)
     requests = validate_requests(requests)
     if snapshots.empty:
         snapshots = _empty_snapshots(snapshots.columns)
@@ -223,15 +250,17 @@ def extract(
     selection = select_snapshots(requests, snapshots, policy)
 
     result = requests.copy()
-    result[REASON_COLUMN] = selection["_reason"].to_numpy()
+    result[REASON_COLUMN] = mark_absent(requests, selection["_reason"].reset_index(drop=True), absent).to_numpy()
     result[list(FEATURES)] = float("nan")
     for name in TIME_OUTPUTS:
         result[name] = pd.Series(pd.NaT, index=result.index, dtype="datetime64[ns, UTC]")
     result["batch_id"] = None
     result["feature_version"] = FEATURE_VERSION
+    result["availability_basis"] = None
 
     served = selection.loc[selection["_reason"].isna()]
     if len(served):
+        result.loc[served.index, "availability_basis"] = availability_basis
         chosen = snapshots.iloc[served["_snapshot"].astype(int).to_numpy()]
         chosen.index = served.index
         for name in FEATURES:
@@ -267,7 +296,8 @@ def feast_lookup(requests: pd.DataFrame, snapshots: pd.DataFrame) -> pd.DataFram
         root = Path(directory)
         snapshot_path = root / "snapshots.parquet"
         snapshots.to_parquet(snapshot_path, index=False)
-        customer, view, service = definitions(snapshot_path)
+        time_fields = tuple(name for name in SNAPSHOT_TIME_FIELDS if name in snapshots.columns)
+        customer, view, service = definitions(snapshot_path, time_fields)
         config = RepoConfig(
             project="pfa_customer_intelligence",
             provider="local",
@@ -294,17 +324,24 @@ def extract_feast(
     requests: pd.DataFrame,
     snapshots: pd.DataFrame,
     policy: FreshnessPolicy | None = None,
+    availability_basis: str = "snapshot",
+    absent: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
-    """Chemin Feast de bout en bout : politique appliquée, jointure par Feast, restitution."""
+    """Chemin Feast de bout en bout : politique appliquée, jointure par Feast, restitution.
+
+    Mêmes paramètres et même sortie que ``extract``.
+    """
     policy = policy or FreshnessPolicy()
+    validate_availability_basis(availability_basis)
     requests = validate_requests(requests)
+    context = {"availability_basis": availability_basis, "absent": absent}
     if snapshots.empty:
-        return extract(requests, snapshots, policy)
+        return extract(requests, snapshots, policy, **context)
     snapshots = validate_snapshots(snapshots).reset_index(drop=True)
     selection = select_snapshots(requests, snapshots, policy)
     allowed = selection["_snapshot"].dropna().astype(int)
     if allowed.empty:
-        return extract(requests, snapshots.iloc[:0], policy)
+        return extract(requests, snapshots.iloc[:0], policy, **context)
     candidates = snapshots.iloc[allowed.to_numpy()].copy()
     # La jointure Feast choisit elle-même le snapshot le plus récent disponible : on lui
     # soumet les seuls snapshots que la politique autorise, puis on relit sa sortie par
@@ -312,11 +349,11 @@ def extract_feast(
     looked = feast_lookup(requests, candidates)
     looked = looked.loc[looked["batch_id"].notna()].copy()
     if looked.empty:
-        return extract(requests, snapshots.iloc[:0], policy)
+        return extract(requests, snapshots.iloc[:0], policy, **context)
     looked["feature_version"] = FEATURE_VERSION
     ordered = [*SNAPSHOT_REQUIRED_ORDER,
                *(name for name in SNAPSHOT_OPTIONAL if name in looked.columns)]
-    return extract(requests, looked[[column for column in ordered]], policy)
+    return extract(requests, looked[[column for column in ordered]], policy, **context)
 
 
 def main() -> None:
@@ -324,6 +361,9 @@ def main() -> None:
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--snapshots", type=Path)
     source.add_argument("--gold", action="store_true", help="Lire le lot KKBox publié dans PostgreSQL.")
+    parser.add_argument("--availability", choices=["publication", "replay"],
+                        help="Avec --gold : lot publié à la date de prédiction (publication, défaut) "
+                             "ou dernier lot en rejeu historique (replay).")
     parser.add_argument("--requests", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--timezone", default="UTC", help="Fuseau attendu (UTC pour ce contrat).")
@@ -332,6 +372,8 @@ def main() -> None:
     parser.add_argument("--freshness-config", type=Path,
                         help="Fichier JSON de politique de fraîcheur (voir contract.DEFAULT_FRESHNESS_POLICY).")
     args = parser.parse_args()
+    if args.availability and not args.gold:
+        parser.error("--availability n'est accepté qu'avec --gold.")
     if check_timezone(args.timezone) != "UTC":
         parser.error("Le contrat KKBox v1 fixe le fuseau UTC.")
     policy_values = json.loads(args.freshness_config.read_text(encoding="utf-8")) if args.freshness_config else {}
@@ -348,10 +390,12 @@ def main() -> None:
     if args.gold:
         from .gold import read_gold
 
-        snapshots = read_gold(requests)
+        availability = args.availability or "publication"
+        snapshots, absent = read_gold(requests, availability=availability)
+        result = extract(requests, snapshots, policy, availability_basis=availability, absent=absent)
     else:
-        snapshots = pd.read_parquet(args.snapshots)
-    extract(requests, snapshots, policy).to_parquet(output, index=False)
+        result = extract(requests, pd.read_parquet(args.snapshots), policy)
+    result.to_parquet(output, index=False)
 
 
 if __name__ == "__main__":
