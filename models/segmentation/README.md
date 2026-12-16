@@ -84,4 +84,30 @@ Résultat attendu de la recette sur les 7 043 clients Telco : 7 043 affectés, 0
 
 ## Recette locale
 
-À compléter après l'exécution finale sur l'export T01 régénéré.
+Exécutée depuis le commit de code `91dd43d06bbe33beee8be807549ce82529be9e6c` de la branche `t15-segmentation`, hors du dépôt :
+
+- entrée : `telco_clean.csv` régénéré par `data_prep/telco/telco_preprocessing.py` de `main` (7 043 lignes × 45 colonnes, SHA-256 `943f2e9cd5c8a41715f5d68712f29817557ccac4c3aa5165d274ec76baa6a740`) ;
+- 7 043 clients, 7 043 affectés, 0 non affecté, 9 segments non vides ;
+- empreinte des règles : `58fd6e4a651c2504e37efc979dae10d5677a7dc82613465be1e8f3841df48b02` ;
+- 12 tests unitaires réussis (`python -m unittest models.segmentation.test_segmentation -v`) ;
+- sorties (hors dépôt, dans un nouveau dossier de recette) :
+
+| Fichier | SHA-256 | Taille |
+| --- | --- | ---: |
+| `telco_segments.parquet` | `a6db4d646437791490429aa0e79011a833846855df7d842af7685f8e833a3ae1` | 104 090 octets |
+| `telco_profiles.json` | `affba9852ce778e3cd2f5990668b3f7d920c6064411a734b252123cf907d0372` | 41 865 octets |
+| `telco_profiles.md` | `47af451cebd3e9acc3fe1981989c9c692e2c8f4bdedc33fb21ced75f69bf1b0d` | 11 302 octets |
+
+Effectifs et taux de churn observé (descriptif, jamais utilisé pour l'affectation) :
+
+| Segment | Effectif | Part | Churn observé |
+| --- | ---: | ---: | ---: |
+| `telco_nouveau_flexible` | 1 913 | 27,2 % | 53,5 % |
+| `telco_nouveau_un_an` | 146 | 2,1 % | 8,9 % |
+| `telco_nouveau_deux_ans` | 127 | 1,8 % | 0,0 % |
+| `telco_confirme_flexible` | 1 401 | 19,9 % | 38,7 % |
+| `telco_confirme_un_an` | 761 | 10,8 % | 9,3 % |
+| `telco_confirme_deux_ans` | 456 | 6,5 % | 1,3 % |
+| `telco_fidele_flexible` | 296 | 4,2 % | 30,1 % |
+| `telco_fidele_un_an` | 643 | 9,1 % | 12,8 % |
+| `telco_fidele_deux_ans` | 1 300 | 18,5 % | 3,2 % |
