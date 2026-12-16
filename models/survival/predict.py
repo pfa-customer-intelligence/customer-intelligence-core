@@ -56,6 +56,20 @@ def load_model(model_dir: Path) -> tuple[SurvivalModel, dict]:
     return model, metadata
 
 
+def conditional_survival(model: SurvivalModel, frame: pd.DataFrame, tenure: np.ndarray, horizons) -> np.ndarray:
+    """Matrice lignes × horizons de S(T + h) / S(T) = exp(-(H0(T + h) - H0(T)) × risque relatif).
+
+    ``frame`` : lignes à évaluer (variables ``survival_features_v1``) ; ``tenure`` : ancienneté T
+    de chaque ligne, en mois ; ``horizons`` : h en mois. Aucun masque n'est appliqué : l'appelant
+    écarte les horizons au-delà du suivi de l'apprentissage.
+    """
+    hazard = model.cox.predict_partial_hazard(transform(model.preprocessor, frame)).to_numpy()
+    baseline = cox_cumulative_hazard(model.cox)
+    start = np.asarray(tenure, dtype="float64")
+    end = start[:, None] + np.asarray(horizons, dtype="float64")[None, :]
+    return np.exp(-(baseline.at(end) - baseline.at(start)[:, None]) * hazard[:, None])
+
+
 def predict(telco: pd.DataFrame, model: SurvivalModel, metadata: dict) -> pd.DataFrame:
     """Une ligne par client : probabilités conditionnelles, traçabilité et motif."""
     validate_feature_columns(telco)
@@ -75,16 +89,13 @@ def predict(telco: pd.DataFrame, model: SurvivalModel, metadata: dict) -> pd.Dat
         output[name] = np.nan
     scored = reason.isna()
     if scored.any():
-        hazard = model.cox.predict_partial_hazard(transform(model.preprocessor, frame.loc[scored])).to_numpy()
-        baseline = cox_cumulative_hazard(model.cox)
         start = tenure[scored].to_numpy()
+        conditional = conditional_survival(model, frame.loc[scored], start, HORIZONS_MONTHS)
         beyond = np.zeros(int(scored.sum()), dtype=bool)
-        for horizon, name in zip(HORIZONS_MONTHS, SURVIVAL_COLUMNS, strict=True):
-            end = start + horizon
-            conditional = np.exp(-(baseline.at(end) - baseline.at(start)) * hazard)
-            outside = end > model.max_training_duration
+        for column, (horizon, name) in enumerate(zip(HORIZONS_MONTHS, SURVIVAL_COLUMNS, strict=True)):
+            outside = start + horizon > model.max_training_duration
             beyond |= outside
-            output.loc[scored, name] = np.where(outside, np.nan, conditional)
+            output.loc[scored, name] = np.where(outside, np.nan, conditional[:, column])
         partial = scored.copy()
         partial[scored] = beyond
         reason[partial] = "horizon_beyond_follow_up"

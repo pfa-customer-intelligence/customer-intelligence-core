@@ -363,8 +363,13 @@ class TelcoAssessmentTest(unittest.TestCase):
         self.assertTrue(assessment.supports_survival)
         self.assertFalse(assessment.supports_clv)
         self.assertTrue(any("troncature à gauche" in reason for reason in assessment.reasons))
-        self.assertTrue(any("T13" in reason for reason in assessment.reasons))
+        self.assertIn("CLV impossible : Monthly Charge ou Tenure in Months absent", assessment.reasons)
         self.assertTrue(any("un seul trimestre" in reason for reason in assessment.reasons))
+
+    def test_monthly_charge_and_tenure_support_clv(self):
+        assessment = telco_assessment(["Monthly Charge", "Tenure in Months", "Churn"], rows=True, quarters=1)
+        self.assertTrue(assessment.supports_clv)
+        self.assertIn("CLV possible (T13) : Monthly Charge et survie T12 ; valeur synthétique", assessment.reasons)
 
     def test_two_quarters_lift_the_temporal_limit(self):
         assessment = telco_assessment(["Satisfaction Score", "Churn"], rows=True, quarters=2)
