@@ -11,9 +11,13 @@ Sinon ``probability``, ``risk_class`` et les contributions SHAP restent **nulles
 ``eligibility_reason`` porte le motif (``no_features``, ``no_expiration_context``,
 ``expiration_outside_horizon``). Jamais un zéro artificiel.
 
+Le scoring courant n'accepte pas de variables extraites en rejeu historique
+(``availability_basis = replay``) : le contrat T10 le réserve au mode ``publication``.
+
 Chaque ligne exposée porte : la date de prédiction, la date d'expiration, l'horizon
 effectif (jours), les instants des variables (``observed_through``, ``available_at``),
-le lot Gold (``batch_id``), la version du modèle, la version des variables, l'origine
+le lot Gold (``batch_id``), les métadonnées T10 présentes (``availability_basis``,
+``unavailable_reason``, ``published_at``, ``observation_end``), la version du modèle, la version des variables, l'origine
 des données et la configuration de décision (seuil, version et empreinte).
 """
 
@@ -26,12 +30,15 @@ import pandas as pd
 from xgboost import Booster, DMatrix
 
 from .dataset import (
-    FEATURES, FEATURE_VERSION, HORIZON_DAYS, KEYS, effective_horizon_days,
+    FEATURES, FEATURE_VERSION, HORIZON_DAYS, KEYS, context_expiration, effective_horizon_days,
     scoring_coverage, scoring_eligibility, validate_context, validate_features,
 )
 from .train import file_digest, output_outside_repo
 
 CONTRIBUTION_COLUMNS = [f"shap_{name}" for name in FEATURES] + ["shap_base_log_odds"]
+#: Métadonnées de l'extraction T10 recopiées telles quelles quand elles existent.
+TRACED_COLUMNS = ("observed_through", "available_at", "availability_basis", "unavailable_reason",
+                  "published_at", "observation_end")
 
 
 def score(features, model, metadata, context=None):
@@ -42,6 +49,8 @@ def score(features, model, metadata, context=None):
     if not 0 <= threshold <= 1 or metadata.get("horizon_days_after_expiration") != HORIZON_DAYS:
         raise ValueError("Seuil ou horizon du modèle invalide.")
     features = validate_features(features)
+    if "availability_basis" in features.columns and features["availability_basis"].eq("replay").any():
+        raise ValueError("Le scoring courant exige le mode publication : variables en rejeu (replay) refusées.")
     if context is None:
         raise ValueError("Le scoring exige le contexte d'expiration (customer_key, prediction_at, expires_at).")
     context = validate_context(context)
@@ -49,7 +58,7 @@ def score(features, model, metadata, context=None):
     reason = scoring_eligibility(features, context)
     horizon = effective_horizon_days(features, context)
     scored = features[[*KEYS, "batch_id", "feature_version"]].copy()
-    for name in ("observed_through", "available_at"):
+    for name in TRACED_COLUMNS:
         if name in features.columns:
             scored[name] = features[name]
     scored["model_version"] = metadata["model_version"]
@@ -59,7 +68,7 @@ def score(features, model, metadata, context=None):
     decision = metadata.get("decision_config") or {}
     scored["decision_version"] = decision.get("decision_version")
     scored["decision_fingerprint"] = decision.get("fingerprint")
-    scored["expires_at"] = context["expires_at"].reindex(features.index)
+    scored["expires_at"] = context_expiration(features, context)
     scored["effective_horizon_days"] = horizon
     scored["eligibility_reason"] = reason
     scored["probability"] = float("nan")

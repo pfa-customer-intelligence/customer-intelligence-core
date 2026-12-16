@@ -31,6 +31,10 @@ LABEL_COLUMNS = {"expires_at", "label_known_at", "is_churn"}
 CONTEXT_COLUMNS = {"customer_key", "prediction_at", "expires_at"}
 #: Motifs d'inéligibilité (``eligibility_reason``), exposés dans le fichier de scores.
 ELIGIBLE = None
+#: Origines de datation d'une demande servie (contrat T10, ``availability_basis``).
+AVAILABILITY_BASES = ("publication", "replay", "snapshot")
+#: Clé de rapport pour une demande sans motif ou sans origine de datation renseignée.
+UNSPECIFIED = "unspecified"
 
 
 def check_time(frame, name):
@@ -45,7 +49,7 @@ def validate_features(frame):
     # réduit sans motif ; les deux portent au moins l'ensemble requis.
     required = {*KEYS, *FEATURES, "feature_version", "batch_id"}
     optional = {"observed_through", "available_at", "observation_end", "published_at",
-                "unavailable_reason"}
+                "availability_basis", "unavailable_reason"}
     columns = set(frame.columns)
     if frame.empty or not (required <= columns <= required | optional):
         raise ValueError("Le fichier de variables doit respecter le contrat Feast KKBox v1.")
@@ -57,6 +61,11 @@ def validate_features(frame):
     )
     if not valid_keys.all() or not frame["feature_version"].eq(FEATURE_VERSION).fillna(False).all():
         raise ValueError("Clé KKBox ou version de variables invalide.")
+    if "availability_basis" in frame.columns:
+        basis = frame["availability_basis"]
+        if not (basis.isna() | basis.isin(AVAILABILITY_BASES)).all():
+            raise ValueError(f"availability_basis doit être nulle ou valoir l'une de {AVAILABILITY_BASES}.")
+        frame["availability_basis"] = basis.astype("object").where(basis.notna(), None)
     frame["prediction_at"] = check_time(frame, "prediction_at")
     if "observed_through" in frame.columns:
         frame.loc[frame["observed_through"].notna(), "observed_through"] = check_time(
@@ -144,12 +153,39 @@ def scoring_eligibility(features, context):
     return reason.where(reason.notna(), None)
 
 
+def context_expiration(features, context):
+    """Expiration du contexte jointe par ``(customer_key, prediction_at)``, alignée sur ``features``.
+
+    Une demande absente du contexte reçoit ``NaT`` ; l'ordre et la taille du contexte
+    n'ont aucune influence.
+    """
+    merged = features[[*KEYS]].merge(context[[*KEYS, "expires_at"]], on=KEYS, how="left",
+                                     validate="many_to_one")
+    merged.index = features.index
+    return merged["expires_at"]
+
+
 def effective_horizon_days(features, context):
     """Horizon effectif par demande : jours entre la prédiction et l'expiration."""
-    merged = features[[*KEYS]].merge(context, on=KEYS, how="left")
-    merged.index = features.index
-    days = (merged["expires_at"] - merged["prediction_at"]).dt.total_seconds() / 86400.0
-    return days
+    expires = context_expiration(features, context)
+    return (expires - features["prediction_at"]).dt.total_seconds() / 86400.0
+
+
+def count_by(series):
+    """Nombre de lignes par valeur, une valeur nulle comptée sous ``UNSPECIFIED``."""
+    counts = series.astype("object").where(series.notna(), UNSPECIFIED).value_counts()
+    return {str(key): int(value) for key, value in sorted(counts.items())}
+
+
+def availability_basis_counts(parts):
+    """Lignes retenues par ``availability_basis`` et par partition (``UNSPECIFIED`` si absente)."""
+    report = {}
+    for name, part in parts.items():
+        if "availability_basis" in part.columns:
+            report[name] = count_by(part["availability_basis"])
+        else:
+            report[name] = {UNSPECIFIED: int(len(part))} if len(part) else {}
+    return report
 
 
 def partition(features, labels, validation_start, test_start, evaluation_at):
@@ -188,8 +224,12 @@ def partition(features, labels, validation_start, test_start, evaluation_at):
         cohort = frame.loc[mask]
         known = cohort["label_known_at"].lt(deadline) if operator == "lt" else cohort["label_known_at"].le(deadline)
         with_features = eligible(cohort)
+        missing = cohort.loc[~with_features]
+        reasons = missing["unavailable_reason"] if "unavailable_reason" in missing.columns else pd.Series(
+            None, index=missing.index, dtype="object")
         exclusions[name] = {
             "missing_features": int((~with_features).sum()),
+            "missing_features_by_reason": count_by(reasons),
             "unavailable_label_with_features": int((with_features & ~known).sum()),
         }
         part = cohort.loc[known & with_features]

@@ -38,7 +38,7 @@ from sklearn.preprocessing import StandardScaler
 from xgboost import DMatrix, XGBClassifier
 
 from .dataset import (
-    FEATURES, FEATURE_VERSION, HORIZON_DAYS, LABEL_VERSION, partition,
+    FEATURES, FEATURE_VERSION, HORIZON_DAYS, LABEL_VERSION, availability_basis_counts, partition,
 )
 
 SEED = 42
@@ -211,6 +211,7 @@ def main():
         "evaluation_at": args.evaluation_at.isoformat(),
         "exclusions": exclusions,
         "cohorts": cohorts,
+        "availability_basis_rows": availability_basis_counts(parts),
     }
     output.mkdir(parents=True)
     mlflow.set_tracking_uri(f"sqlite:///{(output / 'tracking.db').as_posix()}")

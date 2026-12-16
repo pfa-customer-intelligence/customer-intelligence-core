@@ -6,15 +6,22 @@
 4. scoring éligible avec contexte d'expiration, inéligible laissé nul, SHAP local
    qui reconstitue la marge, traçabilité (dates, horizon, lot, version, origine) ;
 5. choix de seuil distinct et traçable (version + empreinte) ;
-6. préparation des labels KKBox (renouvellement, résiliation, suivi incomplet).
+6. préparation des labels KKBox (renouvellement, résiliation, suivi incomplet) ;
+7. compatibilité T10 : chaîne réelle make_fixture → extract → partition/train → score,
+   métadonnées recopiées, contexte joint par clé, mode replay refusé au scoring.
 """
 
+import tempfile
 import unittest
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from .dataset import FEATURES, FEATURE_VERSION, HORIZON_DAYS, partition
+from pipelines.feast.extract import extract
+from pipelines.feast.make_fixture import build
+
+from .dataset import FEATURES, FEATURE_VERSION, HORIZON_DAYS, availability_basis_counts, partition, validate_features
 from .labels import prepare_labels
 from .score import CONTRIBUTION_COLUMNS, score
 from .telco import telco_assessment
@@ -155,6 +162,119 @@ class ChurnTest(unittest.TestCase):
         self.assertTrue(pd.isna(scores.loc[0, "probability"]))
 
 
+class FeastCompatibilityTest(unittest.TestCase):
+    """Sortie réelle de ``pipelines.feast.extract`` et métadonnées T10 au scoring."""
+
+    def trained(self):
+        features, labels = examples()
+        parts, _, _ = partition(features, labels, *dates())
+        model, report = train(parts)
+        return features, labels, model.get_booster(), metadata(report)
+
+    def test_real_chain_from_fixture_to_scores(self):
+        with tempfile.TemporaryDirectory(prefix="t11-chain-") as directory:
+            root = Path(directory)
+            build(root, customers=40, seed=7)
+            requests = pd.read_parquet(root / "requests.parquet")
+            labels = pd.read_parquet(root / "labels.parquet")
+            snapshots = pd.read_parquet(root / "snapshots.parquet")
+        extraction = extract(requests, snapshots)
+        self.assertIn("availability_basis", extraction.columns)
+        self.assertTrue(extraction["availability_basis"].dropna().eq("snapshot").all())
+        boundaries = tuple(pd.Timestamp(day, tz="UTC") for day in ("2017-03-20", "2017-05-20", "2017-07-30"))
+        parts, exclusions, cohorts = partition(extraction, labels, *boundaries)
+        model, report = train(parts)
+        self.assertTrue(report["shap_reconstructs_margin"]["consistent"])
+        self.assertIn("missing_features_by_reason", exclusions["train"])
+        counts = availability_basis_counts(parts)
+        self.assertEqual(counts["train"], {"snapshot": cohorts["train"]["rows"]})
+        self.assertEqual(sum(sum(value.values()) for value in counts.values()),
+                         sum(cohort["rows"] for cohort in cohorts.values()))
+        requested = extraction.loc[extraction["prediction_at"].eq(extraction["prediction_at"].max())]
+        context = labels[["customer_key", "prediction_at", "expires_at"]]
+        scores = score(requested, model.get_booster(), metadata(report), context)
+        self.assertEqual(len(scores), len(requested))
+        self.assertTrue(scores["probability"].notna().all())
+        self.assertTrue(scores["effective_horizon_days"].eq(10.0).all())
+        for column in ("availability_basis", "unavailable_reason", "published_at", "observation_end"):
+            self.assertIn(column, scores.columns)
+        self.assertTrue(scores["availability_basis"].eq("snapshot").all())
+        np.testing.assert_array_equal(scores["published_at"].to_numpy(), requested["published_at"].to_numpy())
+
+    def test_features_accept_availability_basis_and_reject_unknown_values(self):
+        features, _ = examples()
+        features["availability_basis"] = "publication"
+        features.loc[0, "availability_basis"] = None
+        features.loc[1, "availability_basis"] = "replay"
+        features.loc[2, "availability_basis"] = "snapshot"
+        validated = validate_features(features)
+        self.assertIsNone(validated.loc[0, "availability_basis"])
+        features.loc[3, "availability_basis"] = "live"
+        with self.assertRaisesRegex(ValueError, "availability_basis"):
+            validate_features(features)
+
+    def test_mixed_and_partial_context_is_joined_by_key(self):
+        features, labels, model, model_metadata = self.trained()
+        requested = features.iloc[-16:].copy().reset_index(drop=True)
+        context = labels.iloc[-16:][["customer_key", "prediction_at", "expires_at"]].copy()
+        # Expiration propre à chaque client, contexte mélangé, deux demandes absentes,
+        # et une ligne de contexte d'une autre date de prédiction.
+        context["expires_at"] = context["prediction_at"] + pd.to_timedelta(range(1, 17), unit="D")
+        expected = context.set_index("customer_key")["expires_at"]
+        context = context.iloc[2:].sample(frac=1.0, random_state=3)
+        stray = context.iloc[[0]].copy()
+        stray["prediction_at"] -= pd.Timedelta(days=60)
+        stray["expires_at"] = stray["prediction_at"]
+        context = pd.concat([stray, context]).reset_index(drop=True)
+        scores = score(requested, model, model_metadata, context)
+        for position in (0, 1):
+            self.assertTrue(pd.isna(scores.loc[position, "expires_at"]))
+            self.assertTrue(pd.isna(scores.loc[position, "effective_horizon_days"]))
+            self.assertEqual(scores.loc[position, "eligibility_reason"], "no_expiration_context")
+        for _, row in scores.iloc[2:].iterrows():
+            self.assertEqual(row["expires_at"], expected[row["customer_key"]])
+            self.assertAlmostEqual(row["effective_horizon_days"],
+                                   (row["expires_at"] - row["prediction_at"]).total_seconds() / 86400.0)
+        self.assertTrue(scores.iloc[2:]["probability"].notna().all())
+
+    def test_customer_not_in_batch_is_no_features_and_keeps_reason(self):
+        features, labels, model, model_metadata = self.trained()
+        requested = features.iloc[-16:].copy().reset_index(drop=True)
+        requested["availability_basis"] = "publication"
+        requested["unavailable_reason"] = None
+        requested.loc[0, FEATURES] = np.nan
+        requested.loc[0, ["batch_id", "availability_basis"]] = None
+        requested.loc[0, "unavailable_reason"] = "customer_not_in_batch"
+        context = labels.iloc[-16:][["customer_key", "prediction_at", "expires_at"]]
+        scores = score(requested, model, model_metadata, context)
+        self.assertEqual(scores.loc[0, "eligibility_reason"], "no_features")
+        self.assertEqual(scores.loc[0, "unavailable_reason"], "customer_not_in_batch")
+        self.assertTrue(scores.loc[0, ["probability", *CONTRIBUTION_COLUMNS]].isna().all())
+        self.assertTrue(scores.loc[1:, "availability_basis"].eq("publication").all())
+
+    def test_missing_features_are_broken_down_by_unavailable_reason(self):
+        features, labels = examples()
+        features["unavailable_reason"] = None
+        for position, reason in ((0, "customer_not_in_batch"), (1, "customer_not_in_batch"),
+                                 (2, "no_snapshot_before_prediction")):
+            features.loc[position, FEATURES] = np.nan
+            features.loc[position, "unavailable_reason"] = reason
+        _, exclusions, _ = partition(features, labels, *dates())
+        self.assertEqual(exclusions["train"]["missing_features"], 3)
+        self.assertEqual(exclusions["train"]["missing_features_by_reason"],
+                         {"customer_not_in_batch": 2, "no_snapshot_before_prediction": 1})
+        self.assertEqual(exclusions["test"]["missing_features_by_reason"], {})
+
+    def test_replay_features_are_refused_at_scoring(self):
+        features, labels, model, model_metadata = self.trained()
+        requested = features.iloc[-16:].copy().reset_index(drop=True)
+        requested["availability_basis"] = "publication"
+        requested.loc[5, "availability_basis"] = "replay"
+        context = labels.iloc[-16:][["customer_key", "prediction_at", "expires_at"]]
+        with self.assertRaisesRegex(ValueError, "replay"):
+            score(requested, model, model_metadata, context)
+
+
 class LabelPreparationTest(unittest.TestCase):
     def transactions(self):
         return pd.DataFrame({
@@ -184,6 +304,42 @@ class LabelPreparationTest(unittest.TestCase):
         self.assertTrue(labels["is_churn"].isna().all())
         self.assertEqual(report["label_unknown_incomplete_follow_up"], 2)
         self.assertEqual(report["label_known"], 0)
+
+    def test_renewal_cases_around_expiration(self):
+        """A : renouvelé le jour de l'expiration ; B : renouvellement anticipé hors cohorte ;
+        C : renouvelé dans les 30 jours ; D : aucun renouvellement."""
+        transactions = pd.DataFrame({
+            "msno": ["A", "A", "B", "B", "C", "C", "D"],
+            "transaction_date": pd.to_datetime([
+                "2017-02-28", "2017-03-31", "2017-02-28", "2017-03-15", "2017-02-28", "2017-04-10",
+                "2017-02-28"]),
+            "membership_expire_date": pd.to_datetime([
+                "2017-03-31", "2017-04-30", "2017-03-31", "2017-04-30", "2017-03-31", "2017-05-10",
+                "2017-03-31"]),
+            "is_cancel": [0, 0, 0, 0, 0, 0, 0],
+        })
+        labels, report = prepare_labels(transactions, coverage_through=pd.Timestamp("2017-06-30"))
+        by_key = labels.set_index("customer_key")
+        self.assertEqual(by_key.loc["kkbox:A", "is_churn"], 0)
+        self.assertNotIn("kkbox:B", by_key.index)
+        self.assertEqual(by_key.loc["kkbox:C", "is_churn"], 0)
+        self.assertEqual(by_key.loc["kkbox:D", "is_churn"], 1)
+        self.assertEqual(report["eligible_expirations"], 3)
+        expires = pd.Timestamp("2017-03-31", tz="UTC")
+        self.assertTrue(labels["expires_at"].eq(expires).all())
+        self.assertTrue(labels["prediction_at"].eq(expires - pd.Timedelta(days=1)).all())
+        self.assertTrue(labels["label_known_at"].eq(expires + pd.Timedelta(days=30)).all())
+
+    def test_renewal_after_window_or_cancelled_is_churn(self):
+        transactions = pd.DataFrame({
+            "msno": ["late", "late", "cancelled", "cancelled"],
+            "transaction_date": pd.to_datetime(["2017-02-28", "2017-05-01", "2017-02-28", "2017-04-05"]),
+            "membership_expire_date": pd.to_datetime(["2017-03-31", "2017-06-01", "2017-03-31", "2017-05-05"]),
+            "is_cancel": [0, 0, 0, 1],
+        })
+        labels, _ = prepare_labels(transactions, coverage_through=pd.Timestamp("2017-06-30"))
+        self.assertEqual(labels.set_index("customer_key")["is_churn"].to_dict(),
+                         {"kkbox:cancelled": 1, "kkbox:late": 1})
 
     def test_train_labels_are_only_compared_never_used(self):
         train_labels = pd.DataFrame({"msno": ["churn", "renew"], "is_churn": [1, 1]})

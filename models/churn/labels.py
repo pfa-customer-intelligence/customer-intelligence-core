@@ -9,12 +9,20 @@ compétition évalue avril 2017 à partir des mêmes tables.
 Le label est donc défini **par expiration dans un mois cible**, pas par « dernier
 abonnement connu » :
 
-1. on retient les transactions dont ``membership_expire_date`` tombe dans le mois cible
-   et ``is_cancel = 0`` (une résiliation annulée n'est pas un churn : le membre peut
-   changer d'offre) ;
-2. le label vaut 1 (churn) s'il n'existe aucune transaction postérieure à l'expiration
-   dans les 30 jours qui renouvelle vers une date plus lointaine ;
-3. le label n'est **connu** que si les transactions observées couvrent la fin de la
+1. seules les transactions ``is_cancel = 0`` comptent (une transaction de résiliation
+   ne fixe ni l'expiration ciblée ni un renouvellement) ;
+2. l'expiration ciblée ``expires_at`` est la dernière ``membership_expire_date`` des
+   transactions datées au plus tard à ``prediction_at`` (veille de l'expiration) : c'est
+   l'expiration connue au moment de la décision. Le membre n'entre dans la cohorte que
+   si cette expiration tombe dans le mois cible. Un renouvellement anticipé (daté avant
+   ``prediction_at``) repousse donc l'expiration connue et peut sortir le membre du mois ;
+   si plusieurs expirations du mois cible remplissent la condition, la plus lointaine
+   est retenue (une ligne par membre) ;
+3. un renouvellement est une transaction datée **après** ``prediction_at`` et au plus
+   tard à ``expires_at + 30 jours``, avec une expiration plus lointaine que
+   ``expires_at`` : une transaction datée du jour même de l'expiration compte ;
+4. le label vaut 1 (churn) sans renouvellement, 0 sinon ;
+5. le label n'est **connu** que si les transactions observées couvrent la fin de la
    fenêtre de 30 jours après expiration.
 
 **Suivi incomplet.** L'export T02 (``churn_comp_refresh`` : ``transactions_v2`` jusqu'au
@@ -105,37 +113,44 @@ def prepare_labels(
     if observed_through.tzinfo is not None:
         observed_through = observed_through.tz_convert("UTC").tz_localize(None)
 
-    # Éligibilité : expiration dans un mois cible, non annulée, transaction antérieure au mois.
-    targets = frame.loc[
-        _month_mask(frame["membership_expire_date"], target_months) & frame["is_cancel"].eq(0)
-    ].copy()
-    # Une ligne par membre : la dernière expiration ciblée (la plus lointaine).
-    targets = targets.sort_values(["msno", "membership_expire_date", "transaction_date"])
-    targets = targets.groupby("msno", as_index=False).tail(1)
-    targets = targets.set_index("msno")
+    active = frame.loc[frame["is_cancel"].eq(0), ["msno", "transaction_date", "membership_expire_date"]]
+    lead = pd.Timedelta(days=PREDICTION_LEAD_DAYS)
+    window = pd.Timedelta(days=RENEWAL_WINDOW_DAYS)
 
-    by_member = frame.groupby("msno")
-    rows = []
-    for msno, target in targets.iterrows():
-        expires = pd.Timestamp(target["membership_expire_date"])
-        known_at = expires + pd.Timedelta(days=RENEWAL_WINDOW_DAYS)
-        prediction = expires - pd.Timedelta(days=PREDICTION_LEAD_DAYS)
-        member = by_member.get_group(msno)
-        window = member.loc[
-            member["transaction_date"].gt(expires) & member["transaction_date"].le(known_at)
-        ]
-        renewal = window.loc[
-            window["is_cancel"].eq(0) & window["membership_expire_date"].gt(expires)
-        ]
-        complete = known_at <= observed_through
-        rows.append({
-            "customer_key": f"kkbox:{msno}",
-            "prediction_at": prediction.tz_localize("UTC"),
-            "expires_at": expires.tz_localize("UTC"),
-            "label_known_at": known_at.tz_localize("UTC") if complete else pd.NaT,
-            "is_churn": (0 if len(renewal) else 1) if complete else pd.NA,
-        })
-    labels = pd.DataFrame(rows, columns=LABEL_FIELDS)
+    # Expirations candidates du mois cible ; chacune n'est retenue que si elle est la
+    # dernière expiration connue à sa propre date de prédiction (veille de l'expiration).
+    candidates = active.loc[_month_mask(active["membership_expire_date"], target_months),
+                            ["msno", "membership_expire_date"]].drop_duplicates()
+    candidates = candidates.rename(columns={"membership_expire_date": "expires_at"})
+    candidates["prediction_at"] = candidates["expires_at"] - lead
+    known = candidates.merge(active, on="msno")
+    known = known.loc[known["transaction_date"].le(known["prediction_at"])]
+    latest = known.groupby(["msno", "expires_at"], as_index=False)["membership_expire_date"].max()
+    targets = latest.loc[latest["membership_expire_date"].eq(latest["expires_at"]), ["msno", "expires_at"]]
+    targets = targets.sort_values(["msno", "expires_at"]).groupby("msno", as_index=False).tail(1)
+    targets["prediction_at"] = targets["expires_at"] - lead
+    targets["known_at"] = targets["expires_at"] + window
+
+    # Renouvellement : transaction non annulée après la prédiction, au plus tard 30 jours
+    # après l'expiration, vers une expiration plus lointaine.
+    follow = targets.merge(active, on="msno")
+    renewed = follow.loc[
+        follow["transaction_date"].gt(follow["prediction_at"])
+        & follow["transaction_date"].le(follow["known_at"])
+        & follow["membership_expire_date"].gt(follow["expires_at"]),
+        "msno",
+    ]
+    targets = targets.sort_values("msno").reset_index(drop=True)
+    complete = targets["known_at"].le(observed_through)
+    churn = (~targets["msno"].isin(set(renewed))).astype("int8")
+    rows = pd.DataFrame({
+        "customer_key": "kkbox:" + targets["msno"].astype(str),
+        "prediction_at": targets["prediction_at"].dt.tz_localize("UTC"),
+        "expires_at": targets["expires_at"].dt.tz_localize("UTC"),
+        "label_known_at": targets["known_at"].dt.tz_localize("UTC").where(complete),
+        "is_churn": churn.astype("Int8").where(complete),
+    })
+    labels = rows.loc[:, LABEL_FIELDS].copy()
     labels["is_churn"] = labels["is_churn"].astype("Int8")
 
     report = coverage_report(labels, frame, observed_through, targets, target_months)
