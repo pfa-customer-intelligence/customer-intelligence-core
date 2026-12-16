@@ -10,6 +10,10 @@ entraîner de modèle ni revendiquer de métrique sur données réelles :
 - il n'existe qu'un seul trimestre, sans date de référence par client ni historique
   daté : pas de partition chronologique honnête ni de fenêtre d'observation datée.
 
+La survie (T12) reste possible : l'ancienneté `Tenure in Months` donne la durée et les
+clients restés sont censurés à droite, avec une troncature à gauche (seuls les clients
+présents dans le trimestre figurent). La CLV relève de T13.
+
 La fonction `telco_assessment` reçoit le dictionnaire des colonnes Telco (T01) et
 renvoie ce que l'extrait peut supporter, colonne par colonne, sans invention.
 """
@@ -44,7 +48,8 @@ class TelcoAssessment:
     supports_xgboost_baseline: bool
     supports_temporal_validation: bool
     supports_feast_historical: bool
-    supports_survival_or_clv: bool
+    supports_survival: bool
+    supports_clv: bool
     leakage_columns: dict
     excluded_columns: dict
     reasons: tuple
@@ -71,6 +76,9 @@ def telco_assessment(columns, rows=True, quarters=1):
     if not rows:
         reasons.append("aucune date de référence par client ni historique daté")
     reasons.append("Feast historique non applicable : aucune date de référence par client")
+    reasons.append("survie possible : ancienneté « Tenure in Months » et censure à droite des clients restés ; "
+                   "troncature à gauche, seuls les clients présents dans le trimestre figurent")
+    reasons.append("CLV non évaluée ici : traitée par T13")
     return TelcoAssessment(
         source="telco",
         rows=int(rows) if isinstance(rows, (int, bool)) else 0,
@@ -79,7 +87,8 @@ def telco_assessment(columns, rows=True, quarters=1):
         supports_xgboost_baseline=bool(rows) and "Churn" in available,
         supports_temporal_validation=temporal,
         supports_feast_historical=False,
-        supports_survival_or_clv=False,
+        supports_survival=True,
+        supports_clv=False,
         leakage_columns=leakage,
         excluded_columns=excluded,
         reasons=tuple(reasons),
