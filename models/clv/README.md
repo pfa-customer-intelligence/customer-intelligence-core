@@ -1,0 +1,47 @@
+# T13 — Estimation de CLV
+
+CLV de revenu à horizon fini sur Telco, à partir de la survie conditionnelle T12, données fictives (`data_origin = synthetic`). Pour KKBox, le code calcule un revenu mensuel, sans CLV : aucun modèle de survie KKBox n'est entraîné.
+
+[Contrat CLV v1](../../docs/contracts/clv-v1.md) · [Contrat survie v1](../../docs/contracts/survival-v1.md)
+
+## Définitions
+
+- **CLV de revenu** : `revenue_clv = monthly_revenue × Σ S(T + m) / S(T) × (1 + r)^(-m/12)`, m = 1..H ; T = ancienneté actuelle, S = survie du modèle de Cox T12.
+- **Revenu** : `Monthly Charge`, supposée constante et encaissée en fin de mois ; frais longue distance et données supplémentaires exclus.
+- **Paramètres** : horizon H = 12 mois, actualisation r = 10 % par an par défaut ; `margin_clv` seulement avec `--margin-rate` (aucun coût dans la source).
+- **Unité** : unité monétaire de la source, non déclarée (`amount_unit = source`).
+- **Motifs** : `invalid_tenure`, `no_features`, `already_churned`, `invalid_revenue`, `horizon_beyond_follow_up`. Une CLV non calculable reste nulle, jamais 0.
+- **Évaluation** : Spearman et recouvrement des 20 % du haut contre la `CLTV` d'IBM, sur la partition test de T12 seulement. La CLTV est une référence de cohérence, pas une vérité, et n'est jamais une entrée.
+- **KKBox** : `monthly_revenue = actual_amount_paid × 30 / payment_plan_days`, dernière transaction non annulée avant `as_of` ; CLV nulle (`no_survival_model`).
+
+## Reproduire
+
+Avec Python 3.12, depuis la racine du dépôt, dans un venv hors du dépôt. Toutes les sorties vont hors du dépôt (`../data/clv`) ; les commandes refusent un chemin dans le dépôt et un fichier existant.
+
+```sh
+python -m pip install -r models/clv/requirements.txt -r models/churn/requirements.txt -r pipelines/feast/requirements.txt
+python -m unittest models.survival.test_survival models.clv.test_clv models.churn.test_churn -v
+
+# Recette sur un telco_clean et un telco_validation synthétiques (générateur des tests T12).
+mkdir -p ../data/clv
+python -c "from models.survival.test_survival import synthetic_telco; synthetic_telco(7043, seed=42).to_parquet('../data/clv/telco_clean.parquet', index=False)"
+python -c "import numpy as np, pandas as pd; t = pd.read_parquet('../data/clv/telco_clean.parquet'); t[['source', 'customer_key', 'Customer ID', 'Churn']].assign(CLTV=np.random.default_rng(42).integers(2003, 6501, len(t))).to_csv('../data/clv/telco_validation.csv', index=False)"
+
+# Modèle de survie T12, puis CLV Telco avec évaluation contre la CLTV.
+python -m models.survival.train --telco ../data/clv/telco_clean.parquet --code-revision "$(git rev-parse HEAD)" --output-dir ../data/clv/survival-01
+python -m models.clv.telco --telco ../data/clv/telco_clean.parquet --model-dir ../data/clv/survival-01 --output ../data/clv/clv.parquet --validation ../data/clv/telco_validation.csv --evaluation ../data/clv/evaluation.json
+
+# KKBox : revenu mensuel sur le vrai export T02, sans CLV.
+python -m models.clv.kkbox --transactions ../data/churn/transactions_clean.parquet --as-of 2017-03-31 --output ../data/clv/kkbox-revenue.parquet --report ../data/clv/kkbox-report.json
+```
+
+Le vrai `telco_clean.parquet` et le vrai `telco_validation.csv` (T01, T05) se passent de la même façon à `--telco` et `--validation`. Options : `--horizon-months`, `--discount-rate`, `--margin-rate` ; `--validation` et `--evaluation` vont ensemble.
+
+`models.clv.telco` vérifie l'empreinte du modèle T12 avant de le charger et écrit `clv.parquet` et, avec `--validation`, `evaluation.json`.
+
+## Limites
+
+- **Telco** : données fictives d'un seul trimestre ; CLV et CLTV sont toutes deux synthétiques, leur accord ne vaut pas résultat sur données observées. Ancienneté plafonnée à 72 mois : avec H = 12, la CLV n'est calculée que pour T ≤ 60 mois. Troncature à gauche non corrigée (héritée de T12).
+- **Revenu** : `Monthly Charge` constante, sans coût ni marge déclarés ; unité monétaire inconnue.
+- **KKBox** : revenu observé seulement ; aucune CLV tant qu'aucun modèle de survie KKBox n'est entraîné (voir `models/survival/README.md`).
+- **Banque et AmEx** : aucune CLV (TTRS sans revenu, marge ni devise ; AmEx = défaut de paiement, jamais churn). Aucune jointure entre sources.

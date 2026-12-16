@@ -12,7 +12,8 @@ entraîner de modèle ni revendiquer de métrique sur données réelles :
 
 La survie (T12) reste possible : l'ancienneté `Tenure in Months` donne la durée et les
 clients restés sont censurés à droite, avec une troncature à gauche (seuls les clients
-présents dans le trimestre figurent). La CLV relève de T13.
+présents dans le trimestre figurent). La CLV (T13) est possible si `Monthly Charge` et
+`Tenure in Months` sont disponibles, avec la survie T12 ; la valeur reste synthétique.
 
 La fonction `telco_assessment` reçoit le dictionnaire des colonnes Telco (T01) et
 renvoie ce que l'extrait peut supporter, colonne par colonne, sans invention.
@@ -78,7 +79,11 @@ def telco_assessment(columns, rows=True, quarters=1):
     reasons.append("Feast historique non applicable : aucune date de référence par client")
     reasons.append("survie possible : ancienneté « Tenure in Months » et censure à droite des clients restés ; "
                    "troncature à gauche, seuls les clients présents dans le trimestre figurent")
-    reasons.append("CLV non évaluée ici : traitée par T13")
+    clv = {"Monthly Charge", "Tenure in Months"} <= available
+    if clv:
+        reasons.append("CLV possible (T13) : Monthly Charge et survie T12 ; valeur synthétique")
+    else:
+        reasons.append("CLV impossible : Monthly Charge ou Tenure in Months absent")
     return TelcoAssessment(
         source="telco",
         rows=int(rows) if isinstance(rows, (int, bool)) else 0,
@@ -88,7 +93,7 @@ def telco_assessment(columns, rows=True, quarters=1):
         supports_temporal_validation=temporal,
         supports_feast_historical=False,
         supports_survival=True,
-        supports_clv=False,
+        supports_clv=clv,
         leakage_columns=leakage,
         excluded_columns=excluded,
         reasons=tuple(reasons),
