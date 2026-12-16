@@ -7,7 +7,7 @@ Kaplan-Meier (référence) et Cox (lifelines, modèle retenu) sur Telco, donnée
 ## Définitions
 
 - **Telco** : durée = `Tenure in Months` ; événement = `Churn = 1` (départ dans le trimestre) ; tous les autres clients sont censurés à droite à leur ancienneté, y compris ceux arrivés dans le trimestre.
-- **Variables** : liste versionnée `survival_features_v1` (`dataset.py`). Exclues : identifiants et localisation, fuites de `models.churn.telco`, cumuls qui encodent l'ancienneté (`Total Charges`, `Total Revenue`, `Total Long Distance Charges`, `Total Extra Data Charges`, `Total Refunds`).
+- **Variables** : liste versionnée `survival_features_v1` (`dataset.py`), 28 variables (23 numériques, 5 catégorielles). Exclues : identifiants et localisation, fuites de `models.churn.telco`, cumuls qui encodent l'ancienneté (`Total Charges`, `Total Revenue`, `Total Long Distance Charges`, `Total Extra Data Charges`, `Total Refunds`, `Number of Referrals`, `Referred a Friend`).
 - **Partitions** : aléatoires 60/20/20, stratifiées sur `Churn`, graine 42. Un seul trimestre : aucune partition chronologique possible.
 - **Protocole** : transformations ajustées sur l'apprentissage ; `penalizer` de Cox choisi sur la validation (C-index) ; test final utilisé une seule fois.
 - **Métriques** (validation et test, deux modèles) : C-index de Harrell, Brier IPCW à 3, 6 et 12 mois, Brier intégré de 1 à 12 mois, calibration (S(t) prédite moyenne contre Kaplan-Meier observé), effectifs, événements et part censurée. L'IPCW est codé dans `train.py` (Kaplan-Meier de la censure de l'apprentissage) et vérifié sur un exemple calculé à la main.

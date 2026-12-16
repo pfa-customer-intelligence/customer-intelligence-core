@@ -49,13 +49,15 @@ IDENTIFIER_COLUMNS = {
     "Latitude": "localisation",
     "Longitude": "localisation",
 }
-#: Cumuls à la fin du trimestre : ils croissent avec l'ancienneté, donc encodent la durée.
+#: Cumuls depuis l'arrivée du client : ils croissent avec l'ancienneté, donc encodent la durée.
 CUMULATIVE_COLUMNS = {
     "Total Charges": "cumul qui encode l'ancienneté",
     "Total Revenue": "cumul qui encode l'ancienneté",
     "Total Long Distance Charges": "cumul qui encode l'ancienneté",
     "Total Extra Data Charges": "cumul qui encode l'ancienneté",
     "Total Refunds": "cumul qui encode l'ancienneté",
+    "Number of Referrals": "cumul qui encode l'ancienneté",
+    "Referred a Friend": "cumul qui encode l'ancienneté",
 }
 EXCLUDED_FROM_FEATURES = {
     **IDENTIFIER_COLUMNS,
@@ -68,9 +70,9 @@ EXCLUDED_FROM_FEATURES = {
 NUMERIC_FEATURES = [
     "Age", "Avg Monthly GB Download", "Avg Monthly Long Distance Charges", "Dependents",
     "Device Protection Plan", "Internet Service", "Married", "Monthly Charge", "Multiple Lines",
-    "Number of Dependents", "Number of Referrals", "Online Backup", "Online Security",
+    "Number of Dependents", "Online Backup", "Online Security",
     "Paperless Billing", "Partner", "Phone Service", "Population", "Premium Tech Support",
-    "Referred a Friend", "Senior Citizen", "Streaming Movies", "Streaming Music", "Streaming TV",
+    "Senior Citizen", "Streaming Movies", "Streaming Music", "Streaming TV",
     "Under 30", "Unlimited Data",
 ]
 CATEGORICAL_FEATURES = ["Contract", "Gender", "Internet Type", "Offer", "Payment Method"]

@@ -360,7 +360,10 @@ class TelcoAssessmentTest(unittest.TestCase):
         self.assertTrue(assessment.supports_xgboost_baseline)
         self.assertFalse(assessment.supports_temporal_validation)
         self.assertFalse(assessment.supports_feast_historical)
-        self.assertFalse(assessment.supports_survival_or_clv)
+        self.assertTrue(assessment.supports_survival)
+        self.assertFalse(assessment.supports_clv)
+        self.assertTrue(any("troncature à gauche" in reason for reason in assessment.reasons))
+        self.assertTrue(any("T13" in reason for reason in assessment.reasons))
         self.assertTrue(any("un seul trimestre" in reason for reason in assessment.reasons))
 
     def test_two_quarters_lift_the_temporal_limit(self):

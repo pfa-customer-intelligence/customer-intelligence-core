@@ -66,6 +66,7 @@ def synthetic_telco(rows: int = 600, seed: int = 7) -> pd.DataFrame:
         "Monthly Charge": charge,
         "Number of Dependents": rng.integers(0, 4, rows),
         "Number of Referrals": rng.integers(0, 11, rows),
+        "Referred a Friend": rng.integers(0, 2, rows),
         "Population": rng.integers(100, 100000, rows),
         "City": rng.choice(["Los Angeles", "San Diego", "Fresno"], rows),
         "Zip Code": rng.choice(["90001", "92101", "93650"], rows),
@@ -119,10 +120,18 @@ class TelcoDatasetTest(unittest.TestCase):
                      "Tenure in Months"}
         self.assertFalse(forbidden & set(FEATURES))
         for name in ("Total Charges", "Total Revenue", "Total Long Distance Charges", "Total Extra Data Charges",
-                     "Total Refunds", "Satisfaction Score", "City", "Zip Code", "Latitude", "Longitude"):
+                     "Total Refunds", "Number of Referrals", "Referred a Friend", "Satisfaction Score", "City",
+                     "Zip Code", "Latitude", "Longitude"):
             self.assertNotIn(name, FEATURES)
-        frame = survival_frame(synthetic_telco(10))
+        self.assertEqual(CUMULATIVE_COLUMNS["Number of Referrals"], "cumul qui encode l'ancienneté")
+        self.assertEqual(CUMULATIVE_COLUMNS["Referred a Friend"], "cumul qui encode l'ancienneté")
+        self.assertEqual((len(NUMERIC_FEATURES), len(CATEGORICAL_FEATURES), len(FEATURES)), (23, 5, 28))
+        telco = synthetic_telco(10)
+        self.assertEqual(telco.shape[1], 45)
+        self.assertTrue({"Number of Referrals", "Referred a Friend"} <= set(telco.columns))
+        frame = survival_frame(telco)
         self.assertEqual(list(frame.columns), ["customer_key", "duration", "event", *FEATURES])
+        self.assertFalse({"Number of Referrals", "Referred a Friend"} & set(frame.columns))
         self.assertEqual(len(FEATURES), len(set(FEATURES)))
 
     def test_split_is_stratified_reproducible_and_disjoint(self):

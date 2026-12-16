@@ -13,13 +13,13 @@ Le modèle de survie donne, pour chaque client, des **probabilités** de rester 
 | Censure | À droite, à l'ancienneté, pour tous les autres clients (`Churn = 0`), y compris les 454 clients arrivés dans le trimestre |
 | Origine | `synthetic`, imposée par la source (jeu fictif IBM) |
 
-**Variables `survival_features_v1`** (liste explicite dans `models/survival/dataset.py`) : 25 numériques (imputation médiane puis standardisation) et 5 catégorielles (`Contract`, `Gender`, `Internet Type`, `Offer`, `Payment Method` ; modalité la plus fréquente, puis encodage 0/1 sans la première modalité). Toutes les transformations sont ajustées sur l'apprentissage seulement.
+**Variables `survival_features_v1`** (liste explicite dans `models/survival/dataset.py`) : 23 numériques (imputation médiane puis standardisation) et 5 catégorielles (`Contract`, `Gender`, `Internet Type`, `Offer`, `Payment Method` ; modalité la plus fréquente, puis encodage 0/1 sans la première modalité). Toutes les transformations sont ajustées sur l'apprentissage seulement.
 
 | Exclusion | Colonnes |
 | --- | --- |
 | Identifiants et localisation | `customer_key`, `source`, `Customer ID`, `City`, `Zip Code`, `Latitude`, `Longitude` |
 | Fuites (`models.churn.telco`) | `Satisfaction Score`, `Churn`, `Customer Status`, `Churn Reason`, `Churn Category`, `Churn Score`, `CLTV` |
-| Cumuls qui encodent l'ancienneté | `Total Charges`, `Total Revenue`, `Total Long Distance Charges`, `Total Extra Data Charges`, `Total Refunds` |
+| Cumuls qui encodent l'ancienneté | `Total Charges`, `Total Revenue`, `Total Long Distance Charges`, `Total Extra Data Charges`, `Total Refunds`, `Number of Referrals`, `Referred a Friend` |
 | Durée | `Tenure in Months` |
 
 **Partitions** : aléatoires 60/20/20, stratifiées sur `Churn`, graine 42. Telco ne couvre qu'un trimestre : aucune partition chronologique n'est possible, c'est une limite.
