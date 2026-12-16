@@ -156,8 +156,10 @@ def read_gold(requests: pd.DataFrame, connection=None, availability: str = "publ
     publié à sa date n'a ni snapshot ni entrée dans ``absent``. ``replay`` : dernier lot
     inscrit, pour toutes les demandes. Une demande dont le client n'a aucune ligne dans le
     lot retenu est rendue dans ``absent`` (``customer_key``, ``prediction_at``). La
-    fraîcheur n'est pas filtrée ici, elle est appliquée par l'extraction. ``connection``
-    permet d'injecter une connexion ouverte (tests PostgreSQL).
+    fraîcheur n'est pas filtrée ici, elle est appliquée par l'extraction. Deux demandes
+    du même client le même jour servies par le même lot donnent le même snapshot : il est
+    rendu une seule fois (dédoublonnage sur ``customer_key``, ``available_at``,
+    ``batch_id``). ``connection`` permet d'injecter une connexion ouverte (tests PostgreSQL).
 
     Raises:
         ValueError: aucune demande, ou ``availability`` hors de ``AVAILABILITY_MODES``.
@@ -186,6 +188,9 @@ def read_gold(requests: pd.DataFrame, connection=None, availability: str = "publ
     absent = rows.loc[~present, ["customer_key", "prediction_at"]].reset_index(drop=True)
     absent["prediction_at"] = pd.to_datetime(absent["prediction_at"], utc=True).astype("datetime64[ns, UTC]")
     snapshots = _typed_snapshots(rows.loc[present, GOLD_COLUMNS].reset_index(drop=True))
+    snapshots = snapshots.drop_duplicates(
+        subset=["customer_key", FEATURE_TIMESTAMP, "batch_id"], keep="first"
+    ).reset_index(drop=True)
     if availability == "replay":
         snapshots = snapshots.drop(columns=list(REPLAY_OMITTED))
     return GoldRead(snapshots, absent)

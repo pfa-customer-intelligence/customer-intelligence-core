@@ -245,6 +245,24 @@ class PostgresGoldTest(unittest.TestCase):
         replayed = self._extract(rows, "replay")
         self.assertEqual(replayed.loc[0, "unavailable_reason"], "customer_not_in_batch")
 
+    def test_same_day_requests_share_one_snapshot_and_are_both_served(self):
+        rows = [("kkbox:membre", "2017-03-05T08:00Z"), ("kkbox:membre", "2017-03-05T15:00Z")]
+        for availability in ("publication", "replay"):
+            with self.subTest(availability=availability):
+                snapshots, _ = self._read(rows, availability)
+                self.assertEqual(len(snapshots), 1)
+                result = self._extract(rows, availability)
+                self.assertTrue(result["unavailable_reason"].isna().all())
+                self.assertEqual(result["availability_basis"].tolist(), [availability] * 2)
+                self.assertEqual(result.loc[0, "batch_id"], result.loc[1, "batch_id"])
+                self.assertEqual(result.loc[0, list(FEATURES)].tolist(),
+                                 result.loc[1, list(FEATURES)].tolist())
+        # Publication : lot 1 (février, 2 transactions) ; rejeu : lot 2 (rien avant le 5 mars).
+        published = self._extract(rows, "publication")
+        self.assertEqual(published["transaction_count_30d"].tolist(), [2.0, 2.0])
+        replayed = self._extract(rows, "replay")
+        self.assertEqual(replayed["batch_id"].tolist(), ["kkbox-2017-03", "kkbox-2017-03"])
+
     def test_invalid_availability_is_refused(self):
         with self.assertRaisesRegex(ValueError, "availability"):
             self._read([("kkbox:membre", "2017-03-05T00:00Z")], "latest")
