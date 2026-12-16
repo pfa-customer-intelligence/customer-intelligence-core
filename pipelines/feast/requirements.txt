@@ -1,0 +1,5 @@
+feast==0.69.0
+psycopg[binary]==3.2.13
+pandas==2.3.3
+pyarrow==25.0.1
+dask[dataframe]==2026.11.0
