@@ -1,0 +1,86 @@
+# Contrat proposé T12 — Survie v1
+
+Le modèle de survie donne, pour chaque client, des **probabilités** de rester client à des horizons explicites. Il n'annonce jamais de date de départ certaine ni de durée « restante » ponctuelle. Code : `models/survival/`.
+
+## Telco (apprentissage et évaluation)
+
+**Entrée** : `telco_clean` (T01, Parquet ou CSV), une ligne par client. Clé `customer_key` = `telco:<Customer ID>` ; si la colonne manque, elle est reconstruite depuis `Customer ID`.
+
+| Élément | Définition |
+| --- | --- |
+| Durée | `Tenure in Months`, ancienneté en mois à la fin du trimestre observé (strictement positive) |
+| Événement | `Churn = 1` : départ pendant le trimestre |
+| Censure | À droite, à l'ancienneté, pour tous les autres clients (`Churn = 0`), y compris les 454 clients arrivés dans le trimestre |
+| Origine | `synthetic`, imposée par la source (jeu fictif IBM) |
+
+**Variables `survival_features_v1`** (liste explicite dans `models/survival/dataset.py`) : 25 numériques (imputation médiane puis standardisation) et 5 catégorielles (`Contract`, `Gender`, `Internet Type`, `Offer`, `Payment Method` ; modalité la plus fréquente, puis encodage 0/1 sans la première modalité). Toutes les transformations sont ajustées sur l'apprentissage seulement.
+
+| Exclusion | Colonnes |
+| --- | --- |
+| Identifiants et localisation | `customer_key`, `source`, `Customer ID`, `City`, `Zip Code`, `Latitude`, `Longitude` |
+| Fuites (`models.churn.telco`) | `Satisfaction Score`, `Churn`, `Customer Status`, `Churn Reason`, `Churn Category`, `Churn Score`, `CLTV` |
+| Cumuls qui encodent l'ancienneté | `Total Charges`, `Total Revenue`, `Total Long Distance Charges`, `Total Extra Data Charges`, `Total Refunds` |
+| Durée | `Tenure in Months` |
+
+**Partitions** : aléatoires 60/20/20, stratifiées sur `Churn`, graine 42. Telco ne couvre qu'un trimestre : aucune partition chronologique n'est possible, c'est une limite.
+
+**Modèles** : Kaplan-Meier (référence, sans variable) et Cox à pénalité ridge (lifelines). Le `penalizer` est choisi parmi 0,001, 0,01, 0,1 et 1 sur la validation (C-index maximal, le plus fort à égalité). Le test final n'est utilisé qu'une fois, après ce choix.
+
+**Évaluation** (validation et test, pour les deux modèles) :
+
+- C-index de Harrell ;
+- Brier IPCW à 3, 6 et 12 mois (Graf et al.), avec G = Kaplan-Meier de la censure sur l'apprentissage ; Brier intégré de 1 à 12 mois (trapèzes sur les mois entiers, divisé par 11) ;
+- calibration à 3, 6 et 12 mois : moyenne de S(t) prédite contre Kaplan-Meier observé sur la partition ;
+- effectifs, événements et part censurée par partition.
+
+**Limites connues** : jeu fictif d'un seul trimestre, en Californie. L'extrait ne contient que les clients présents pendant le trimestre : les clients partis avant n'y figurent pas (troncature à gauche non corrigée), ce qui peut biaiser S(t) aux faibles anciennetés. L'ancienneté est plafonnée à 72 mois.
+
+## Horizons et unité
+
+`h` ∈ {3, 6, 12}, en **mois** (`horizon_unit = months`). Pour un client d'ancienneté actuelle T :
+
+P(encore client à T + h | client à T) = S(T + h | x) / S(T | x)
+
+## Sortie de la prédiction
+
+Une ligne par client de l'entrée, **sans aucune colonne de date**.
+
+| Colonne | Sens |
+| --- | --- |
+| `customer_key` | `telco:<Customer ID>` |
+| `tenure_months` | Ancienneté actuelle T, en mois |
+| `survival_3m`, `survival_6m`, `survival_12m` | Probabilité conditionnelle de rester client à T + h ; dans [0, 1], décroissante avec h ; nulle si non calculable |
+| `horizon_unit` | `months` |
+| `model_version` | Identifiant du run MLflow |
+| `data_origin` | `synthetic` (Telco) ou `observed` |
+| `model_sha256` | Empreinte du modèle, vérifiée avant chargement |
+| `unavailable_reason` | Nul si tout est calculé, sinon motif |
+
+**Motifs `unavailable_reason`**, par ordre de priorité :
+
+| Motif | Condition | Effet |
+| --- | --- | --- |
+| `invalid_tenure` | Ancienneté manquante ou négative | Trois probabilités nulles |
+| `no_features` | Aucune variable `survival_features_v1` renseignée | Trois probabilités nulles |
+| `already_churned` | `Churn = 1` dans l'entrée | Trois probabilités nulles |
+| `horizon_beyond_follow_up` | T + h dépasse l'ancienneté maximale de l'apprentissage | Seuls les horizons concernés sont nuls |
+
+Une probabilité non calculable reste nulle, jamais un zéro artificiel. Une ligne dont seules certaines variables manquent est imputée avec les valeurs de l'apprentissage.
+
+## KKBox (durées seulement, aucun apprentissage)
+
+`models/survival/kkbox.py` construit les durées depuis `transactions_clean` et `members_clean` (T02) et écrit un rapport chiffré. Il n'entraîne rien.
+
+| Élément | Définition |
+| --- | --- |
+| Population | Membres ayant au moins une transaction non annulée |
+| Origine | `registration_init_time` ; sans date d'inscription, le membre est écarté et compté |
+| Événement | Premier départ selon la règle de `models/churn/labels.py` : aucun renouvellement non annulé dans les 30 jours après l'expiration (voir le [contrat churn](kkbox-churn-v1.md)) ; date = expiration non renouvelée |
+| Censure | Départ observable seulement pour une expiration au plus tard à `fin de couverture - 30 jours` ; sinon censure à cette date |
+| Durée | Jours entre l'inscription et le départ ou la censure ; durées négatives écartées et comptées |
+
+Sortie : `customer_key` (`kkbox:<msno>`), `registration_at`, `end_at`, `duration_days`, `event`. Rapport : membres, membres sans date d'inscription, durées négatives, événements observables, part censurée, mois couverts, mois d'expiration à départ observable.
+
+## Séparation `observed` / `synthetic`
+
+`data_origin` est écrit dans `model_metadata.json`, dans MLflow et sur chaque ligne de prédiction. Telco est toujours `synthetic`. Aucune métrique obtenue sur des données `synthetic` ne vaut résultat sur données observées. Un modèle `observed` exigera un historique réel adapté, ce que l'export KKBox actuel ne fournit pas (voir `models/survival/README.md`).
