@@ -100,6 +100,8 @@ avant chargement.
 
 ## Chemins réels (données observées)
 
+Le jeu Silver de l'équipe est disponible dans le [dépôt privé Hugging Face](https://huggingface.co/datasets/pfa-customer-intelligence/pfa-data). Télécharger `amex/silver/` avec un compte membre de l'organisation avant de vérifier le manifeste T03.
+
 ```sh
 python -m models.default.verify_source --statements ../data/amex/silver/statements.parquet \
   --labels ../data/amex/silver/labels.parquet --manifest ../data/amex/silver/manifest.json \
@@ -134,9 +136,9 @@ dont 2 presque vides (`d_44_last`, `d_45_last`). Partitions : train 360 (26,1 %)
 
 Seuils choisis sur la validation : `0,1720` (référence), `0,0487` (XGBoost). Sur cette
 fixture au signal faible, le candidat XGBoost ne dépasse pas la référence : aucun modèle
-n'est promu ni déclaré retenu. La métrique Kaggle AmEx (métrique de la compétition,
-publiée à part, `w_D=4`, `w_N=1`) vaut sur le test 0,2408 (référence) et 0,1624 (XGBoost) ;
-elle n'est ni la calibration ni la PR-AUC. SHAP global test (XGBoost, moyenne absolue en
+n'est promu ni déclaré retenu. La métrique de la compétition Kaggle AmEx (moyenne du
+Gini pondéré normalisé et du taux de capture dans les 4 % pondérés supérieurs) vaut
+0,1070 (référence) et 0,0235 (XGBoost) sur le test. SHAP global test (XGBoost, moyenne absolue en
 log-cotes) : `b_2_last`, `b_4_last`, `b_3_last`, `b_1_last`, `d_39_last` ; les
 contributions locales reconstituent la marge (écart max 1,1e-6). Scoring : 600 / 600
 lignes scorées, 0 ligne sans score.

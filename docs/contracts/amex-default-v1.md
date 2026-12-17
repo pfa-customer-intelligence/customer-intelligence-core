@@ -96,7 +96,7 @@ partitions, exclusions, pour chaque modèle et chaque partition (validation, tes
 | `confusion_matrix` | `[[vrais négatifs, faux positifs], [faux négatifs, vrais positifs]]` au seuil retenu |
 | `brier` | Erreur quadratique moyenne des probabilités |
 | `calibration` | Courbe observé/prédit par 5 intervalles uniformes, effectifs par intervalle |
-| `kaggle_amex` | Métrique Kaggle AmEx **publiée séparément** (pondérations officielles `w_D = 4`, `w_N = 1`, classement des clients) : ni calibration, ni PR-AUC |
+| `kaggle_amex` | Métrique Kaggle AmEx **publiée séparément** (moyenne du Gini normalisé et du rappel des défauts dans les 4 % de poids en tête du classement ; poids 1 pour un défaut, 20 sinon) : ni calibration, ni PR-AUC |
 
 SHAP (TreeSHAP via XGBoost) : contributions locales en log-cotes et moyenne absolue par
 variable sur le test ; vérification que les contributions reconstituent la marge du modèle

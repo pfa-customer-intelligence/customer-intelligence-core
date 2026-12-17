@@ -23,16 +23,18 @@ from .verify_source import gold_contract_columns, verify_source
 
 class AmexMetricTest(unittest.TestCase):
     def test_kaggle_metric_uses_official_weights_and_ranks(self):
-        result = kaggle_amex_metric([0, 0, 1, 1], [0.1, 0.2, 0.8, 0.9])
-        self.assertEqual(result["weights"], {"default": W_DEFAULT, "no_default": W_NO_DEFAULT})
-        self.assertEqual((W_DEFAULT, W_NO_DEFAULT), (4.0, 1.0))
-        self.assertGreater(result["value"], 0.5)
-        self.assertEqual(result["top_fraction_default_rate"], 1.0)
-        self.assertEqual(result["top_fraction_lift"], 2.0)
-        # Les pondérations suivent la cible réelle : un même vecteur de probabilités
-        # donne une valeur différente si la cible est inversée.
-        swapped = kaggle_amex_metric([1, 1, 0, 0], [0.1, 0.2, 0.8, 0.9])
-        self.assertLess(swapped["value"], result["value"])
+        labels = [1] * 4 + [0] * 10
+        scores = np.linspace(0.99, 0.01, 14)
+        result = kaggle_amex_metric(labels, scores)
+        self.assertEqual((W_DEFAULT, W_NO_DEFAULT), (1.0, 20.0))
+        self.assertEqual(result["normalized_gini"], 1.0)
+        self.assertEqual(result["top_fraction_default_capture"], 1.0)
+        self.assertEqual(result["value"], 1.0)
+        self.assertLess(kaggle_amex_metric(labels, 1 - scores)["value"], 0)
+        self.assertAlmostEqual(kaggle_amex_metric(labels, scores ** 2)["value"], result["value"])
+        partial = kaggle_amex_metric([1] * 10 + [0] * 4, scores)
+        self.assertEqual(partial["top_fraction_default_capture"], 0.3)
+        self.assertEqual(partial["value"], 0.65)
         with self.assertRaises(ValueError):
             kaggle_amex_metric([0, 1], [1.0])
 
@@ -52,7 +54,7 @@ class AmexMetricTest(unittest.TestCase):
         self.assertEqual(report["brier"], np.mean((labels - probabilities) ** 2))
         self.assertEqual(report["calibration"]["bins"], 5)
         self.assertIn("kaggle_amex", report)
-        self.assertEqual(report["kaggle_amex"]["weights"], {"default": 4.0, "no_default": 1.0})
+        self.assertEqual(report["kaggle_amex"]["weights"], {"default": 1.0, "no_default": 20.0})
 
     def test_threshold_and_decision_config_are_versioned(self):
         labels = np.array([0, 0, 0, 1, 1, 1])
