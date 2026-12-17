@@ -117,7 +117,7 @@ agrégats** : aucun identifiant client, aucun montant. Sections :
 - `rule` : `rule_version`, `window_days`, `frequent_count`, `threshold_comparison`,
   `segments`, `fingerprint` ;
 - `threshold_grid` : grille des seuils comparés ;
-- `stability_by_threshold` : constat de stabilité par seuil (part `frequent` min/max/moyenne,
+- `stability_by_threshold` : stabilité recalculée pour chaque seuil sur les dates du rapport (part `frequent` min/max/moyenne,
   taux moyen de changement entre dates, `observed` faux si non mesuré) ;
 - `aggregate` : date `as_of`, population totale et éligible, couverture (part éligible),
   effectifs et parts par segment (`share_of_eligible`, `share_of_population`), profils
