@@ -120,6 +120,11 @@ class ReportTest(unittest.TestCase):
             self.assertEqual(report["threshold_grid"][0]["comparison"], "operations_30d >= 3")
             self.assertEqual(report["rule"]["frequent_count"], 5)
             self.assertEqual(len(report["stability"]["dates"]), 3)
+            summaries = {row["frequent_count"]: row for row in report["stability_by_threshold"]}
+            self.assertEqual(set(summaries), {3, 5})
+            self.assertEqual(summaries[5]["share_frequent_max"], report["stability"]["share_summary"]["frequent"]["share_max"])
+            rates = [row["change_rate"] for row in report["stability"]["transitions"] if row["change_rate"] is not None]
+            self.assertAlmostEqual(summaries[5]["mean_change_rate"], sum(rates) / len(rates))
             self.assertFalse(report["risk_value"]["bank"]["supported"])
             self.assertFalse(report["risk_value"]["amex"]["supported"])
             self.assertTrue(report["risk_value"]["kkbox"]["supported"])

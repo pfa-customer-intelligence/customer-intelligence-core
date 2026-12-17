@@ -129,38 +129,11 @@ def risk_value_rule(risk_threshold=RISK_THRESHOLD, value_threshold=VALUE_THRESHO
             "comparison": "churn_probability >= risk_threshold ; revenue_clv > value_threshold"}
 
 
-def threshold_table(rule=BEHAVIOR_RULE):
+def threshold_table(rule=BEHAVIOR_RULE, thresholds=THRESHOLD_GRID):
     """Grille de seuils comparée : seuil -> description de la borne exacte."""
     rows = []
-    for count in THRESHOLD_GRID:
+    for count in thresholds:
         rows.append({"frequent_count": count, "comparison": f"operations_30d >= {count}",
                      "frequent_rule": rule.with_threshold(count).rule_version,
                      "fingerprint": rule.with_threshold(count).fingerprint()})
-    return rows
-
-
-#: Constat de stabilité sur la remise TTRS réelle (4 dates de référence du 2019-12-01 au
-#: 2020-03-01, effectifs agrégés seulement) par seuil ``frequent_count`` : part de
-#: ``frequent`` parmi les éligibles (min, max, moyenne) et taux de changement moyen de
-#: segment entre dates consécutives. Mesure de comparaison, pas une preuve.
-STABILITY_THRESHOLDS = {
-    3: {"share_min": 0.6680, "share_max": 0.7244, "share_mean": 0.6974, "mean_change_rate": 0.1933},
-    4: {"share_min": 0.6281, "share_max": 0.6838, "share_mean": 0.6571, "mean_change_rate": 0.2076},
-    5: {"share_min": 0.5950, "share_max": 0.6494, "share_mean": 0.6232, "mean_change_rate": 0.2163},
-    6: {"share_min": 0.5666, "share_max": 0.6221, "share_mean": 0.5948, "mean_change_rate": 0.2205},
-    7: {"share_min": 0.5435, "share_max": 0.5973, "share_mean": 0.5703, "mean_change_rate": 0.2232},
-}
-
-
-def stability_table():
-    """Ligne par seuil : stabilité observée et part ``frequent`` (agrégats uniquement)."""
-    rows = []
-    for count in THRESHOLD_GRID:
-        item = STABILITY_THRESHOLDS.get(count)
-        rows.append({"frequent_count": count,
-                     "share_frequent_min": item["share_min"] if item else None,
-                     "share_frequent_max": item["share_max"] if item else None,
-                     "share_frequent_mean": item["share_mean"] if item else None,
-                     "mean_change_rate": item["mean_change_rate"] if item else None,
-                     "observed": item is not None})
     return rows

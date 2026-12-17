@@ -146,16 +146,16 @@ changement de segment entre dates consécutives) :
 | **5** | **59,5–64,9 % (62,3 %)** | **21,6 %** |
 | 6 | 56,7–62,2 % (59,5 %) | 22,1 % |
 | 7 | 54,4–59,7 % (57,0 %) | 22,3 % |
+| 8 | 52,2–57,6 % (54,8 %) | 22,5 % |
+| 10 | 48,5–53,8 % (50,9 %) | 22,4 % |
 
 Le seuil 5 est retenu : c'est le plus petit seuil de la grille dont la part de `frequent`
-reste sous 65 % à chaque date, avec l'écart entre dates le plus faible (5,4 points) et
-un taux de changement (21,6 %) proche des seuils voisins (pas de zone instable). Les
-seuils plus bas (3, 4) produisent un segment `frequent` majoritaire (≥ 66,8 %) moins
-discriminant. Le nombre de `frequent` décroît régulièrement avec le seuil (grille à
-2020-03-01 ci-dessus). Les seuils 8 et 10 n'ont pas pu être mesurés sur les quatre dates
-lors de la recette (erreur mémoire DuckDB) : seul le 2020-03-01 figure au rapport. Ce
-tableau est une mesure de comparaison, pas une preuve : le seuil reste un paramètre
-métier configurable (`--frequent-count`).
+reste sous 65 % à chaque date. La part varie de 5,4 points entre dates et le taux
+moyen de changement de segment (21,6 %) reste proche de celui des seuils voisins.
+Les seuils 3 et 4 dépassent 65 % à au moins une date. Le nombre de clients `frequent`
+décroît régulièrement avec le seuil (grille au 2020-03-01 ci-dessus). Le rapport
+recalcule ces mesures pour chaque seuil sur les quatre dates. Le seuil reste configurable
+avec `--frequent-count`.
 
 ## Segments risque / valeur (`risk_value_v1`)
 
@@ -183,9 +183,7 @@ risque / valeur n'est produite pour TTRS.
 - **Absence de résiliation** : `no_recent_activity` n'est pas une résiliation ; TTRS ne
   porte pas de date de clôture exploitable ici.
 - **Couverture Gold** : les vues `gold.gold_bank_*` n'ont pas pu être vérifiées
-  (PostgreSQL non joignable, `unavailable`) ; la vérification devient `ok` dès que
-  `POSTGRES_*` ou `T15_POSTGRES_DSN` pointe vers la base de l'équipe.
-- **Dates 2019-01-01 → 2019-06-30** : fenêtres non couvertes par le lot ; toute `as_of`
-  antérieure au 2019-07-01 est refusée pour non-couverture.
-- **Stabilité des seuils 8 et 10** : non mesurée sur les 4 dates (arrêt de l'exécution
-  sur erreur mémoire DuckDB) ; seul le 2020-03-01 figure au rapport.
+  (PostgreSQL non joignable, `unavailable`). Renseigner `POSTGRES_*` ou `T15_POSTGRES_DSN`
+  pour contrôler les vues de la base de l'équipe.
+- **Couverture temporelle** : le lot du 2019-01-01 au 2020-02-29 permet des dates
+  `as_of` du 2019-01-31 au 2020-03-01 pour la fenêtre de 30 jours.

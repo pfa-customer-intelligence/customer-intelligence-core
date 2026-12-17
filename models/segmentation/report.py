@@ -15,6 +15,7 @@ import argparse
 import json
 from datetime import date
 from pathlib import Path
+from statistics import mean
 
 import duckdb
 
@@ -22,7 +23,7 @@ from .bank import (
     DEFAULT_BATCH_ID, DEFAULT_ORIGIN, SOURCE, aggregate_report, segment_bank,
 )
 from .registry import (
-    BEHAVIOR_RULE, RISK_VALUE_RULE_VERSION, SEGMENTS, THRESHOLD_GRID, stability_table,
+    BEHAVIOR_RULE, RISK_VALUE_RULE_VERSION, SEGMENTS, THRESHOLD_GRID,
     threshold_table,
 )
 from .risk_value import UNSUPPORTED_SOURCES, assess_source_support
@@ -32,7 +33,7 @@ DEFAULT_STABILITY_DATES = ("2019-12-01", "2020-01-01", "2020-02-01", "2020-03-01
 
 
 def threshold_comparison(db, transactions, customers, as_of, thresholds=THRESHOLD_GRID,
-                         batch_id=DEFAULT_BATCH_ID, origin=DEFAULT_ORIGIN):
+                         batch_id=DEFAULT_BATCH_ID, origin=DEFAULT_ORIGIN, *, base_rule=BEHAVIOR_RULE):
     """Compare plusieurs seuils ``frequent_count`` à la même date ``as_of``.
 
     Retourne une ligne par seuil : effectifs et parts par segment, profils médians,
@@ -41,7 +42,7 @@ def threshold_comparison(db, transactions, customers, as_of, thresholds=THRESHOL
     results = []
     previous_frequent = None
     for count in thresholds:
-        rule = BEHAVIOR_RULE.with_threshold(count)
+        rule = base_rule.with_threshold(count)
         table = segment_bank(db, transactions, customers, as_of, batch_id=batch_id,
                              origin=origin, rule=rule)
         report = aggregate_report(table, rule=rule, batch_id=batch_id, origin=origin)
@@ -65,7 +66,7 @@ def threshold_comparison(db, transactions, customers, as_of, thresholds=THRESHOL
 
 
 def stability(db, transactions, customers, dates, rule=BEHAVIOR_RULE,
-              batch_id=DEFAULT_BATCH_ID, origin=DEFAULT_ORIGIN):
+              batch_id=DEFAULT_BATCH_ID, origin=DEFAULT_ORIGIN, *, assignments=None):
     """Stabilité des segments sur plusieurs dates : parts, transitions, couverture.
 
     Pour chaque date : rapport agrégé (effectifs, parts, profils, couverture). Entre deux
@@ -78,8 +79,8 @@ def stability(db, transactions, customers, dates, rule=BEHAVIOR_RULE,
     previous = None
     transitions = []
     for current_date in dates:
-        table = segment_bank(db, transactions, customers, current_date, batch_id=batch_id,
-                             origin=origin, rule=rule)
+        table = assignments[current_date] if assignments is not None else segment_bank(
+            db, transactions, customers, current_date, batch_id=batch_id, origin=origin, rule=rule)
         report = aggregate_report(table, rule=rule, batch_id=batch_id, origin=origin)
         report["as_of"] = current_date.isoformat()
         per_date.append(report)
@@ -125,6 +126,42 @@ def stability(db, transactions, customers, dates, rule=BEHAVIOR_RULE,
     return {"dates": per_date, "transitions": transitions, "share_summary": summary}
 
 
+def threshold_stability(assignments, thresholds):
+    """Reuse per-date measures to compute sensitivity without scanning all transactions again."""
+    rows_by_date = [
+        [row for row in table.select(["customer_key", "operations_30d", "segment"]).to_pylist()
+         if row["segment"] is not None]
+        for table in assignments
+    ]
+    results = []
+    for threshold in thresholds:
+        shares = []
+        rates = []
+        previous = {}
+        for rows in rows_by_date:
+            current = {}
+            for row in rows:
+                segment = row["segment"]
+                if segment in ("frequent", "occasional"):
+                    segment = "frequent" if row["operations_30d"] >= threshold else "occasional"
+                current[row["customer_key"]] = segment
+            if current:
+                shares.append(sum(segment == "frequent" for segment in current.values()) / len(current))
+            common = previous.keys() & current.keys()
+            if common:
+                rates.append(sum(previous[key] != current[key] for key in common) / len(common))
+            previous = current
+        results.append({
+            "frequent_count": threshold,
+            "share_frequent_min": min(shares, default=None),
+            "share_frequent_max": max(shares, default=None),
+            "share_frequent_mean": mean(shares) if shares else None,
+            "mean_change_rate": mean(rates) if rates else None,
+            "observed": bool(shares),
+        })
+    return results
+
+
 def risk_value_assessment():
     """Résultat documenté par source pour la segmentation risque / valeur (T11/T13)."""
     return {
@@ -156,22 +193,28 @@ def build_report(db, transactions, customers, as_of, stability_dates=DEFAULT_STA
                          origin=origin, rule=rule)
     aggregate = aggregate_report(table, rule=rule, batch_id=batch_id, origin=origin)
     aggregate["as_of"] = as_of.isoformat()
+    thresholds = tuple(thresholds)
     parsed_dates = []
     for value in stability_dates:
         parsed = value if isinstance(value, date) else date.fromisoformat(str(value))
         if parsed not in parsed_dates:
             parsed_dates.append(parsed)
+    parsed_dates.sort()
+    assignments = {day: table if day == as_of else segment_bank(
+        db, transactions, customers, day, batch_id=batch_id, origin=origin, rule=rule
+    ) for day in parsed_dates}
     return {
         "source": SOURCE,
         "data_origin": aggregate["data_origin"],
         "rule": aggregate["rule"],
-        "threshold_grid": threshold_table(rule),
-        "stability_by_threshold": stability_table(),
+        "threshold_grid": threshold_table(rule, thresholds),
+        "stability_by_threshold": threshold_stability(assignments.values(), thresholds),
         "threshold_comparison": threshold_comparison(
-            db, transactions, customers, as_of, thresholds, batch_id=batch_id, origin=origin),
+            db, transactions, customers, as_of, thresholds, batch_id=batch_id, origin=origin,
+            base_rule=rule),
         "aggregate": aggregate,
         "stability": stability(db, transactions, customers, parsed_dates, rule=rule,
-                               batch_id=batch_id, origin=origin),
+                               batch_id=batch_id, origin=origin, assignments=assignments),
         "risk_value": risk_value_assessment(),
         "notes": [
             "Devise et unité monétaire TTRS inconnues : aucun agrégat en montant.",
@@ -192,12 +235,13 @@ def main():
     parser.add_argument("--thresholds", type=int, nargs="*", default=list(THRESHOLD_GRID))
     parser.add_argument("--batch-id", default=DEFAULT_BATCH_ID)
     parser.add_argument("--origin", default=DEFAULT_ORIGIN)
+    parser.add_argument("--memory-limit", default="2GB")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     output = args.output.resolve()
     if output.is_relative_to(Path(__file__).resolve().parents[2]) or output.exists():
         parser.error("Choisir un nouveau fichier de rapport hors du dépôt.")
-    with duckdb.connect(config={"memory_limit": "3GB", "threads": 4}) as db:
+    with duckdb.connect(config={"memory_limit": args.memory_limit, "threads": 2}) as db:
         report = build_report(db, args.transactions, args.customers, args.as_of,
                               stability_dates=args.stability_dates, thresholds=args.thresholds,
                               batch_id=args.batch_id, origin=args.origin)
