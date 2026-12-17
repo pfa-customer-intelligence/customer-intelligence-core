@@ -101,6 +101,9 @@ avant chargement.
 ## Chemins réels (données observées)
 
 Le jeu Silver de l'équipe est disponible dans le [dépôt privé Hugging Face](https://huggingface.co/datasets/pfa-customer-intelligence/pfa-data). Télécharger `amex/silver/` avec un compte membre de l'organisation avant de vérifier le manifeste T03.
+La vérification lit les clés et les colonnes de provenance dans DuckDB. La préparation
+charge les variables en mémoire après sélection du dernier relevé de chaque client à
+la date de référence.
 
 ```sh
 python -m models.default.verify_source --statements ../data/amex/silver/statements.parquet \

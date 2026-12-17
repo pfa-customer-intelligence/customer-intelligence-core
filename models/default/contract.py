@@ -127,7 +127,7 @@ def validate_labels(frame):
     if ids.isna().any() or not frame["target"].isin([0, 1]).all():
         raise ValueError("labels : target hors {0, 1} ou manquant.")
     if ids.duplicated().any():
-        raise ValueError("labels : plusieurs lignes pour un même client.")
+        raise ValueError("labels : customer_ID dupliqué.")
     return frame
 
 

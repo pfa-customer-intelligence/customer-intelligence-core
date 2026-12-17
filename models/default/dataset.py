@@ -37,14 +37,15 @@ import hashlib
 import json
 from pathlib import Path
 
+import duckdb
 import numpy as np
 import pandas as pd
 
 from .contract import (
     DATASET_VERSION, DATE_COLUMN, FAMILIES, FEATURE_VERSION, ID_COLUMN, KEY_PREFIX,
-    LABEL_COLUMN, SOURCE,
+    LABEL_COLUMN, SOURCE, validate_labels,
 )
-from .features import HISTORIC_COLUMNS, feature_columns
+from .features import HISTORIC_COLUMNS, collect_features, feature_columns, statement_columns, text_columns
 
 SEED = 42
 SPLITS = ("train", "validation", "test")
@@ -59,23 +60,11 @@ def sha256_frame(frame, columns):
     return hashlib.sha256(frame[columns].to_csv(index=False).encode("utf-8")).hexdigest()
 
 
-def _read_statements(path):
-    frame = pd.read_parquet(path)
-    missing = {"source", ID_COLUMN, DATE_COLUMN} - set(frame.columns)
-    if missing:
-        raise ValueError(f"relevés : colonnes manquantes {sorted(missing)}.")
-    if not frame["source"].eq(SOURCE).all():
-        raise ValueError("relevés : source différente de 'amex'.")
-    ids = frame[ID_COLUMN]
-    if ids.isna().any() or not ids.map(lambda value: isinstance(value, str) and value.strip()).all():
-        raise ValueError("relevés : customer_ID manquant ou vide.")
-    if frame[DATE_COLUMN].isna().any():
-        raise ValueError("relevés : S_2 manquante.")
-    frame = frame.copy()
-    frame["source"] = SOURCE
-    frame[ID_COLUMN] = ids.astype(str)
-    frame[DATE_COLUMN] = pd.to_datetime(frame[DATE_COLUMN]).dt.date
-    return frame
+def parquet_cohort_dates(db):
+    """Récupère la date du dernier relevé de chaque client depuis la vue DuckDB."""
+    return dict(db.execute("""
+        SELECT customer_ID, max(S_2) FROM amex_statements GROUP BY customer_ID
+    """).fetchall())
 
 
 def reference_cohort_dates(statements):
@@ -95,18 +84,12 @@ def verify_labels(statements, labels):
     Un label sans relevé, une source autre qu'AmEx, une cible hors {0, 1} ou une clé
     dupliquée échouent.
     """
-    required = {"source", ID_COLUMN, LABEL_COLUMN}
-    missing = required - set(labels.columns)
-    if missing:
-        raise ValueError(f"labels : colonnes manquantes {sorted(missing)}.")
-    if not labels["source"].eq(SOURCE).all():
-        raise ValueError("labels : source différente de 'amex'.")
-    ids = labels[ID_COLUMN].astype(str)
-    if ids.isna().any() or ids.duplicated().any():
-        raise ValueError("labels : customer_ID manquant ou dupliqué.")
-    if not labels[LABEL_COLUMN].isin([0, 1]).all():
-        raise ValueError("labels : target hors {0, 1} ou manquant.")
-    last = reference_cohort_dates(statements)
+    return validate_label_cohort(reference_cohort_dates(statements), labels)
+
+
+def validate_label_cohort(last, labels):
+    validate_labels(labels)
+    ids = labels[ID_COLUMN]
     missing_ids = sorted(set(ids) - set(last))
     if missing_ids:
         raise ValueError(f"{len(missing_ids)} labels sans relevé dans statements.")
@@ -124,48 +107,6 @@ def verify_labels(statements, labels):
     }
 
 
-def features_at_as_of(statements, as_of, feature_names):
-    """Dernier relevé de chaque client au plus tard à ``as_of``, avec toutes les variables.
-
-    Une ligne par client : clé ``amex:<identifiant>``, ``statement_date`` du dernier relevé
-    connu à ``as_of``, ``as_of``, ``feature_version``, ``statement_count`` des relevés
-    connus à ``as_of`` et ``<variable>_last`` pour chaque variable du relevé. Les clients
-    sans relevé au plus tard à ``as_of`` ne figurent pas (``future_statement_only``).
-    """
-    cutoff = pd.Timestamp(as_of).date()
-    known = statements[statements[DATE_COLUMN] <= cutoff]
-    if known.duplicated([ID_COLUMN, DATE_COLUMN]).any():
-        raise ValueError("Plusieurs relevés partagent la même clé client et la même date.")
-    order = known.sort_values([ID_COLUMN, DATE_COLUMN], kind="stable")
-    last = order.groupby(ID_COLUMN, observed=True).tail(1).set_index(ID_COLUMN)
-    counts = order.groupby(ID_COLUMN, observed=True).size()
-    result = pd.DataFrame({
-        "source": SOURCE,
-        "customer_key": [KEY_PREFIX + str(value) for value in last.index],
-        "statement_date": np.asarray(last[DATE_COLUMN].tolist()),
-        "as_of": cutoff,
-        "feature_version": FEATURE_VERSION,
-        "statement_count": np.asarray(counts.loc[last.index].tolist(), dtype="int64"),
-    })
-    for column in feature_names:
-        if column in last.columns:
-            values = _numeric(last[column]) if last[column].dtype.kind in "fc" \
-                else _numeric_text(last[column])
-        else:
-            values = pd.Series(np.nan, index=last.index, dtype="float64")
-        result[f"{column.lower()}_last"] = np.asarray(values, dtype="float64")
-    return result.sort_values("customer_key", kind="stable").reset_index(drop=True)
-
-
-def _numeric(values):
-    return values.astype("float64")
-
-
-def _numeric_text(values):
-    """Variable texte de la source (catégorielle anonymisée) : NULL reste NaN."""
-    return pd.to_numeric(values, errors="coerce").astype("float64")
-
-
 def build_dataset(statements_path, labels_path, as_of):
     """Jeu complet à ``as_of`` : une ligne par client, label rattaché, motifs.
 
@@ -179,16 +120,17 @@ def build_dataset(statements_path, labels_path, as_of):
     cohorte est postérieur à ``as_of`` n'a pas de label à cette date (il n'est pas dans
     la cohorte étiquetée) ; il est compté dans ``labels_not_at_as_of``.
     """
-    statements = _read_statements(statements_path)
+    reference_date = pd.Timestamp(as_of).date()
+    with duckdb.connect(config={"memory_limit": "2GB", "threads": 2}) as db:
+        features = collect_features(db, statements_path, reference_date).to_pandas()
+        columns = statement_columns(db, statements_path)
+        cohort_dates = parquet_cohort_dates(db)
     labels = pd.read_parquet(labels_path)
-    checked = verify_labels(statements, labels)
-    columns = [(name, "DOUBLE" if pd.api.types.is_numeric_dtype(statements[name]) else "VARCHAR")
-               for name in statements.columns]
+    checked = validate_label_cohort(cohort_dates, labels)
     names = feature_columns(columns)
-    excluded_text = [name for name, sql_type in columns
-                     if sql_type == "VARCHAR" and name not in {"source", ID_COLUMN, DATE_COLUMN}]
-    cohort_dates = reference_cohort_dates(statements)
-    features = features_at_as_of(statements, as_of, names)
+    model_columns = [f"{name.lower()}_last" for name in names]
+    features = features.astype(dict.fromkeys(model_columns, "float64"), copy=False)
+    excluded_text = text_columns(columns)
 
     label_table = pd.DataFrame({
         "customer_key": [KEY_PREFIX + str(value) for value in labels[ID_COLUMN]],
@@ -196,7 +138,6 @@ def build_dataset(statements_path, labels_path, as_of):
             [cohort_dates[str(value)] for value in labels[ID_COLUMN]], dtype="object"),
         LABEL_COLUMN: labels[LABEL_COLUMN].to_numpy(dtype="float64"),
     })
-    label_table = label_table.drop_duplicates("customer_key")
     frame = features.merge(label_table, on="customer_key", how="left", validate="one_to_one")
     same_date = frame["label_statement_date"].notna() & (
         pd.to_datetime(frame["statement_date"]).eq(pd.to_datetime(frame["label_statement_date"])))
@@ -207,10 +148,9 @@ def build_dataset(statements_path, labels_path, as_of):
 
     total = len(cohort_dates)
     known = len(features)
-    reference_date = pd.Timestamp(as_of).date()
     # Un label hors cohorte à ``as_of`` : le dernier relevé de la cohorte du client est
     # postérieur à la date de référence (aucune ligne pour lui à cette date).
-    labels_future = sum(1 for value in cohort_dates.values() if value > reference_date)
+    labels_future = sum(cohort_dates[key] > reference_date for key in labels[ID_COLUMN])
     report = {
         "as_of": reference_date.isoformat(),
         "dataset_version": DATASET_VERSION,
@@ -227,7 +167,7 @@ def build_dataset(statements_path, labels_path, as_of):
         "prevalence": float(frame[LABEL_COLUMN].mean()) if frame[LABEL_COLUMN].notna().any() else None,
         "families": {family: sum(1 for name in names if name.startswith(family + "_"))
                      for family in FAMILIES},
-        "feature_columns": [f"{name.lower()}_last" for name in names],
+        "feature_columns": model_columns,
         "historic_columns": [f"{name.lower()}_last" for name in HISTORIC_COLUMNS],
         "excluded_text_columns": excluded_text,
     }

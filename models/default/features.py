@@ -95,20 +95,8 @@ def load_statements(db, statements, view="amex_statements"):
     return view
 
 
-def collect_features(db, statements, as_of: date):
-    """Dernier relevé connu au plus tard à ``as_of``, une ligne par client, et variables.
-
-    Les contrôles bloquants portent sur les relevés connus à ``as_of`` : clé et date
-    présentes, source ``amex``, clé unique par client et date. Un relevé postérieur à
-    ``as_of`` n'est pas lisible par cette extraction (il n'entre ni dans le dernier relevé
-    ni dans le compteur) et ne bloque pas la date de référence.
-    """
-    columns = statement_columns(db, statements)
-    features = feature_columns(columns)
-    if not features:
-        raise ValueError("Aucune colonne de variable AmEx dans les relevés.")
-    load_statements(db, statements)
-
+def validate_statement_keys(db):
+    """Vérifie la provenance et les clés dans la vue des relevés."""
     invalid = db.execute("""
         SELECT count(*) FROM amex_statements
         WHERE source IS DISTINCT FROM ?
@@ -118,6 +106,27 @@ def collect_features(db, statements, as_of: date):
     if invalid:
         raise ValueError(f"{invalid} relevés ont une source, une clé ou une date invalide.")
 
+
+def collect_features(db, statements, as_of: date):
+    """Dernier relevé connu au plus tard à ``as_of``, une ligne par client, et variables.
+
+    Les contrôles bloquants portent sur les relevés connus à ``as_of`` : clé et date
+    présentes, source ``amex``, clé unique par client et date. Un relevé postérieur à
+    ``as_of`` n'est pas lisible par cette extraction (il n'entre ni dans le dernier relevé
+    ni dans le compteur) et ne bloque pas la date de référence.
+    """
+    columns = statement_columns(db, statements)
+    required = {"source", ID_COLUMN, DATE_COLUMN}
+    missing = required - {name for name, _ in columns}
+    if missing:
+        raise ValueError(f"relevés : colonnes manquantes {sorted(missing)}.")
+    features = feature_columns(columns)
+    if not features:
+        raise ValueError("Aucune colonne de variable AmEx dans les relevés.")
+    load_statements(db, statements)
+
+    validate_statement_keys(db)
+
     duplicate = db.execute("""
         SELECT 1 FROM amex_statements WHERE S_2 <= ?
         GROUP BY customer_ID, S_2 HAVING count(*) > 1 LIMIT 1
@@ -126,23 +135,24 @@ def collect_features(db, statements, as_of: date):
         raise ValueError("Plusieurs relevés partagent la même clé client et la même date.")
 
     measures = ", ".join(
-        f'arg_max_null("{column}", S_2) AS {column.lower()}_last' for column in features
+        's."{}" AS "{}_last"'.format(
+            column.replace('"', '""'), column.lower().replace('"', '""'))
+        for column in features
     )
-    output_columns = ",\n               ".join(
-        f'"{name}"' for name in (*OUTPUT_KEY_COLUMNS, *OUTPUT_COUNT_COLUMNS,
-                                 *(f"{column.lower()}_last" for column in features)))
     return db.execute(f"""
-        SELECT {output_columns}
-        FROM (
-            SELECT 'amex' AS source, 'amex:' || customer_ID AS customer_key,
-                   max(S_2) AS statement_date, ?::DATE AS as_of,
-                   ? AS feature_version, count(*) AS statement_count, {measures}
+        WITH latest AS (
+            SELECT customer_ID, max(S_2) AS statement_date, count(*) AS statement_count
             FROM amex_statements
             WHERE S_2 <= ?
             GROUP BY customer_ID
         )
+        SELECT 'amex' AS source, 'amex:' || latest.customer_ID AS customer_key,
+               latest.statement_date, ?::DATE AS as_of, ? AS feature_version,
+               latest.statement_count, {measures}
+        FROM amex_statements s
+        JOIN latest ON s.customer_ID = latest.customer_ID AND s.S_2 = latest.statement_date
         ORDER BY customer_key
-    """, [as_of, FEATURE_VERSION, as_of]).fetch_arrow_table()
+    """, [as_of, as_of, FEATURE_VERSION]).fetch_arrow_table()
 
 
 def coverage(db, statements, as_of: date):

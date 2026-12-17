@@ -23,14 +23,14 @@ import duckdb
 import pandas as pd
 
 from .contract import (
-    DATE_COLUMN, ID_COLUMN, LABEL_COLUMN, SOURCE, check_manifest, file_digest,
+    DATE_COLUMN, ID_COLUMN, SOURCE, check_manifest, file_digest,
     output_outside_repo,
 )
-from .dataset import _read_statements, verify_labels
+from .dataset import parquet_cohort_dates, validate_label_cohort
+from .features import load_statements, statement_columns, validate_statement_keys
 
 #: Colonnes minimales du contrat Silver T03 (dictionary.md).
 STATEMENTS_REQUIRED = {"source", "is_synthetic", ID_COLUMN, DATE_COLUMN}
-LABELS_REQUIRED = {"source", ID_COLUMN, LABEL_COLUMN}
 #: Colonnes techniques des vues Gold (contrat ingestion-staging, T06/T08).
 GOLD_TECHNICAL = {"_batch_pk", "_source", "_origin", "_row_number", "customer_key", "batch_id"}
 
@@ -89,38 +89,35 @@ def verify_source(statements, labels, manifest=None, expected_origin="observed")
     else:
         checks.append({"check": "manifest_sha256", "ok": True, "detail": "manifeste non fourni"})
 
-    frames = {"statements": _read_statements(statements), "labels": None}
     raw_labels = pd.read_parquet(labels)
-    if not LABELS_REQUIRED <= set(raw_labels.columns):
-        raise ValueError(f"labels : colonnes manquantes {sorted(LABELS_REQUIRED - set(raw_labels.columns))}.")
-    if not raw_labels["source"].eq(SOURCE).all():
-        raise ValueError("labels : source différente de 'amex'.")
-    if not raw_labels[ID_COLUMN].astype(str).map(lambda value: bool(value.strip())).all():
-        raise ValueError("labels : customer_ID manquant ou vide.")
-    raw_labels[ID_COLUMN] = raw_labels[ID_COLUMN].astype(str)
-    if raw_labels[ID_COLUMN].duplicated().any():
-        raise ValueError("labels : plusieurs lignes pour un même client.")
-    if not raw_labels[LABEL_COLUMN].isin([0, 1]).all():
-        raise ValueError("labels : target hors {0, 1} ou manquant.")
-    frames["labels"] = raw_labels
-
-    statements_frame = frames["statements"]
     expected_flag = expected_origin == "synthetic"
-    if "is_synthetic" in statements_frame.columns:
-        actual = bool(statements_frame["is_synthetic"].iloc[0]) if len(statements_frame) else None
-        uniform = statements_frame["is_synthetic"].nunique(dropna=False) == 1
-        origin_ok = uniform and actual is expected_flag
-        checks.append({"check": "statements_is_synthetic", "ok": origin_ok,
-                       "expected": expected_flag, "actual": actual, "uniform": bool(uniform)})
-        if not origin_ok:
+    with duckdb.connect(config={"memory_limit": "2GB", "threads": 2}) as db:
+        columns = {name for name, _ in statement_columns(db, statements)}
+        missing = STATEMENTS_REQUIRED - columns
+        if missing:
+            raise ValueError(f"relevés : colonnes manquantes {sorted(missing)}.")
+        load_statements(db, statements)
+        validate_statement_keys(db)
+        row_count, invalid_origin = db.execute("""
+            SELECT count(*), count(*) FILTER (WHERE is_synthetic IS DISTINCT FROM ?)
+            FROM amex_statements
+        """, [expected_flag]).fetchone()
+        if not row_count or invalid_origin:
             raise ValueError("statements : is_synthetic ne correspond pas à l'origine attendue "
                              f"({expected_origin}).")
-    if statements_frame.duplicated([ID_COLUMN, DATE_COLUMN]).any():
-        raise ValueError("relevés : clé (customer_ID, S_2) dupliquée.")
-    checks.append({"check": "statements_key_unique", "ok": True,
-                   "rows": int(len(statements_frame)), "customers": int(statements_frame[ID_COLUMN].nunique())})
+        checks.append({"check": "statements_is_synthetic", "ok": True,
+                       "expected": expected_flag, "actual": expected_flag, "uniform": True})
+        duplicate = db.execute("""
+            SELECT 1 FROM amex_statements
+            GROUP BY customer_ID, S_2 HAVING count(*) > 1 LIMIT 1
+        """).fetchone()
+        if duplicate:
+            raise ValueError("relevés : clé (customer_ID, S_2) dupliquée.")
+        cohort_dates = parquet_cohort_dates(db)
 
-    label_report = verify_labels(statements_frame, raw_labels)
+    checks.append({"check": "statements_key_unique", "ok": True,
+                   "rows": row_count, "customers": len(cohort_dates)})
+    label_report = validate_label_cohort(cohort_dates, raw_labels)
     if manifest_summary is not None:
         if manifest_summary.lines.get("labels.parquet") is not None:
             if manifest_summary.lines["labels.parquet"] != int(len(raw_labels)):
@@ -128,10 +125,10 @@ def verify_source(statements, labels, manifest=None, expected_origin="observed")
             checks.append({"check": "labels_lines", "ok": True,
                            "rows": int(len(raw_labels))})
         if manifest_summary.lines.get("statements.parquet") is not None:
-            if manifest_summary.lines["statements.parquet"] != int(len(statements_frame)):
+            if manifest_summary.lines["statements.parquet"] != row_count:
                 raise ValueError("statements : nombre de lignes différent du manifeste T03.")
             checks.append({"check": "statements_lines", "ok": True,
-                           "rows": int(len(statements_frame))})
+                           "rows": row_count})
         if manifest_summary.prevalence is not None:
             delta = abs(manifest_summary.prevalence - label_report["prevalence"])
             if delta > 1e-6:
