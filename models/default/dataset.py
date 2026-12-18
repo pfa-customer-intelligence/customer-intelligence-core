@@ -225,7 +225,7 @@ def extract_last_statements(statements_path, *, batch_size=100_000):
         raise ValueError(f"Colonnes manquantes dans statements.parquet : {sorted(missing)}")
 
     counts = None
-    latest_frames = []
+    latest_cumulative = None
     read_rows = 0
     batches = 0
     for arrow_batch in parquet.iter_batches(batch_size=batch_size, columns=list(STATEMENT_COLUMNS)):
@@ -234,24 +234,31 @@ def extract_last_statements(statements_path, *, batch_size=100_000):
         read_rows += len(batch)
         batches += 1
         batch_counts = batch["customer_ID"].value_counts().astype("int64")
-        counts = batch_counts if counts is None else counts.add(batch_counts, fill_value=0)
-        latest = (
-            batch.sort_values(["customer_ID", "S_2"], kind="mergesort")
-            .drop_duplicates("customer_ID", keep="last")
-            .reset_index(drop=True)
+        counts = (
+            batch_counts
+            if counts is None
+            else counts.add(batch_counts, fill_value=0).astype("int64")
         )
-        latest_frames.append(latest[["customer_ID", "S_2", *FEATURES]])
+        # Seul le dernier relevé de chaque client est conservé après chaque lot :
+        # la mémoire reste bornée au nombre de clients, quel que soit l'ordre du fichier.
+        batch_latest = (
+            batch.sort_values(["customer_ID", "S_2"], kind="mergesort")
+            .drop_duplicates("customer_ID", keep="last")[["customer_ID", "S_2", *FEATURES]]
+        )
+        if latest_cumulative is None:
+            latest_cumulative = batch_latest.reset_index(drop=True)
+        else:
+            latest_cumulative = (
+                pd.concat([latest_cumulative, batch_latest], ignore_index=True)
+                .sort_values("S_2", kind="mergesort")
+                .drop_duplicates("customer_ID", keep="last")
+                .reset_index(drop=True)
+            )
 
-    if not latest_frames:
+    if latest_cumulative is None or latest_cumulative.empty:
         raise ValueError("Aucun lot lu dans statements.parquet.")
     counts = counts.astype("int64")
-    latest_all = pd.concat(latest_frames, ignore_index=True)
-    latest_all = (
-        latest_all.sort_values("S_2", kind="mergesort")
-        .drop_duplicates("customer_ID", keep="last")
-        .sort_values("customer_ID", kind="mergesort")
-        .reset_index(drop=True)
-    )
+    latest_all = latest_cumulative.sort_values("customer_ID", kind="mergesort").reset_index(drop=True)
     if len(latest_all) != len(counts):
         raise ValueError("Incohérence entre les clients du dernier relevé et le comptage.")
     return latest_all, counts, {"rows_read": read_rows, "batches": batches}
