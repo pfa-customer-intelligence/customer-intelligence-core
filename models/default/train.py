@@ -322,9 +322,10 @@ def render_report(report, metadata):
         f"**version du modèle** : `{metadata['model_version']}` ; "
         f"**révision du code** : `{metadata['code_revision']}`.",
         f"- **Empreinte du jeu client** : `{metadata['dataset_sha256']}`.",
-        f"- **Variables** : {len(MODEL_FEATURES)} variables du dernier relevé "
+        f"- **Variables** : {len(FEATURES)} variables du dernier relevé "
         f"({len(NUMERIC_FEATURES)} numériques, {len(CATEGORICAL_FEATURES)} catégorielles) "
-        "+ `n_statements` ; aucune variable d'identifiant, de date, de source ou de cible.",
+        f"+ `n_statements`, soit {len(MODEL_FEATURES)} variables du modèle ; aucune variable "
+        "d'identifiant, de date, de source ou de cible.",
         f"- **Découpage** : stratifié par client, {SPLIT_FRACTIONS['train']:.0%} entraînement / "
         f"{SPLIT_FRACTIONS['validation']:.0%} validation / {SPLIT_FRACTIONS['test']:.0%} test, "
         f"graine {SEED}. La validation temporelle est impossible : tous les derniers relevés "
@@ -348,9 +349,6 @@ def render_report(report, metadata):
     lines.extend([
         "",
         "## Métriques",
-        "",
-        "| Métrique | Référence logistique | XGBoost |",
-        "| :--- | ---: | ---: |",
     ])
     key_rows = [
         ("average_precision", "PR-AUC (average precision)"),
@@ -394,7 +392,9 @@ def render_report(report, metadata):
     ])
     for name in (REFERENCE_NAME, CANDIDATE_NAME):
         calibration = report[name]["test"]["calibration"]
-        lines.append(f"**{name}** ({calibration['n_bins']} intervalles) :")
+        lines.append(
+            f"**{name}** ({calibration['n_bins']} intervalles demandés, non vides affichés) :"
+        )
         lines.append("")
         lines.append("| Probabilité moyenne prédite | Fraction observée de défauts |")
         lines.append("| ---: | ---: |")

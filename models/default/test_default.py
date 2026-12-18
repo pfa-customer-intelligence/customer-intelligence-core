@@ -333,6 +333,8 @@ class DefaultModelTest(unittest.TestCase):
         self.assertIn("T14", text)
         self.assertIn("PR-AUC", text)
         self.assertIn("SHAP", text)
+        self.assertIn("188 variables du dernier relevé", text)
+        self.assertIn("soit 189 variables du modèle", text)
         self.assertIn("pas un churn", text)
         self.assertNotIn("synth-", text)
         self.assertNotIn("amex:", text)
