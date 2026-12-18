@@ -59,7 +59,7 @@ d'un coup.
 | `dataset.py` | lecture par lots, dernier relevé par client, split stratifié, manifeste |
 | `train.py` | prétraitement, référence logistique, XGBoost, seuil validation, métriques, SHAP, rapport et MLflow |
 | `score.py` | scoring traçable, classe selon seuil, SHAP local, contrôle des empreintes |
-| `test_default.py` | 12 tests synthétiques (contrat, split, non-fuite du test, métriques, SHAP, scoring) |
+| `test_default.py` | 13 tests synthétiques (contrat, split, non-fuite du test, métriques, SHAP, scoring, contrôles d'entrée) |
 | `requirements.txt` | versions Python épinglées |
 | `reports/amex_default_v1.md` | rapport agrégé généré par `train.py` (aucune donnée client) |
 

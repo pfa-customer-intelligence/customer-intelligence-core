@@ -168,6 +168,17 @@ class DefaultContractTest(unittest.TestCase):
             for customer_id, value in counts.items():
                 self.assertEqual(int(value), int(expected_counts[customer_id]))
 
+    def test_streaming_extraction_rejects_missing_or_extra_columns(self):
+        statements, _labels = synthetic_data(8, seed=31)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "statements.parquet"
+            statements.assign(colonne_en_trop=1).to_parquet(path, index=False)
+            with self.assertRaisesRegex(ValueError, "en trop"):
+                extract_last_statements(path)
+            statements.drop(columns=["B_1"]).to_parquet(path, index=False)
+            with self.assertRaisesRegex(ValueError, "manquantes"):
+                extract_last_statements(path)
+
     def test_output_inside_repo_is_refused(self):
         with self.assertRaisesRegex(ValueError, "hors du dépôt"):
             output_outside_repo(Path(__file__).resolve().parents[2] / "models" / "default" / "tmp")

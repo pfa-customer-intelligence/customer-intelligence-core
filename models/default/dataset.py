@@ -221,8 +221,12 @@ def extract_last_statements(statements_path, *, batch_size=100_000):
     parquet = pq.ParquetFile(statements_path)
     available = set(parquet.schema_arrow.names)
     missing = set(STATEMENT_COLUMNS) - available
-    if missing:
-        raise ValueError(f"Colonnes manquantes dans statements.parquet : {sorted(missing)}")
+    extra = available - set(STATEMENT_COLUMNS)
+    if missing or extra:
+        raise ValueError(
+            "Colonnes statements.parquet non conformes au contrat T14 "
+            f"(manquantes={sorted(missing)}, en trop={sorted(extra)})."
+        )
 
     counts = None
     latest_cumulative = None
@@ -279,6 +283,11 @@ def load_silver(statements_path, labels_path, *, verify=True, batch_size=100_000
         hashes["labels.parquet"] = file_digest(labels_path)
 
     latest, counts, read_meta = extract_last_statements(statements_path, batch_size=batch_size)
+    if verify and read_meta["rows_read"] != EXPECTED_SILVER["statements.parquet"]["rows"]:
+        raise ValueError(
+            f"Nombre de relevés inattendu : {read_meta['rows_read']} "
+            f"au lieu de {EXPECTED_SILVER['statements.parquet']['rows']}."
+        )
     labels = pq.read_table(labels_path).to_pandas()
     labels = validate_labels(labels)
     if len(labels) != EXPECTED_SILVER["labels.parquet"]["rows"] and verify:
