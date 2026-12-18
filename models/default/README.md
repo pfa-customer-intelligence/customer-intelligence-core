@@ -1,0 +1,123 @@
+# T14 — Modèle de défaut de paiement AmEx (v1, proposition)
+
+Entraîne une **référence logistique** et un modèle **XGBoost** pour prédire le défaut
+de paiement AmEx, puis produit le scoring et les explications SHAP.
+
+> **Cible :** `target = 1` si le client fait **défaut de paiement dans les 120 jours
+> suivant son dernier relevé**, 0 sinon. Ce n'est **pas un churn**.
+>
+> **Contrat :** aucun contrat T14 n'existe encore dans `docs/contracts/`. Le contrat
+> ci-dessous est une **proposition** à valider par l'équipe ; il n'est pas présenté
+> comme validé.
+
+## Source et conditions d'utilisation
+
+- Export **Silver T03** AmEx, stocké hors dépôt dans
+  `$HOME\code\pfa-ci\data\amex\silver` :
+  - `statements.parquet` : 5 531 451 relevés × 192 colonnes, SHA-256
+    `3c4947f76fc7f723e3388a763dab66440fb704c0ac4474f4dc3af255efb1bc36` ;
+  - `labels.parquet` : 458 913 clients × 3 colonnes, SHA-256
+    `4c2181320ae4fc6bee34f4de260b3af9bfb9e1a5157dcc58297e085136e82b8e` ;
+  - `manifest.json` : manifeste T03 de l'export.
+- Les fichiers ont été récupérés depuis le dataset Hugging Face privé
+  `pfa-customer-intelligence/pfa-data` (`amex/silver/*`), réservé aux membres de
+  l'organisation. Les CSV bruts Kaggle (15,27 Go) ne sont pas nécessaires à T14.
+- **Aucune donnée client, aucun Parquet ni CSV n'est commité** ; le `.gitignore` les
+  exclut. Les sorties de recette sont écrites dans `$HOME\Documents\t14_amex\`, hors
+  du dépôt. Seuls le code, les tests, le README et le rapport agrégé sont versionnés.
+- Cible : **25,89 %** de défauts (118 828 clients sur 458 913). Le défaut est mesuré
+  à 120 jours après le dernier relevé ; ce n'est pas un churn.
+
+## Contrat proposé
+
+| Élément | Proposition T14 |
+| :--- | :--- |
+| Périmètre | AmEx seule, aucune jointure avec une autre source |
+| Unité | un client (`customer_key = amex:<customer_ID>`) |
+| Date de référence | `prediction_at` = date du dernier relevé `S_2` |
+| Variables | 188 variables du dernier relevé + `n_statements` (189 variables) |
+| Colonnes exclues des features | `customer_ID`, `S_2`, `source`, `is_synthetic`, `target`, `partition` |
+| Encodage | numériques : médiane ajustée sur l'entraînement puis standardisation pour la référence ; catégorielles : modalité manquante explicite + one-hot ajusté sur l'entraînement |
+| Découpage | stratifié **par client** 60 / 20 / 20, graine 42 |
+| Validation temporelle | **impossible** avec cet export : tous les derniers relevés sont en mars 2018 et aucune cohorte antérieure de labels n'existe ; le split est aléatoire stratifié, pas temporel |
+| Déséquilibre | prévalence réelle conservée, aucun rééquilibrage ni échantillonnage ; métriques PR-AUC, ROC-AUC, précision, rappel, F1, balanced accuracy, Brier, matrice de confusion, calibration |
+| Seuil de décision | choisi sur la **validation** pour maximiser F1 (seuil le plus élevé à égalité), puis figé ; version `amex_default_decision_v1` et empreinte SHA-256 |
+| Test | réservé, utilisé une seule fois pour le rapport ; il ne change ni modèle ni seuil |
+| Modèles | référence `reference_logistique` et candidat `xgboost` |
+| Explications | TreeSHAP XGBoost en log-odds sur le test ; contrôle de reconstruction de la marge ; contributions locales dans le scoring |
+
+Versions proposées : `amex_default_features_v1`, `amex_default_label_v1`,
+`amex_default_decision_v1`. Le jeu client est construit par lecture par lots de
+`statements.parquet` (dernier relevé + comptage), sans charger les 5,5 M de relevés
+d'un coup.
+
+## Fichiers
+
+| Fichier | Rôle |
+| :--- | :--- |
+| `contract.py` | constantes du contrat proposé, 188 variables, versions, empreintes Silver |
+| `dataset.py` | lecture par lots, dernier relevé par client, split stratifié, manifeste |
+| `train.py` | prétraitement, référence logistique, XGBoost, seuil validation, métriques, SHAP, rapport et MLflow |
+| `score.py` | scoring traçable, classe selon seuil, SHAP local, contrôle des empreintes |
+| `test_default.py` | 12 tests synthétiques (contrat, split, non-fuite du test, métriques, SHAP, scoring) |
+| `requirements.txt` | versions Python épinglées |
+| `reports/amex_default_v1.md` | rapport agrégé généré par `train.py` (aucune donnée client) |
+
+## Reproductibilité (PowerShell, depuis la racine)
+
+```powershell
+python -m pip install -r models\default\requirements.txt
+python -m unittest models.default.test_default -v
+
+$rev = (git rev-parse HEAD).Trim()
+
+# 1. Jeu client T14 hors dépôt (vérifie les SHA-256 Silver).
+python -m models.default.dataset `
+  --statements "$HOME\code\pfa-ci\data\amex\silver\statements.parquet" `
+  --labels "$HOME\code\pfa-ci\data\amex\silver\labels.parquet" `
+  --output-dir "$HOME\Documents\t14_amex\data" `
+  --code-revision $rev
+
+# 2. Entraînement + évaluation + MLflow + rapport agrégé.
+python -m models.default.train `
+  --dataset "$HOME\Documents\t14_amex\data\clients.parquet" `
+  --output-dir "$HOME\Documents\t14_amex\experience-01" `
+  --report "models\default\reports\amex_default_v1.md" `
+  --data-origin observed `
+  --code-revision $rev
+
+# 3. Scoring du test (scores et SHAP locaux hors dépôt).
+python -m models.default.score `
+  --dataset "$HOME\Documents\t14_amex\data\clients.parquet" `
+  --partition test `
+  --model-dir "$HOME\Documents\t14_amex\experience-01" `
+  --output "$HOME\Documents\t14_amex\scores_test.parquet" `
+  --report "$HOME\Documents\t14_amex\scoring_report.json"
+```
+
+L'entraînement écrit dans le dossier d'expérience hors dépôt `model.ubj`,
+`xgboost_preprocessor.joblib`, `reference_logistique.joblib`,
+`model_metadata.json`, `evaluation.json`, `report.md`, `tracking.db` (MLflow SQLite)
+et `artifacts/`. Le scoring vérifie les empreintes du modèle et du préprocesseur avant
+de charger. `--report` réécrit le rapport agrégé versionné (sans identifiant client).
+
+## Recette
+
+> Section mise à jour après l'exécution complète sur les données Silver observées.
+
+## Limites
+
+- **Pas de validation temporelle** : la performance est mesurée sur un split
+  stratifié par client dans la cohorte de mars 2018, pas sur une période future.
+- **Défaut, pas churn** : aucune conclusion de churn n'est tirée de ce modèle.
+- **Historiques courts** : 72 879 clients ont moins de 13 relevés, avec un taux de
+  défaut plus élevé (40,3 % contre 23,2 %) ; `n_statements` est fourni sans correction
+  d'échantillonnage.
+- **Manquants** : 13 colonnes dépassent 95 % de valeurs manquantes ; l'imputation
+  (médiane ou modalité `__MANQUANT__`) est ajustée sur l'entraînement seulement.
+- **Modèle v1** : dernier relevé + nombre de relevés ; les agrégats d'historique plus
+  riches sont une amélioration ultérieure, pas une information cachée.
+- **Explications** : SHAP décrit les contributions du modèle sur cette cohorte, sans
+  interprétation causale ; les variables AmEx sont anonymisées.
+- Le contrat T14 reste à valider dans `docs/contracts/` et l'issue #14 est à
+  rattacher au suivi d'équipe.
