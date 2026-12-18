@@ -201,42 +201,68 @@ def train_models(parts, *, xgb_params=None, early_stopping_rounds=XGB_EARLY_STOP
         if parts[name]["target"].nunique() != 2:
             raise ValueError(f"La partition {name} doit contenir les deux classes.")
     training, validation, test = (parts[name] for name in PARTITIONS)
+    train_target = training["target"].astype("int64").to_numpy()
+    validation_target = validation["target"].astype("int64").to_numpy()
 
     # Référence : imputation médiane + standardisation + régression logistique.
     reference_pre = fit_preprocessor(training, scale_numeric=True)
-    reference_matrix = {
-        name: transform(reference_pre, part) for name, part in parts.items()
-    }
+    reference_train = transform(reference_pre, training)
     reference_model = LogisticRegression(
         random_state=SEED, max_iter=2000, solver="lbfgs", class_weight=None
     )
-    reference_model.fit(
-        reference_matrix["train"], training["target"].astype("int64").to_numpy()
-    )
+    reference_model.fit(reference_train, train_target)
+    del reference_train
+    reference_matrix = {
+        name: transform(reference_pre, parts[name]) for name in ("validation", "test")
+    }
 
     # Candidat : imputation médiane + one-hot + XGBoost (arrêt anticipé sur validation).
     candidate_pre = fit_preprocessor(training, scale_numeric=False)
-    candidate_matrix = {
-        name: transform(candidate_pre, part) for name, part in parts.items()
-    }
+    feature_names = _feature_names(candidate_pre)
+    candidate_train = transform(candidate_pre, training)
+    candidate_validation = transform(candidate_pre, validation)
     params = {**XGB_PARAMS, **(xgb_params or {})}
     estimator_kwargs = dict(params)
     if early_stopping_rounds:
         estimator_kwargs["early_stopping_rounds"] = int(early_stopping_rounds)
     candidate_model = XGBClassifier(**estimator_kwargs)
     candidate_model.fit(
-        candidate_matrix["train"],
-        training["target"].astype("int64").to_numpy(),
-        eval_set=[(candidate_matrix["validation"], validation["target"].astype("int64").to_numpy())],
+        candidate_train, train_target,
+        eval_set=[(candidate_validation, validation_target)],
         verbose=False,
     )
+    del candidate_train
+    candidate_test = transform(candidate_pre, test)
+    candidate_matrices = {"validation": candidate_validation, "test": candidate_test}
+
+    # XGBClassifier prédit avec les arbres 0..best_iteration. On fige ce Booster tronqué
+    # pour que l'évaluation, SHAP et le scoring utilisent exactement le même modèle.
+    full_booster = candidate_model.get_booster()
+    if early_stopping_rounds:
+        best_iteration = int(candidate_model.best_iteration)
+    else:
+        best_iteration = full_booster.num_boosted_rounds() - 1
+    if not 0 <= best_iteration < full_booster.num_boosted_rounds():
+        raise ValueError("best_iteration incohérent avec le Booster XGBoost entraîné.")
+    booster = full_booster[: best_iteration + 1]
+    if booster.num_boosted_rounds() != best_iteration + 1:
+        raise ValueError("Troncature du Booster XGBoost incohérente.")
+    candidate_dmatrices = {
+        name: DMatrix(candidate_matrices[name], feature_names=feature_names)
+        for name in ("validation", "test")
+    }
+    del candidate_matrices, candidate_validation, candidate_test
+
+    def predict_probabilities(name, split):
+        if name == REFERENCE_NAME:
+            return np.asarray(
+                reference_model.predict_proba(reference_matrix[split])[:, 1], dtype="float64"
+            )
+        return np.asarray(booster.predict(candidate_dmatrices[split]), dtype="float64")
 
     report = {}
-    for name, model, matrix in (
-        (REFERENCE_NAME, reference_model, reference_matrix),
-        (CANDIDATE_NAME, candidate_model, candidate_matrix),
-    ):
-        validation_probability = model.predict_proba(matrix["validation"])[:, 1]
+    for name in (REFERENCE_NAME, CANDIDATE_NAME):
+        validation_probability = predict_probabilities(name, "validation")
         threshold = choose_threshold(validation["target"], validation_probability)
         report[name] = {
             "threshold": threshold,
@@ -245,15 +271,13 @@ def train_models(parts, *, xgb_params=None, early_stopping_rounds=XGB_EARLY_STOP
                 validation["target"], validation_probability, threshold, calibration_bins
             ),
         }
-        test_probability = model.predict_proba(matrix["test"])[:, 1]
+        test_probability = predict_probabilities(name, "test")
         report[name]["test"] = metrics(
             test["target"], test_probability, threshold, calibration_bins
         )
 
     # SHAP TreeSHAP sur le test (XGBoost), en log-odds, avec contrôle de la marge.
-    feature_names = _feature_names(candidate_pre)
-    booster = candidate_model.get_booster()
-    matrix_test = DMatrix(candidate_matrix["test"], feature_names=feature_names)
+    matrix_test = candidate_dmatrices["test"]
     contributions = booster.predict(matrix_test, pred_contribs=True)
     margins = booster.predict(matrix_test, output_margin=True)
     if contributions.ndim != 2 or contributions.shape[1] != len(feature_names) + 1:
@@ -289,11 +313,12 @@ def train_models(parts, *, xgb_params=None, early_stopping_rounds=XGB_EARLY_STOP
     return {
         "reference_model": reference_model,
         "candidate_booster": booster,
+        "candidate_estimator": candidate_model,
         "preprocessors": {"reference": reference_pre, CANDIDATE_NAME: candidate_pre},
         "feature_names": {"reference": _feature_names(reference_pre), CANDIDATE_NAME: feature_names},
         "report": report,
         "xgb_params": params,
-        "best_iteration": int(getattr(candidate_model, "best_iteration", params["n_estimators"] - 1) or 0),
+        "best_iteration": best_iteration,
     }
 
 
@@ -326,6 +351,9 @@ def render_report(report, metadata):
         f"({len(NUMERIC_FEATURES)} numériques, {len(CATEGORICAL_FEATURES)} catégorielles) "
         f"+ `n_statements`, soit {len(MODEL_FEATURES)} variables du modèle ; aucune variable "
         "d'identifiant, de date, de source ou de cible.",
+        f"- **Arrêt anticipé XGBoost** : itération retenue `{metadata['xgboost_best_iteration']}` "
+        f"sur `{metadata['xgboost_params']['n_estimators']}` estimateurs configurés ; le Booster "
+        "est tronqué à `best_iteration + 1` arbres pour l'évaluation, SHAP et le scoring.",
         f"- **Découpage** : stratifié par client, {SPLIT_FRACTIONS['train']:.0%} entraînement / "
         f"{SPLIT_FRACTIONS['validation']:.0%} validation / {SPLIT_FRACTIONS['test']:.0%} test, "
         f"graine {SEED}. La validation temporelle est impossible : tous les derniers relevés "

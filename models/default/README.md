@@ -43,7 +43,7 @@ de paiement AmEx, puis produit le scoring et les explications SHAP.
 | Déséquilibre | prévalence réelle conservée, aucun rééquilibrage ni échantillonnage ; métriques PR-AUC, ROC-AUC, précision, rappel, F1, balanced accuracy, Brier, matrice de confusion, calibration |
 | Seuil de décision | choisi sur la **validation** pour maximiser F1 (seuil le plus élevé à égalité), puis figé ; version `amex_default_decision_v1` et empreinte SHA-256 |
 | Test | réservé, utilisé une seule fois pour le rapport ; il ne change ni modèle ni seuil |
-| Modèles | référence `reference_logistique` et candidat `xgboost` |
+| Modèles | référence `reference_logistique` et candidat `xgboost` (arrêt anticipé sur la validation ; le Booster est tronqué à `best_iteration + 1` arbres pour l'évaluation, SHAP et le scoring) |
 | Explications | TreeSHAP XGBoost en log-odds sur le test ; contrôle de reconstruction de la marge ; contributions locales dans le scoring |
 
 Versions proposées : `amex_default_features_v1`, `amex_default_label_v1`,

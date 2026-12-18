@@ -20,7 +20,7 @@ from .dataset import (
 from .score import load_model, score_frame, scoring_report, validate_scoring_frame
 from .train import (
     CANDIDATE_NAME, REFERENCE_NAME, build_metadata, choose_threshold, decision_config,
-    metrics, render_report, train_models,
+    metrics, render_report, train_models, transform,
 )
 
 
@@ -243,6 +243,11 @@ class DefaultModelTest(unittest.TestCase):
 
     def test_report_has_imbalance_metrics_and_shap_control(self):
         report = self.result["report"]
+        self.assertLess(self.result["best_iteration"], SMALL_XGB["n_estimators"] - 1)
+        self.assertEqual(
+            self.result["candidate_booster"].num_boosted_rounds(),
+            self.result["best_iteration"] + 1,
+        )
         self.assertEqual(report["shap_reconstructs_margin"]["consistent"], True)
         self.assertLess(report["shap_reconstructs_margin"]["max_abs_gap"], 1e-4)
         self.assertEqual(report["shap_reconstructs_margin"]["rows"], len(self.parts["test"]))
@@ -290,6 +295,16 @@ class DefaultModelTest(unittest.TestCase):
             scored = score_frame(scoring_input, booster, preprocessor, metadata)
             self.assertNotIn("target", scored.columns)
             self.assertNotIn("partition", scored.columns)
+            # Le Booster tronqué à best_iteration doit coïncider avec le classifieur ajusté,
+            # qui applique nativement l'arrêt anticipé (sinon dérive évaluation/scoring).
+            expected = self.result["candidate_estimator"].predict_proba(
+                transform(preprocessor, scoring_input)
+            )[:, 1]
+            eligible_rows = scored["probability"].notna().to_numpy()
+            np.testing.assert_allclose(
+                scored.loc[eligible_rows, "probability"].to_numpy(),
+                expected[eligible_rows], atol=1e-5,
+            )
             self.assertEqual(scored.loc[ineligible_index, "eligibility_reason"], "no_features")
             self.assertTrue(pd.isna(scored.loc[ineligible_index, "probability"]))
             self.assertTrue(pd.isna(scored.loc[ineligible_index, "risk_class"]))
@@ -328,6 +343,8 @@ class DefaultModelTest(unittest.TestCase):
             "code_revision": "0" * 40,
             "dataset_sha256": "a" * 64,
             "partitions": partition_summary(self.dataset),
+            "xgboost_best_iteration": self.result["best_iteration"],
+            "xgboost_params": self.result["xgb_params"],
         }
         text = render_report(self.result["report"], metadata)
         self.assertIn("T14", text)
