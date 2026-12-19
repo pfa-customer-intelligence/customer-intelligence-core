@@ -1,0 +1,87 @@
+# T16 — Moteur d'offres et de simulation
+
+Moteur deterministe et versionné qui filtre les offres, les classe, puis compare
+des scénarios de coûts et budgets. **La simulation n'engage aucun budget** : elle
+ne crée ni proposition persistée, ni ticket, ni réservation. Les gains affichés
+sont des hypothèses explicitement signalées.
+
+Contrat : [`../../docs/contracts/offers-v1.md`](../../docs/contracts/offers-v1.md).
+Dépendances : T11 (churn), T12/T13 (CLV), T15 (segments). Le catalogue peut être
+préparé avec des données de test puis validé sur les sorties T11/T13.
+
+## Structure
+
+| Fichier | Rôle |
+|---|---|
+| `catalog.json` | Catalogue versionné des offres (`offers_catalog_v1`) |
+| `rules.json` | Règles de classement et fraîcheur (`offers_rules_v1`) |
+| `rules.py` | Validation du catalogue, versions et empreinte SHA-256 |
+| `engine.py` | Éligibilité, motifs d'écart, classement, scénarios, rapport |
+| `simulate.py` | CLI JSON, garde-fou « hors dépôt » |
+| `tracking.py` | Journalisation MLflow optionnelle, locale et sans secret |
+| `examples/sample_scores.json` | Scores **synthétiques** au format T11/T13 |
+| `examples/simulation_output_example.json` | Rap produit, déjà marqué `is_simulated` |
+| `test_offers.py` | 19 vérifications automatisées |
+
+## Périmètres
+
+`telco` et `kkbox` sont supportés (churn + CLV exploitables). `amex` est un score
+de défaut et n'est jamais traité comme un churn ; `bank` n'a pas de CLV validée.
+`assess_source_support()` fournit un diagnostic sans lever d'erreur.
+
+## Reproduire (depuis la racine du dépôt)
+
+```bash
+python -m models.offers.simulate \
+  --input models/offers/examples/sample_scores.json \
+  --scenario reference:0 \
+  --scenario budget_25:25 \
+  --scenario budget_100:100 \
+  --output "$HOME/code/pfa-ci/data/offers/simulation.json"
+```
+
+Le format d'un scénario est `nom:budget[:source]` ; `budget` peut valoir `none`
+(pas de plafond). Le chemin de sortie est refusé s'il est dans le dépôt Git.
+
+Pour journaliser l'expérimentation dans MLflow (installation :
+`pip install -r models/offers/requirements.txt`) :
+
+```bash
+python -m models.offers.simulate ... --log-mlflow
+```
+
+Par défaut la base SQLite est `$HOME/code/pfa-ci/data/offers/mlflow/tracking.db`,
+hors du dépôt. `MLFLOW_TRACKING_URI` ou `--tracking-uri` permet de la remplacer.
+
+## Vérifications
+
+```bash
+python -m pytest models/offers/test_offers.py -q
+```
+
+Résultat observé : **19 tests réussis**. Ils couvrent :
+
+- catalogue invalide (coût négatif, lift hors `[0,1]`, identifiants dupliqués) ;
+- offres expirées, hors périmètre, sources non supportées, devises non converties ;
+- scores manquants jamais remplacés par zéro, seuils inclusifs exacts ;
+- doublon actif, scores périmés, action trop récente ;
+- classement deterministe et pénalité de coût ;
+- absence d'offre acceptable sans offre inventée ;
+- plafond budgétaire, zéro engagement, non-mutation de l'entrée ;
+- gain hypothétique signalé et comparaisons entre scénarios ;
+- CLI hors dépôt et traçabilité MLflow (module simulé dans les tests).
+
+## Résultat livré
+
+`examples/simulation_output_example.json` contient trois scénarios exécutés sur
+le jeu synthétique : référence à budget 0 (aucune offre), budget 25 (4 offres,
+coût simulé 25), budget 100 (6 offres, coût simulé 60). Dans tous les cas
+`budget_committed = 0.0` et `budget_engaged = false`.
+
+## Limites
+
+- Seuils, poids et lifts sont des valeurs de démonstration à valider par le groupe.
+- Aucun effet de rétention n'est mesuré ni promis : il faut une campagne réelle
+  avec groupe de comparaison pour en parler.
+- L'engagement budgétaire, la validation manager et le ticket unique sont T22.
+- Aucune donnée client ni secret n'est commité ; les rapports restent hors dépôt.

@@ -1,0 +1,58 @@
+"""Moteur d'offres et de simulation de T16."""
+from __future__ import annotations
+
+from .engine import (
+    ELIGIBILITY_REASONS,
+    SUPPORTED_SOURCES,
+    UNSUPPORTED_SOURCES,
+    Candidate,
+    CustomerContext,
+    RejectedOffer,
+    Scenario,
+    assess_source_support,
+    build_report,
+    compare_scenarios,
+    evaluate_offer,
+    parse_customers,
+    rank_candidates,
+    simulate,
+    to_json,
+)
+from .rules import (
+    CATALOG_VERSION,
+    RULES_VERSION,
+    SCHEMA_VERSION,
+    Catalog,
+    Offer,
+    Rules,
+    load_catalog,
+    load_rules,
+    rules_fingerprint,
+)
+
+__all__ = [
+    "CATALOG_VERSION",
+    "ELIGIBILITY_REASONS",
+    "RULES_VERSION",
+    "SCHEMA_VERSION",
+    "SUPPORTED_SOURCES",
+    "UNSUPPORTED_SOURCES",
+    "Candidate",
+    "Catalog",
+    "CustomerContext",
+    "Offer",
+    "RejectedOffer",
+    "Rules",
+    "Scenario",
+    "assess_source_support",
+    "build_report",
+    "compare_scenarios",
+    "evaluate_offer",
+    "load_catalog",
+    "load_rules",
+    "parse_customers",
+    "rank_candidates",
+    "rules_fingerprint",
+    "simulate",
+    "to_json",
+]

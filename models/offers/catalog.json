@@ -1,0 +1,68 @@
+{
+  "schema_version": "offers_catalog_v1",
+  "catalog_version": "offers_catalog_v1",
+  "effective_from": "2026-01-01",
+  "offers": [
+    {
+      "id": "retention_discount_10",
+      "label": "Remise rétention 10 %",
+      "version": "v1",
+      "valid_from": "2026-01-01",
+      "valid_until": "2027-12-31",
+      "sources": ["telco", "kkbox"],
+      "cost": 10.0,
+      "currency": "source",
+      "hypothetical_retention_lift": 0.12,
+      "assumption": "Hypothèse de simulation : +12 % de rétention, non mesurée en campagne réelle.",
+      "conditions": {
+        "churn_min": 0.6,
+        "clv_min": 150.0,
+        "active_required": true,
+        "exclude_in_progress": true,
+        "min_days_since_last_action": 90,
+        "max_score_age_days": 30
+      }
+    },
+    {
+      "id": "retention_credit_25",
+      "label": "Crédit rétention 25",
+      "version": "v1",
+      "valid_from": "2026-01-01",
+      "valid_until": "2027-12-31",
+      "sources": ["telco", "kkbox"],
+      "cost": 25.0,
+      "currency": "source",
+      "hypothetical_retention_lift": 0.2,
+      "assumption": "Hypothèse de simulation : +20 % de rétention, non mesurée en campagne réelle.",
+      "conditions": {
+        "churn_min": 0.75,
+        "clv_min": 350.0,
+        "risk_segments": ["high", "critical"],
+        "active_required": true,
+        "exclude_in_progress": true,
+        "min_days_since_last_action": 90,
+        "max_score_age_days": 30
+      }
+    },
+    {
+      "id": "loyalty_bonus_5",
+      "label": "Bonus fidélité 5",
+      "version": "v1",
+      "valid_from": "2026-01-01",
+      "valid_until": "2027-12-31",
+      "sources": ["telco", "kkbox"],
+      "cost": 5.0,
+      "currency": "source",
+      "hypothetical_retention_lift": 0.05,
+      "assumption": "Hypothèse de simulation : +5 % de rétention, non mesurée en campagne réelle.",
+      "conditions": {
+        "churn_min": 0.4,
+        "clv_min": 50.0,
+        "active_required": true,
+        "exclude_in_progress": true,
+        "min_days_since_last_action": 90,
+        "max_score_age_days": 30
+      }
+    }
+  ]
+}
