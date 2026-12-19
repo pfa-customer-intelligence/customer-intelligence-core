@@ -1,0 +1,3 @@
+# Le moteur T16 (éligibilité, classement, simulation) utilise uniquement la
+# bibliothèque standard. MLflow est nécessaire seulement pour --log-mlflow.
+mlflow==3.17.2

@@ -1,0 +1,25 @@
+{
+  "schema_version": "offers_rules_v1",
+  "rules_version": "offers_rules_v1",
+  "eligibility_defaults": {
+    "max_score_age_days": 30,
+    "min_days_since_last_action": 90
+  },
+  "ranking": {
+    "weights": {
+      "risk": 0.4,
+      "value": 0.4,
+      "cost": 0.2
+    },
+    "risk_bounds": [0.0, 1.0],
+    "value_bounds": {
+      "telco": [0.0, 1000.0],
+      "kkbox": [0.0, 3000.0]
+    },
+    "cost_bounds": {
+      "telco": [0.0, 50.0],
+      "kkbox": [0.0, 50.0]
+    },
+    "round_digits": 6
+  }
+}
