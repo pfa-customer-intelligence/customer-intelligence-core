@@ -11,7 +11,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-import httpx
 import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -69,6 +68,13 @@ class JWKSVerifier:
                 issuer=self.settings.oidc_issuer_url,
                 options={"require": ["exp", "iss", "sub"]},
             )
+        except jwt.PyJWKClientConnectionError as exc:
+            # JWKS endpoint unavailable: fail closed. Must precede PyJWTError (its base class).
+            raise AuthError(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Authentication service unavailable.",
+                "auth_service_unavailable",
+            ) from exc
         except jwt.ExpiredSignatureError as exc:
             raise AuthError(status.HTTP_401_UNAUTHORIZED, "Token expired.", "token_expired") from exc
         except jwt.InvalidAudienceError as exc:
@@ -77,13 +83,6 @@ class JWKSVerifier:
             raise AuthError(status.HTTP_401_UNAUTHORIZED, "Invalid token issuer.", "invalid_issuer") from exc
         except jwt.PyJWTError as exc:
             raise AuthError(status.HTTP_401_UNAUTHORIZED, "Invalid or malformed token.", "invalid_token") from exc
-        except httpx.HTTPError as exc:
-            # JWKS endpoint unavailable: fail closed.
-            raise AuthError(
-                status.HTTP_503_SERVICE_UNAVAILABLE,
-                "Authentication service unavailable.",
-                "auth_service_unavailable",
-            ) from exc
 
 
 def _extract_roles(claims: dict[str, Any], client_id: str) -> set[str]:
@@ -98,10 +97,10 @@ def _extract_roles(claims: dict[str, Any], client_id: str) -> set[str]:
 
 
 def _extract_scopes(claims: dict[str, Any]) -> set[str]:
-    # Convention for the PFA: a "scope" claim contains data/action scopes,
+    # Convention for the PFA: a "data_scopes" claim contains data/action scopes,
     # e.g. ["source:telco", "source:kkbox", "campaign:write"]. Admin can also
-    # receive ["*"].
-    raw = claims.get("scope", [])
+    # receive ["*"]. The standard OAuth "scope" claim is deliberately ignored.
+    raw = claims.get("data_scopes", [])
     if isinstance(raw, str):
         raw = [s for s in raw.split() if s]
     if not isinstance(raw, list):

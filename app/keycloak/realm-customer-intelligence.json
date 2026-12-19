@@ -56,18 +56,29 @@
           }
         },
         {
-          "name": "scope-claim",
+          "name": "data-scopes",
           "protocol": "openid-connect",
           "protocolMapper": "oidc-usermodel-attribute-mapper",
           "consentRequired": false,
           "config": {
             "userinfo.token.claim": "true",
-            "user.attribute": "scope",
+            "user.attribute": "data_scopes",
             "id.token.claim": "true",
             "access.token.claim": "true",
-            "claim.name": "scope",
+            "claim.name": "data_scopes",
             "jsonType.label": "String",
             "multivalued": "true"
+          }
+        },
+        {
+          "name": "api-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.custom.audience": "customer-intelligence-api",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
           }
         }
       ]

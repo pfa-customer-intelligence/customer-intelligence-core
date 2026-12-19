@@ -6,7 +6,7 @@ Socle API pour le PFA Customer Intelligence.
 
 - Expose une API versionnée (`/api/v1`).
 - Vérifie les jetons Keycloak/OIDC côté serveur (signature, issuer, audience, expiration).
-- Applique les contrôles d'accès par rôle (`analyst`, `manager`, `admin`) et par périmètre (`scope`).
+- Applique les contrôles d'accès par rôle (`analyst`, `manager`, `admin`) et par périmètre (claim `data_scopes`).
 - Ne confie aucun secret au frontend ni au LLM.
 
 ## Démarrage local
@@ -37,19 +37,23 @@ Le token doit contenir :
 - `aud` contenant `OIDC_AUDIENCE`
 - `sub`, `exp`
 - rôles dans `realm_access.roles` ou `resource_access.<client>.roles`
-- périmètres de données dans `scope` (ex. `source:telco source:kkbox`)
+- périmètres de données dans la claim `data_scopes` (ex. `["source:telco", "source:kkbox"]`) ; la claim OAuth standard `scope` n'est pas lue
+
+Si l'endpoint JWKS de Keycloak est injoignable, l'API répond `503 auth_service_unavailable`.
 
 ## Tests
 
-Les tests n'ont pas besoin de Keycloak ni de Docker : la vérification JWT est simulée avec une clé RSA locale.
+Les tests n'ont pas besoin de Keycloak ni de Docker : ils exécutent le vrai `JWKSVerifier` ; seul `PyJWKClient` est remplacé par un client simulé qui renvoie la clé publique RSA de test (ou simule un JWKS injoignable).
 
 ```bash
 cd app/backend
 pytest -q
 ```
 
+Résultat observé : **18 tests réussis** (`18 passed`).
+
 ## Limites
 
 - Les routes `/customers` sont des points d'intégration (T18 branchera les vues Gold autorisées).
 - La gestion fine des périmètres (par entité/portefeuille) sera étendue selon les contrats phase 4.
-- `AUTH_DISABLED=true` est réservé aux tests automatisés.
+- `AUTH_DISABLED=true` est réservé aux tests automatisés : l'application refuse de démarrer si `AUTH_DISABLED=true` et `ENVIRONMENT` est différent de `test`.

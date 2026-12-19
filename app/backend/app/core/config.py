@@ -1,5 +1,5 @@
 from functools import lru_cache
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -42,6 +42,13 @@ class Settings(BaseSettings):
         default=False,
         description="Test-only bypass. Must remain false outside tests.",
     )
+
+    @model_validator(mode="after")
+    def _forbid_auth_disabled_outside_test(self) -> "Settings":
+        # Refuse to start with the authentication bypass outside the test environment.
+        if self.auth_disabled and self.environment != "test":
+            raise ValueError("AUTH_DISABLED=true is only allowed when ENVIRONMENT=test.")
+        return self
 
     @property
     def cors_origin_list(self) -> list[str]:

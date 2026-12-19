@@ -21,7 +21,7 @@ Statut : **brouillon de socle** — fige les conventions communes pour les tâch
 
 ## Périmètres (scopes)
 
-Claim token `scope` (liste ou chaîne espace-séparée) :
+Claim token `data_scopes` (liste ou chaîne espace-séparée) ; la claim OAuth standard `scope` n'est pas lue :
 - `source:telco`, `source:kkbox`, `source:amex`, `source:bank`
 - `*` (tous périmètres, usage admin/contrôlé)
 
@@ -43,6 +43,7 @@ Format commun :
 Codes utilisés par le socle :
 - `missing_token` (401)
 - `invalid_token` / `token_expired` / `invalid_audience` / `invalid_issuer` (401)
+- `auth_service_unavailable` (503, JWKS Keycloak injoignable)
 - `forbidden_role` / `forbidden_scope` (403)
 - `validation_error` (422)
 - `internal_error` (500)

@@ -4,9 +4,9 @@ from typing import Any
 
 import jwt
 import pytest
-from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
+from jwt.algorithms import RSAAlgorithm
 
 # Configure test settings before importing the app.
 os.environ.setdefault("AUTH_DISABLED", "false")
@@ -36,40 +36,39 @@ def clear_settings_cache():
     security._verifier = None
 
 
+class StubPyJWKClient:
+    """Stands in for jwt.PyJWKClient: serves the test RSA public key without any network call."""
+
+    public_jwk: dict[str, Any] = {}
+    unavailable = False
+
+    def __init__(self, uri: str, *args: Any, **kwargs: Any):
+        self.uri = uri
+
+    def get_signing_key_from_jwt(self, token: str) -> jwt.PyJWK:
+        # Same header parsing as the real client, so malformed tokens fail the same way.
+        jwt.get_unverified_header(token)
+        if self.unavailable:
+            raise jwt.PyJWKClientConnectionError(f'Fail to fetch data from the url, err: "{self.uri}"')
+        return jwt.PyJWK(self.public_jwk)
+
+
 @pytest.fixture()
-def client(rsa_keys, monkeypatch):
-    private_key, public_key = rsa_keys
-    public_pem = public_key.public_bytes(
-        encoding=serialization.Encoding.PEM,
-        format=serialization.PublicFormat.SubjectPublicKeyInfo,
-    )
+def jwks_client(rsa_keys, monkeypatch):
+    _, public_key = rsa_keys
+    public_jwk = RSAAlgorithm.to_jwk(public_key, as_dict=True)
+    public_jwk.update({"alg": "RS256", "use": "sig"})
+    monkeypatch.setattr(StubPyJWKClient, "public_jwk", public_jwk)
+    monkeypatch.setattr(StubPyJWKClient, "unavailable", False)
+    # Only the JWKS client is replaced: security.JWKSVerifier itself runs unchanged.
+    monkeypatch.setattr(security.jwt, "PyJWKClient", StubPyJWKClient)
+    return StubPyJWKClient
 
-    class FakeVerifier:
-        settings = get_settings()
 
-        def decode(self, token: str) -> dict[str, Any]:
-            try:
-                return jwt.decode(
-                    token,
-                    public_pem,
-                    algorithms=["RS256"],
-                    audience=self.settings.oidc_audience,
-                    issuer=self.settings.oidc_issuer_url,
-                    options={"require": ["exp", "iss", "sub"]},
-                )
-            except jwt.ExpiredSignatureError as exc:
-                raise security.AuthError(401, "Token expired.", "token_expired") from exc
-            except jwt.InvalidAudienceError as exc:
-                raise security.AuthError(401, "Invalid token audience.", "invalid_audience") from exc
-            except jwt.InvalidIssuerError as exc:
-                raise security.AuthError(401, "Invalid token issuer.", "invalid_issuer") from exc
-            except jwt.PyJWTError as exc:
-                raise security.AuthError(401, "Invalid or malformed token.", "invalid_token") from exc
-
-    app.dependency_overrides[security.get_verifier] = lambda: FakeVerifier()
+@pytest.fixture()
+def client(jwks_client):
     with TestClient(app) as c:
         yield c
-    app.dependency_overrides.clear()
 
 
 def make_token(rsa_keys, *, sub="user-1", roles=None, scopes=None, audience=None, issuer=None, expired=False, extra=None):
@@ -84,7 +83,7 @@ def make_token(rsa_keys, *, sub="user-1", roles=None, scopes=None, audience=None
         "iat": now - 60,
         "exp": now - 10 if expired else now + 300,
         "realm_access": {"roles": roles or []},
-        "scope": scopes or [],
+        "data_scopes": scopes or [],
     }
     if extra:
         payload.update(extra)

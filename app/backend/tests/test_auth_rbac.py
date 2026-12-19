@@ -71,3 +71,18 @@ def test_customer_detail_scope_is_enforced(client, token_factory):
     assert ok.status_code == 200
     assert denied.status_code == 403
     assert denied.json()["error"]["code"] == "forbidden_scope"
+
+
+def test_standard_oauth_scope_claim_is_not_read(client, token_factory):
+    token = token_factory(sub="bob", roles=["analyst"], extra={"scope": "openid source:telco"})
+    response = client.get("/api/v1/auth/me", headers=auth_header(token))
+    assert response.status_code == 200
+    assert response.json()["scopes"] == []
+
+
+def test_jwks_unavailable_returns_503(client, jwks_client, monkeypatch, token_factory):
+    monkeypatch.setattr(jwks_client, "unavailable", True)
+    token = token_factory(roles=["analyst"], scopes=["source:telco"])
+    response = client.get("/api/v1/auth/me", headers=auth_header(token))
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "auth_service_unavailable"
