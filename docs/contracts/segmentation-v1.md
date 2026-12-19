@@ -1,10 +1,15 @@
 # Contrat v1 — Segmentation client (T15)
 
 Statut : `segmentation-v1`, rédigé pour la relecture T15 (issue #15). Version des règles :
-`bank_activity_v1` (règle comportementale TTRS) et `risk_value_v1` (croisement risque /
-valeur, sources churn T11 et CLV T13). Le module lit uniquement la remise TTRS de T04
-(`../data/bank/remise-bank/`, contrat `bank-ttrs-0.1`) et, pour la règle risque / valeur,
-les sorties des modules T11 (churn) et T13 (CLV).
+`bank_activity_v1` (règle comportementale TTRS), `risk_value_v1` (croisement risque /
+valeur, sources churn T11 et CLV T13) et `telco_segmentation_v1` (règles Telco, §8). Le
+module lit la remise TTRS de T04 (`../data/bank/remise-bank/`, contrat `bank-ttrs-0.1`),
+l'export Telco `telco_clean` de T01 (§8) et, pour la règle risque / valeur, les sorties
+des modules T11 (churn) et T13 (CLV). Chaque source est segmentée séparément, sans
+jointure entre sources.
+
+Les sections 1 à 6 décrivent la banque TTRS et le croisement risque / valeur ; la
+section 8 décrit Telco.
 
 ## 1. Source, lot et provenance
 
@@ -205,5 +210,75 @@ que des agrégats.
 Restent hors du dépôt public : données individuelles, rapports avec identifiants,
 scores ou affectations ligne par ligne, modèles entraînés, bases MLflow et secrets. Les
 CLI T15 refusent un fichier de sortie ou de rapport situé dans le dépôt ou déjà existant
-(`--output`, `--report`, `--output` du rapport). Les exemples du README pointent vers
+(`--output`, `--report`, `--output` du rapport, `--output-dir` de Telco). Les exemples du README pointent vers
 `../data/...`, hors de l'arbre suivi.
+
+## 8. Segmentation Telco `telco_segmentation_v1`
+
+| Élément | Valeur |
+| --- | --- |
+| Source | `telco` (export T01 `telco_clean`, `.csv` ou `.parquet`, conforme à DAT-01) |
+| Colonne `data_origin` | `synthetic` |
+| Clé client | `customer_key = 'telco:<Customer ID>'` ; `source` et `customer_key` obligatoires, préfixe `telco:`, sans doublon, cohérente avec `Customer ID` quand la colonne est présente |
+| Version de règle | `segmentation_version` (`telco_segmentation_v1`), algorithme `regles_ordonnees_v1` |
+| Empreinte | `rules_fingerprint` = `58fd6e4a651c2504e37efc979dae10d5677a7dc82613465be1e8f3841df48b02` (SHA-256 du contenu canonique des règles, de la version et des colonnes requises) ; toute modification d'une condition ou de la version change l'empreinte |
+| Colonnes lues par les règles | `Tenure in Months`, `Contract` |
+
+### Règles ordonnées ancienneté × contrat
+
+Chaque règle teste l'**ancienneté** (`Tenure in Months`, bornes incluses) **et** le
+**contrat** (`Contract`). Les règles sont évaluées dans l'ordre ; la première qui
+correspond affecte le client. Chaque client reçoit au plus un segment.
+
+| Rang | `segment_id` | Libellé | Conditions |
+| ---: | --- | --- | --- |
+| 1 | `telco_nouveau_flexible` | Nouveau client — sans engagement | ancienneté 1–12 mois et `Month-to-Month` |
+| 2 | `telco_nouveau_un_an` | Nouveau client — engagement 1 an | ancienneté 1–12 mois et `One Year` |
+| 3 | `telco_nouveau_deux_ans` | Nouveau client — engagement 2 ans | ancienneté 1–12 mois et `Two Year` |
+| 4 | `telco_confirme_flexible` | Client confirmé — sans engagement | ancienneté 13–48 mois et `Month-to-Month` |
+| 5 | `telco_confirme_un_an` | Client confirmé — engagement 1 an | ancienneté 13–48 mois et `One Year` |
+| 6 | `telco_confirme_deux_ans` | Client confirmé — engagement 2 ans | ancienneté 13–48 mois et `Two Year` |
+| 7 | `telco_fidele_flexible` | Client fidèle — sans engagement | ancienneté 49–72 mois et `Month-to-Month` |
+| 8 | `telco_fidele_un_an` | Client fidèle — engagement 1 an | ancienneté 49–72 mois et `One Year` |
+| 9 | `telco_fidele_deux_ans` | Client fidèle — engagement 2 ans | ancienneté 49–72 mois et `Two Year` |
+
+Un client n'est jamais forcé dans un segment. Motifs `unavailable_reason`, par ordre de
+priorité :
+
+| `unavailable_reason` | Condition |
+| --- | --- |
+| `invalid_tenure` | Ancienneté manquante, non numérique, < 1 ou > 72 |
+| `invalid_contract` | Contrat manquant ou hors `{Month-to-Month, One Year, Two Year}` |
+| `no_matching_rule` | Client valide ne correspondant à aucune règle (ne devrait pas arriver avec `v1`) |
+
+**`Churn` n'est jamais utilisé pour l'affectation.** La colonne observée n'apparaît que
+dans les profils, sous `outcome`, avec la mention « descriptif uniquement ». Les colonnes
+de fuite de T01 (`Customer Status`, `Churn Score`, `Churn Reason`, etc.) ne sont ni lues
+ni utilisées par les règles. Les clés et le code postal ne sont jamais des variables de
+segmentation.
+
+### Sortie `telco_segments.parquet` (hors dépôt)
+
+Une ligne par client, triée par `customer_key`.
+
+| Colonne | Description |
+| --- | --- |
+| `source` | `telco` |
+| `customer_key` | `telco:<Customer ID>` |
+| `segment_id` | Segment affecté ; nul si non affecté |
+| `segment_label` | Libellé lisible du segment ; nul si non affecté |
+| `rule_rank` | Rang de la règle appliquée ; nul si non affecté |
+| `segmentation_version` | `telco_segmentation_v1` |
+| `rules_fingerprint` | Empreinte SHA-256 des règles |
+| `data_origin` | `synthetic` |
+| `unavailable_reason` | Nul si affecté, sinon motif |
+
+`python -m models.segmentation.telco` écrit aussi, dans un nouveau dossier hors dépôt
+(`--output-dir`), `telco_profiles.json` (profils agrégés par segment : effectifs, parts,
+statistiques numériques, répartitions catégorielles, taux de churn descriptif, clients
+non affectés par motif) et `telco_profiles.md` (mêmes profils en Markdown, générés
+uniquement par le code). `segmentation_version` et `rules_fingerprint` sont écrits dans
+chaque ligne et dans les profils.
+
+Telco est synthétique : aucun résultat Telco ne vaut mesure sur des clients observés,
+et la segmentation Telco n'est jamais jointe à une autre source.
