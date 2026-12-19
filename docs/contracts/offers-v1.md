@@ -87,6 +87,13 @@ Chaque offre porte : `id`, `label`, `version`, `valid_from`, `valid_until`,
 `sources`, `cost`, `currency = "source"`, `hypothetical_retention_lift`,
 `assumption` et des `conditions`.
 
+`cost` est défini **par source**, dans l'unité de la source (`amount_unit =
+source`), ex. `{"telco": 5.0, "kkbox": 15.0}`. Un coût unique partagé entre
+sources est refusé à la validation du catalogue. Une offre sans coût pour la
+source du client est écartée avec `cost_not_defined_for_source`. Le classement
+(pénalité de coût) et la sélection sous budget utilisent le coût de la source du
+scénario. Coûts telco : 10, 25 et 5 ; coûts kkbox (démonstration) : 30, 45 et 15.
+
 | Condition | Comparaison | Effet |
 |---|---|---|
 | `churn_min` | `>=` | seuil minimal de risque |
@@ -110,7 +117,7 @@ mesuré. Le champ `assumption` est obligatoire et repris dans chaque sortie.
 ## 4. Motifs d'écart (vocabulaire stable)
 
 `offer_not_yet_valid`, `offer_expired`, `source_not_allowed`, `source_not_supported`,
-`unsupported_currency`, `no_churn_score`, `missing_model_version`, `no_clv`,
+`unsupported_currency`, `cost_not_defined_for_source`, `no_churn_score`, `missing_model_version`, `no_clv`,
 `clv_unavailable:<motif>`, `missing_clv_version`, `customer_inactive`,
 `missing_proposal_state`, `proposal_in_progress`, `churn_below_min`, `churn_above_max`,
 `clv_below_min`, `missing_segment`, `segment_not_allowed`, `score_in_future`,
@@ -130,7 +137,7 @@ Règles : `models/offers/rules.json` (`rules_version = offers_rules_v1`).
 ```
 risk_n     = clip((probability - risk_low) / (risk_high - risk_low), 0, 1)
 value_n    = clip((revenue_clv - value_low[source]) / (value_high[source] - value_low[source]), 0, 1)
-cost_n     = clip((cost - cost_low[source]) / (cost_high[source] - cost_low[source]), 0, 1)
+cost_n     = clip((cost[source] - cost_low[source]) / (cost_high[source] - cost_low[source]), 0, 1)
 score      = round(w_risk * risk_n + w_value * value_n - w_cost * cost_n, digits)
 ```
 
@@ -211,7 +218,8 @@ python -m pytest models/offers/test_offers.py -q
 
 Résultat observé sur le jeu synthétique (telco) : `reference` 0 offre, coût
 simulé 0 ; `budget_25` 5 offres, coût simulé 25.0 ; `budget_100` 6 offres, coût
-simulé 30.0 ; budget engagé 0.0 partout. Tests : **31 réussis**.
+simulé 30.0 ; budget engagé 0.0 partout. Empreinte des règles
+(`rules_fingerprint`) : `a6f3cfabc1a32bd55930575a120e056f4b21e2b82ee5b5f26eaec9b93b1a9f4a`. Tests : **34 réussis**.
 
 Le rapport est refusé s'il pointe dans le dépôt. Les runs MLflow optionnels
 (`--log-mlflow`) utilisent une base SQLite locale hors dépôt ou
@@ -221,11 +229,17 @@ Le rapport est refusé s'il pointe dans le dépôt. Les runs MLflow optionnels
 
 - Les seuils et poids ci-dessus sont des valeurs de démonstration, pas des
   paramètres métier validés ; ils doivent être confirmés par le groupe.
+- Les seuils `clv_min`, les bornes `value_bounds` / `cost_bounds` et les coûts
+  kkbox sont des **valeurs de démonstration** à valider par le groupe.
+- kkbox ne produit **aucune offre** tant que T13 rend `revenue_clv` nul
+  (`unavailable_reason = no_survival_model`) : chaque offre est écartée avec
+  `clv_unavailable:no_survival_model`.
 - Le lift de rétention est une hypothèse : aucune performance commerciale n'est
   revendiquée avant campagne réelle et évaluation contrôlée.
 - `retention_credit_25` nécessite le segment T15 `high_risk_high_value` ; les
   autres sources que telco/kkbox restent hors périmètre.
-- La sortie CLV Telco de T13 n'a pas de colonne `as_of` : il faut la renseigner
-  (date de calcul) pour qu'elle passe le contrôle `prediction_at = as_of`.
+- T13 Telco ne fournit pas `as_of`, alors que T15 l'exige pour le croisement
+  (`prediction_at = as_of`) : la sortie CLV Telco doit porter cette date pour
+  être acceptée.
 - T21 devra conserver versions, motifs et hypothèses dans sa proposition ;
   T22 appliquera l'engagement budgétaire et le ticket unique.

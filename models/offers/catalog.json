@@ -2,6 +2,7 @@
   "schema_version": "offers_catalog_v1",
   "catalog_version": "offers_catalog_v1",
   "effective_from": "2026-01-01",
+  "notes": "Coûts, seuils clv_min et bornes kkbox : valeurs de démonstration, dans l'unité de la source, à valider par le groupe.",
   "offers": [
     {
       "id": "retention_discount_10",
@@ -10,7 +11,10 @@
       "valid_from": "2026-01-01",
       "valid_until": "2027-12-31",
       "sources": ["telco", "kkbox"],
-      "cost": 10.0,
+      "cost": {
+        "telco": 10.0,
+        "kkbox": 30.0
+      },
       "currency": "source",
       "hypothetical_retention_lift": 0.12,
       "assumption": "Hypothèse de simulation : +12 % de rétention, non mesurée en campagne réelle.",
@@ -33,7 +37,10 @@
       "valid_from": "2026-01-01",
       "valid_until": "2027-12-31",
       "sources": ["telco", "kkbox"],
-      "cost": 25.0,
+      "cost": {
+        "telco": 25.0,
+        "kkbox": 45.0
+      },
       "currency": "source",
       "hypothetical_retention_lift": 0.2,
       "assumption": "Hypothèse de simulation : +20 % de rétention, non mesurée en campagne réelle.",
@@ -57,7 +64,10 @@
       "valid_from": "2026-01-01",
       "valid_until": "2027-12-31",
       "sources": ["telco", "kkbox"],
-      "cost": 5.0,
+      "cost": {
+        "telco": 5.0,
+        "kkbox": 15.0
+      },
       "currency": "source",
       "hypothetical_retention_lift": 0.05,
       "assumption": "Hypothèse de simulation : +5 % de rétention, non mesurée en campagne réelle.",

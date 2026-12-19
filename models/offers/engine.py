@@ -92,6 +92,7 @@ ELIGIBILITY_REASONS = (
     "source_not_allowed",
     "source_not_supported",
     "unsupported_currency",
+    "cost_not_defined_for_source",
     "no_churn_score",
     "missing_model_version",
     "no_clv",
@@ -332,6 +333,16 @@ class Candidate:
     normalized_cost: float
     score: float
 
+    @property
+    def cost(self) -> float:
+        """Coût de l'offre dans l'unité de la source du client (défini, sinon offre écartée)."""
+        cost = self.offer.cost_for(self.customer.source)
+        if cost is None:
+            raise ValueError(
+                f"Offre {self.offer.id}: coût non défini pour la source {self.customer.source!r}"
+            )
+        return cost
+
     def as_selection(self, rank: int, rules: Rules) -> dict[str, Any]:
         gain = round(self.customer.revenue_clv * self.offer.hypothetical_retention_lift, 2)
         customer = self.customer
@@ -349,7 +360,7 @@ class Candidate:
                 "cost": self.normalized_cost,
             },
             "cost": {
-                "amount": round(self.offer.cost, 2),
+                "amount": round(self.cost, 2),
                 "currency": "source",
                 "is_real_expense": False,
             },
@@ -445,6 +456,8 @@ def evaluate_offer(
         reasons.append("source_not_supported")
     if customer.amount_unit is not None and customer.amount_unit != "source":
         reasons.append("unsupported_currency")
+    if offer.cost_for(customer.source) is None:
+        reasons.append("cost_not_defined_for_source")
 
     # Convention T15 : un score nul ou non éligible n'est jamais remplacé par 0.
     churn = customer.probability if customer.eligibility_reason is None else None
@@ -553,7 +566,7 @@ def rank_candidates(candidates: Sequence[Candidate], rules: Rules) -> list[Candi
         source = candidate.customer.source
         risk = _normalize(candidate.customer.probability, ranking.risk_bounds)
         value = _normalize(candidate.customer.revenue_clv, ranking.bounds_for("value_bounds", source))
-        cost = _normalize(candidate.offer.cost, ranking.bounds_for("cost_bounds", source))
+        cost = _normalize(candidate.cost, ranking.bounds_for("cost_bounds", source))
         raw_score = (
             ranking.weights["risk"] * risk
             + ranking.weights["value"] * value
@@ -594,14 +607,14 @@ def _select(
         key = candidate.customer.customer_key
         if key in chosen:
             continue
-        if remaining is not None and candidate.offer.cost > remaining:
+        if remaining is not None and candidate.cost > remaining:
             continue
         item = candidate.as_selection(index, rules)
         item["catalog_version"] = catalog.catalog_version
         selected.append(item)
         chosen[key] = candidate.offer.id
         if remaining is not None:
-            remaining -= round(candidate.offer.cost, 2)
+            remaining -= round(candidate.cost, 2)
     not_selected = [
         {
             "customer_key": candidate.customer.customer_key,

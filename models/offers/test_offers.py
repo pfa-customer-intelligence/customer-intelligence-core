@@ -95,7 +95,7 @@ def make_offer(
     valid_from: str = "2026-01-01",
     valid_until: str = "2027-12-31",
     sources: tuple[str, ...] = ("telco",),
-    cost: float = 10.0,
+    cost: float | dict[str, float] = 10.0,
     lift: float = 0.1,
     conditions: dict[str, Any] | None = None,
 ) -> Offer:
@@ -106,7 +106,7 @@ def make_offer(
         "valid_from": valid_from,
         "valid_until": valid_until,
         "sources": list(sources),
-        "cost": cost,
+        "cost": cost if isinstance(cost, dict) else {source: cost for source in sources},
         "currency": "source",
         "hypothetical_retention_lift": lift,
         "assumption": "Hypothèse de simulation, effet non mesuré.",
@@ -701,3 +701,61 @@ def test_value_thresholds_and_bounds_are_per_source(rules, catalog):
     telco_only = replace(rules, ranking=replace(rules.ranking, value_bounds={"telco": (0.0, 1000.0)}))
     with pytest.raises(ValueError, match="kkbox"):
         rank_candidates(candidates, telco_only)
+
+
+# Coût des offres par source, dans l'unité de la source.
+
+
+def test_offer_cost_is_used_in_the_scenario_source_unit(rules):
+    offer = make_offer(sources=("telco", "kkbox"), cost={"telco": 5.0, "kkbox": 40.0})
+    catalog = make_catalog(offer)
+    telco = make_customer()
+    kkbox = make_customer(customer_key="kkbox:0001", source="kkbox")
+    candidates, rejected = evaluate_candidates([telco, kkbox], catalog, rules, AS_OF)
+    assert rejected == []
+    costs = {c.customer.source: c.normalized_cost for c in rank_candidates(candidates, rules)}
+    assert costs["telco"] == round(5.0 / rules.ranking.cost_bounds["telco"][1], rules.ranking.round_digits)
+    assert costs["kkbox"] == round(40.0 / rules.ranking.cost_bounds["kkbox"][1], rules.ranking.round_digits)
+
+    for source, budget, expected in (("telco", 5.0, 5.0), ("kkbox", 39.0, None), ("kkbox", 40.0, 40.0)):
+        report = build_report(
+            make_payload(source=source),
+            [Scenario(source, budget, source)],
+            rules=rules,
+            catalog=catalog,
+            as_of=AS_OF,
+        )
+        scenario = report["scenarios"][0]
+        amounts = [item["cost"]["amount"] for item in scenario["selected"]]
+        assert amounts == ([] if expected is None else [expected])
+        assert scenario["cost"]["simulated_total"] == sum(amounts)
+
+
+def test_shared_offer_cost_is_refused():
+    raw = make_offer().as_dict()
+    raw["cost"] = 10.0
+    with pytest.raises(ValueError, match="cost doit être défini par source"):
+        Offer.from_dict(raw)
+    with pytest.raises(ValueError, match="cost doit être >= 0"):
+        make_offer(sources=("telco", "kkbox"), cost={"telco": 5.0, "kkbox": -1.0})
+
+
+def test_offer_without_cost_for_the_source_is_discarded(rules):
+    offer = make_offer(sources=("telco", "kkbox"), cost={"telco": 5.0})
+    eligible, reasons = evaluate_offer(
+        make_customer(customer_key="kkbox:0001", source="kkbox"), offer, rules, AS_OF
+    )
+    assert eligible is False
+    assert reasons == ("cost_not_defined_for_source",)
+    assert evaluate_offer(make_customer(), offer, rules, AS_OF) == (True, ())
+
+    report = build_report(
+        make_payload(source="kkbox"),
+        [Scenario("kkbox", None, "kkbox")],
+        rules=rules,
+        catalog=make_catalog(offer),
+        as_of=AS_OF,
+    )
+    scenario = report["scenarios"][0]
+    assert scenario["selected"] == []
+    assert {tuple(item["reasons"]) for item in scenario["rejected"]} == {("cost_not_defined_for_source",)}

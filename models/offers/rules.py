@@ -211,7 +211,7 @@ class Offer:
     valid_from: date
     valid_until: date
     sources: tuple[str, ...]
-    cost: float
+    cost: Mapping[str, float]
     currency: str
     hypothetical_retention_lift: float
     assumption: str
@@ -236,9 +236,13 @@ class Offer:
         sources = _tuple_str(raw.get("sources"), "sources")
         if not sources:
             raise ValueError(f"Offre {offer_id}: au moins une source est requise")
-        cost = _required_float(raw.get("cost"), "cost")
-        if cost < 0:
-            raise ValueError(f"Offre {offer_id}: cost doit être >= 0")
+        cost = {
+            source: _required_float(value, f"cost.{source}")
+            for source, value in _per_source(raw.get("cost"), "cost").items()
+        }
+        negative = sorted(source for source, value in cost.items() if value < 0)
+        if negative:
+            raise ValueError(f"Offre {offer_id}: cost doit être >= 0 (sources {negative})")
         currency = str(raw.get("currency", "")).strip()
         if currency != "source":
             raise ValueError(
@@ -290,6 +294,10 @@ class Offer:
             min_days_since_last_action=None if min_days in (None, "") else int(min_days),
             max_score_age_days=None if max_age in (None, "") else int(max_age),
         )
+
+    def cost_for(self, source: str) -> float | None:
+        """Coût de l'offre dans l'unité de ``source`` ; ``None`` s'il n'est pas défini."""
+        return self.cost.get(source)
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
