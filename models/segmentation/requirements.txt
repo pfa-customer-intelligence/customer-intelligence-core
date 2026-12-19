@@ -1,0 +1,7 @@
+pandas==3.0.2
+numpy==2.4.4
+pyarrow==24.0.0
+duckdb==1.4.4
+# Optionnel : vérification du raccordement Gold (check_gold_connection). Absent ou non
+# joignable, la vérification est signalée « unavailable » et reste non bloquante.
+psycopg[binary]==3.2.13
