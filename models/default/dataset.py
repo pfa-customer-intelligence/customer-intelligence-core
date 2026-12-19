@@ -138,14 +138,19 @@ def _prepare_latest_for_clients(statements, *, verify_duplicates=True):
 
 
 def _assemble_clients(latest, counts, labels):
-    """Joint le dernier relevé et les labels, contrôle la bijection 1 ↔ 1."""
+    """Joint le dernier relevé et les labels, contrôle la bijection 1 ↔ 1.
+
+    ``latest`` est un DataFrame frais (extraction) : il est enrichi sur place pour
+    éviter de dupliquer les 458 913 × 188 variables. Le tri par ``customer_key``
+    est fait ensuite par ``assign_partition``.
+    """
     labels = validate_labels(labels)
-    latest = latest.copy()
     if latest["customer_ID"].duplicated().any():
         raise ValueError("Plusieurs derniers relevés pour un même client.")
 
-    latest_ids = set(latest["customer_ID"].astype(str))
-    label_ids = set(labels["customer_ID"].astype(str))
+    latest["customer_ID"] = latest["customer_ID"].astype(str)
+    latest_ids = set(latest["customer_ID"])
+    label_ids = set(labels["customer_ID"])
     missing_labels = latest_ids - label_ids
     orphan_labels = label_ids - latest_ids
     if missing_labels or orphan_labels:
@@ -154,29 +159,29 @@ def _assemble_clients(latest, counts, labels):
             f"({len(missing_labels)} client(s) sans label, {len(orphan_labels)} label(s) sans relevé)."
         )
 
-    latest = latest.copy()
-    latest["customer_ID"] = latest["customer_ID"].astype(str)
-    merged = latest.merge(labels, on="customer_ID", how="inner", validate="one_to_one")
-    if len(merged) != len(latest) or len(merged) != len(labels):
+    target_by_id = pd.Series(labels["target"].to_numpy(), index=labels["customer_ID"])
+    counts_by_id = pd.Series(counts.to_numpy(), index=counts.index.astype(str))
+    if counts_by_id.index.duplicated().any():
+        raise ValueError("Comptage des relevés non unique par client.")
+    latest["target"] = latest["customer_ID"].map(target_by_id)
+    latest["n_statements"] = latest["customer_ID"].map(counts_by_id)
+    if latest["target"].isna().any() or latest["n_statements"].isna().any():
         raise ValueError("Correspondance statements/labels non bijective.")
-
-    merged["customer_key"] = KEY_PREFIX + merged["customer_ID"].astype(str)
-    merged["prediction_at"] = merged["S_2"].astype("datetime64[ns]")
-    merged["n_statements"] = merged["customer_ID"].map(counts).astype("int64")
-    if merged["n_statements"].isna().any() or (merged["n_statements"] < 1).any():
+    if (latest["n_statements"] < 1).any():
         raise ValueError("Nombre de relevés invalide pour au moins un client.")
+    latest["target"] = latest["target"].astype("int8")
+    latest["n_statements"] = latest["n_statements"].astype("int64")
+
+    latest["customer_key"] = KEY_PREFIX + latest["customer_ID"]
+    latest["prediction_at"] = latest["S_2"].astype("datetime64[ns]")
 
     for name in FEATURES:
         if name in _CATEGORICAL_SET:
-            merged[name] = merged[name].astype("string")
+            latest[name] = latest[name].astype("string")
         else:
-            merged[name] = merged[name].astype("float32")
+            latest[name] = latest[name].astype("float32")
 
-    merged = merged[
-        ["customer_key", "prediction_at", "n_statements", "target", *FEATURES]
-    ].copy()
-    merged = merged.sort_values("customer_key", kind="mergesort").reset_index(drop=True)
-    return merged
+    return latest[["customer_key", "prediction_at", "n_statements", "target", *FEATURES]]
 
 
 def assign_partition(dataset, seed=SEED, fractions=None):
@@ -186,7 +191,7 @@ def assign_partition(dataset, seed=SEED, fractions=None):
         raise ValueError("Les fractions de partition doivent couvrir train, validation et test.")
     if len(dataset) < 10:
         raise ValueError("Trop peu de clients pour créer trois partitions stratifiées.")
-    frame = dataset.sort_values("customer_key", kind="mergesort").reset_index(drop=True).copy()
+    frame = dataset.sort_values("customer_key", kind="mergesort").reset_index(drop=True)
     y = frame["target"].astype("int64").to_numpy()
     indices = np.arange(len(frame))
     rest_idx, test_idx = train_test_split(
@@ -216,7 +221,14 @@ def build_client_dataset(statements, labels, *, seed=SEED):
 
 
 def extract_last_statements(statements_path, *, batch_size=100_000):
-    """Lit ``statements.parquet`` par lots et retourne le dernier relevé par client."""
+    """Extrait le dernier relevé par client en deux passes, à mémoire bornée.
+
+    Passe 1 : seules les colonnes ``customer_ID`` et ``S_2`` sont lues pour obtenir
+    le nombre de relevés et la date du dernier relevé de chaque client.
+    Passe 2 : toutes les colonnes sont lues par lots, validées, et seules les
+    lignes dont ``S_2`` égale le dernier relevé du client sont conservées.
+    Le tableau cumulé ne contient donc jamais qu'un relevé par client (~458 913).
+    """
     statements_path = Path(statements_path)
     parquet = pq.ParquetFile(statements_path)
     available = set(parquet.schema_arrow.names)
@@ -227,42 +239,69 @@ def extract_last_statements(statements_path, *, batch_size=100_000):
             "Colonnes statements.parquet non conformes au contrat T14 "
             f"(manquantes={sorted(missing)}, en trop={sorted(extra)})."
         )
+    total_rows = int(parquet.metadata.num_rows)
+    if total_rows == 0:
+        raise ValueError("Le fichier statements est vide.")
 
+    # Passe 1 : comptage et dernier S_2 par client (colonnes légères uniquement).
     counts = None
-    latest_cumulative = None
-    read_rows = 0
-    batches = 0
-    for arrow_batch in parquet.iter_batches(batch_size=batch_size, columns=list(STATEMENT_COLUMNS)):
-        batch = arrow_batch.to_pandas()
-        batch = _validate_statements(batch)
-        read_rows += len(batch)
-        batches += 1
-        batch_counts = batch["customer_ID"].value_counts().astype("int64")
+    latest_s2 = None
+    pass1_batch_size = max(int(batch_size), 500_000)
+    for arrow_batch in parquet.iter_batches(
+        batch_size=pass1_batch_size, columns=["customer_ID", "S_2"]
+    ):
+        part = arrow_batch.to_pandas()
+        if part["customer_ID"].isna().any() or part["customer_ID"].astype("string").str.strip().eq("").any():
+            raise ValueError("customer_ID ne peut pas être nul ou vide dans statements.")
+        dates = pd.to_datetime(part["S_2"], errors="coerce")
+        if dates.isna().any():
+            raise ValueError("S_2 contient une date invalide ou nulle dans statements.")
+        dates = dates.astype("datetime64[ns]")
+        ids = part["customer_ID"].astype(str)
+        batch_counts = ids.value_counts().astype("int64")
         counts = (
             batch_counts
             if counts is None
             else counts.add(batch_counts, fill_value=0).astype("int64")
         )
-        # Seul le dernier relevé de chaque client est conservé après chaque lot :
-        # la mémoire reste bornée au nombre de clients, quel que soit l'ordre du fichier.
-        batch_latest = (
-            batch.sort_values(["customer_ID", "S_2"], kind="mergesort")
-            .drop_duplicates("customer_ID", keep="last")[["customer_ID", "S_2", *FEATURES]]
+        batch_latest = dates.groupby(ids.to_numpy()).max()
+        latest_s2 = (
+            batch_latest
+            if latest_s2 is None
+            else pd.concat([latest_s2, batch_latest]).groupby(level=0).max()
         )
-        if latest_cumulative is None:
-            latest_cumulative = batch_latest.reset_index(drop=True)
-        else:
-            latest_cumulative = (
-                pd.concat([latest_cumulative, batch_latest], ignore_index=True)
-                .sort_values("S_2", kind="mergesort")
-                .drop_duplicates("customer_ID", keep="last")
-                .reset_index(drop=True)
-            )
-
-    if latest_cumulative is None or latest_cumulative.empty:
+    if counts is None or latest_s2 is None:
         raise ValueError("Aucun lot lu dans statements.parquet.")
     counts = counts.astype("int64")
-    latest_all = latest_cumulative.sort_values("customer_ID", kind="mergesort").reset_index(drop=True)
+
+    # Passe 2 : toutes les colonnes ; on ne garde que le dernier relevé par client.
+    latest_parts = []
+    read_rows = 0
+    batches = 0
+    for arrow_batch in parquet.iter_batches(
+        batch_size=batch_size, columns=list(STATEMENT_COLUMNS)
+    ):
+        batch = arrow_batch.to_pandas()
+        batch = _validate_statements(batch)
+        read_rows += len(batch)
+        batches += 1
+        wanted = batch["customer_ID"].map(latest_s2)
+        mask = batch["S_2"].eq(wanted).to_numpy()
+        selected = batch.loc[mask, ["customer_ID", "S_2", *FEATURES]].copy()
+        if len(selected):
+            latest_parts.append(selected)
+
+    if read_rows != total_rows:
+        raise ValueError(
+            f"Nombre de lignes lues incohérent : {read_rows} au lieu de {total_rows}."
+        )
+    if not latest_parts:
+        raise ValueError("Aucun dernier relevé extrait de statements.parquet.")
+    latest_all = pd.concat(latest_parts, ignore_index=True)
+    del latest_parts
+    if latest_all["customer_ID"].duplicated().any():
+        raise ValueError("Plusieurs derniers relevés pour un même client.")
+    latest_all = latest_all.sort_values("customer_ID", kind="mergesort").reset_index(drop=True)
     if len(latest_all) != len(counts):
         raise ValueError("Incohérence entre les clients du dernier relevé et le comptage.")
     return latest_all, counts, {"rows_read": read_rows, "batches": batches}
