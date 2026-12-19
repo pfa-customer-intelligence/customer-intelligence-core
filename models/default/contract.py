@@ -1,8 +1,9 @@
 """Contrat proposé T14 — défaut de paiement AmEx v1.
 
-Cette proposition n'est pas encore validée dans ``docs/contracts/``. Elle fixe le
-périmètre, les clés, les variables et le protocole de découpage pour rendre T14
-reproductible sans confondre le défaut AmEx avec un churn.
+Le contrat est décrit dans ``docs/contracts/amex-default-v1.md`` (contrat proposé,
+à valider par l'équipe). Ces constantes fixent le périmètre, les clés, les variables
+et le protocole de découpage pour rendre T14 reproductible sans confondre le défaut
+AmEx avec un churn.
 """
 
 SOURCE = "amex"

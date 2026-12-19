@@ -6,14 +6,13 @@ de paiement AmEx, puis produit le scoring et les explications SHAP.
 > **Cible :** `target = 1` si le client fait **défaut de paiement dans les 120 jours
 > suivant son dernier relevé**, 0 sinon. Ce n'est **pas un churn**.
 >
-> **Contrat :** aucun contrat T14 n'existe encore dans `docs/contracts/`. Le contrat
-> ci-dessous est une **proposition** à valider par l'équipe ; il n'est pas présenté
-> comme validé.
+> **Contrat :** [contrat T14 — défaut de paiement AmEx v1](../../docs/contracts/amex-default-v1.md)
+> (contrat proposé, à valider par l'équipe).
 
 ## Source et conditions d'utilisation
 
 - Export **Silver T03** AmEx, stocké hors dépôt dans
-  `$HOME\code\pfa-ci\data\amex\silver` :
+  `../data/amex/silver` :
   - `statements.parquet` : 5 531 451 relevés × 192 colonnes, SHA-256
     `3c4947f76fc7f723e3388a763dab66440fb704c0ac4474f4dc3af255efb1bc36` ;
   - `labels.parquet` : 458 913 clients × 3 colonnes, SHA-256
@@ -23,7 +22,7 @@ de paiement AmEx, puis produit le scoring et les explications SHAP.
   `pfa-customer-intelligence/pfa-data` (`amex/silver/*`), réservé aux membres de
   l'organisation. Les CSV bruts Kaggle (15,27 Go) ne sont pas nécessaires à T14.
 - **Aucune donnée client, aucun Parquet ni CSV n'est commité** ; le `.gitignore` les
-  exclut. Les sorties de recette sont écrites dans `$HOME\Documents\t14_amex\`, hors
+  exclut. Les sorties de recette sont écrites dans `../data/t14_amex/`, hors
   du dépôt. Seuls le code, les tests, le README et le rapport agrégé sont versionnés.
 - Cible : **25,89 %** de défauts (118 828 clients sur 458 913). Le défaut est mesuré
   à 120 jours après le dernier relevé ; ce n'est pas un churn.
@@ -63,36 +62,34 @@ d'un coup.
 | `requirements.txt` | versions Python épinglées |
 | `reports/amex_default_v1.md` | rapport agrégé généré par `train.py` (aucune donnée client) |
 
-## Reproductibilité (PowerShell, depuis la racine)
+## Reproductibilité (depuis la racine)
 
-```powershell
-python -m pip install -r models\default\requirements.txt
+```sh
+python -m pip install -r models/default/requirements.txt
 python -m unittest models.default.test_default -v
 
-$rev = (git rev-parse HEAD).Trim()
-
 # 1. Jeu client T14 hors dépôt (vérifie les SHA-256 Silver).
-python -m models.default.dataset `
-  --statements "$HOME\code\pfa-ci\data\amex\silver\statements.parquet" `
-  --labels "$HOME\code\pfa-ci\data\amex\silver\labels.parquet" `
-  --output-dir "$HOME\Documents\t14_amex\data" `
-  --code-revision $rev
+python -m models.default.dataset \
+  --statements ../data/amex/silver/statements.parquet \
+  --labels ../data/amex/silver/labels.parquet \
+  --output-dir ../data/t14_amex/data \
+  --code-revision "$(git rev-parse HEAD)"
 
 # 2. Entraînement + évaluation + MLflow + rapport agrégé.
-python -m models.default.train `
-  --dataset "$HOME\Documents\t14_amex\data\clients.parquet" `
-  --output-dir "$HOME\Documents\t14_amex\experience-01" `
-  --report "models\default\reports\amex_default_v1.md" `
-  --data-origin observed `
-  --code-revision $rev
+python -m models.default.train \
+  --dataset ../data/t14_amex/data/clients.parquet \
+  --output-dir ../data/t14_amex/experience-01 \
+  --report models/default/reports/amex_default_v1.md \
+  --data-origin observed \
+  --code-revision "$(git rev-parse HEAD)"
 
 # 3. Scoring du test (scores et SHAP locaux hors dépôt).
-python -m models.default.score `
-  --dataset "$HOME\Documents\t14_amex\data\clients.parquet" `
-  --partition test `
-  --model-dir "$HOME\Documents\t14_amex\experience-01" `
-  --output "$HOME\Documents\t14_amex\scores_test.parquet" `
-  --report "$HOME\Documents\t14_amex\scoring_report.json"
+python -m models.default.score \
+  --dataset ../data/t14_amex/data/clients.parquet \
+  --partition test \
+  --model-dir ../data/t14_amex/experience-01 \
+  --output ../data/t14_amex/scores_test.parquet \
+  --report ../data/t14_amex/scoring_report.json
 ```
 
 L'entraînement écrit dans le dossier d'expérience hors dépôt `model.ubj`,
@@ -121,7 +118,7 @@ ultérieurs ne modifient que la documentation).
 
 ### Entraînement (`train`)
 
-- Durée : 530 s ; dossier `Documents\t14_amex\experience-01` hors dépôt.
+- Durée : 530 s ; dossier `../data/t14_amex/experience-01` hors dépôt.
 - MLflow SQLite : expérience `t14-amex-default`, run/modèle
   `97d6ff57618440a98ed5f57606d7b2f5`, statut `FINISHED`, 55 métriques et
   25 paramètres ; artefacts `model.ubj`, `xgboost_preprocessor.joblib`,
@@ -140,7 +137,9 @@ ultérieurs ne modifient que la documentation).
   `435d1726db264a89134e3e4d85c3455aac399be72b904ce604918653dfa0f7cf`.
 - Rapport agrégé `reports/amex_default_v1.md` : SHA-256
   `f06c6159639c06248f1cdbc5331368a0ff88eb6a568a29c2d0a26ae2cb658eb8`,
-  identique à `experience-01\report.md`.
+  identique à `experience-01/report.md`. Cette empreinte porte sur le fichier écrit
+  sous Windows (fins de ligne CRLF) ; le fichier versionné dans Git (LF) a l'empreinte
+  `a55bb2ad9543e18fbad3869b41a9fac93ffa0601beefca0e6844829d333591c0`.
 
 | Métrique | Validation référence | Validation XGBoost | Test référence | Test XGBoost |
 | :--- | ---: | ---: | ---: | ---: |
@@ -188,5 +187,5 @@ ultérieurs ne modifient que la documentation).
   riches sont une amélioration ultérieure, pas une information cachée.
 - **Explications** : SHAP décrit les contributions du modèle sur cette cohorte, sans
   interprétation causale ; les variables AmEx sont anonymisées.
-- Le contrat T14 reste à valider dans `docs/contracts/` et l'issue #14 est à
-  rattacher au suivi d'équipe.
+- Le contrat T14 ([amex-default-v1](../../docs/contracts/amex-default-v1.md)) reste à
+  valider par l'équipe et l'issue #14 est à rattacher au suivi d'équipe.
