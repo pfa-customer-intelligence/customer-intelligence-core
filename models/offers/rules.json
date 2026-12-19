@@ -12,8 +12,14 @@
       "cost": 0.2
     },
     "risk_bounds": [0.0, 1.0],
-    "value_bounds": [0.0, 1000.0],
-    "cost_bounds": [0.0, 50.0],
+    "value_bounds": {
+      "telco": [0.0, 1000.0],
+      "kkbox": [0.0, 3000.0]
+    },
+    "cost_bounds": {
+      "telco": [0.0, 50.0],
+      "kkbox": [0.0, 50.0]
+    },
     "round_digits": 6
   }
 }

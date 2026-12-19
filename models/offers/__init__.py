@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 from .engine import (
+    CLV_UNAVAILABLE_PREFIX,
     ELIGIBILITY_REASONS,
+    ONE_OFFER_PER_CUSTOMER,
     SUPPORTED_SOURCES,
     UNSUPPORTED_SOURCES,
     Candidate,
@@ -32,7 +34,9 @@ from .rules import (
 
 __all__ = [
     "CATALOG_VERSION",
+    "CLV_UNAVAILABLE_PREFIX",
     "ELIGIBILITY_REASONS",
+    "ONE_OFFER_PER_CUSTOMER",
     "RULES_VERSION",
     "SCHEMA_VERSION",
     "SUPPORTED_SOURCES",

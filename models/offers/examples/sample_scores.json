@@ -2,75 +2,256 @@
   "schema_version": "offers_input_v1",
   "as_of": "2026-12-19",
   "is_simulated": true,
-  "provenance": "Jeu synthétique T16 — aucun client réel, scores factices au format T11/T13.",
-  "customers": [
+  "provenance": "Jeu synthétique T16 — aucun client réel, scores factices aux colonnes des sorties T11 (churn), T13 (CLV) et T15 (risk_value_v1).",
+  "churn": [
     {
-      "customer_id": "telco:0001",
-      "source": "telco",
-      "active": true,
-      "churn_probability": 0.82,
-      "churn_model_version": "churn_xgboost_v1",
-      "clv_amount": 420.0,
-      "clv_currency": "source",
-      "clv_model_version": "clv_survival_v1",
-      "clv_horizon_months": 12,
+      "customer_key": "telco:0001",
+      "prediction_at": "2026-12-10",
+      "probability": 0.82,
+      "data_origin": "synthetic",
+      "eligibility_reason": null,
+      "model_version": "churn_demo_v1"
+    },
+    {
+      "customer_key": "telco:0002",
+      "prediction_at": "2026-12-10",
+      "probability": 0.65,
+      "data_origin": "synthetic",
+      "eligibility_reason": null,
+      "model_version": "churn_demo_v1"
+    },
+    {
+      "customer_key": "telco:0003",
+      "prediction_at": "2026-12-10",
+      "probability": 0.9,
+      "data_origin": "synthetic",
+      "eligibility_reason": null,
+      "model_version": "churn_demo_v1"
+    },
+    {
+      "customer_key": "telco:0004",
+      "prediction_at": "2026-12-10",
+      "probability": null,
+      "data_origin": "synthetic",
+      "eligibility_reason": "no_features",
+      "model_version": "churn_demo_v1"
+    },
+    {
+      "customer_key": "telco:0005",
+      "prediction_at": "2026-12-10",
+      "probability": 0.7,
+      "data_origin": "synthetic",
+      "eligibility_reason": null,
+      "model_version": "churn_demo_v1"
+    },
+    {
+      "customer_key": "telco:0006",
+      "prediction_at": "2026-12-10",
+      "probability": 0.45,
+      "data_origin": "synthetic",
+      "eligibility_reason": null,
+      "model_version": "churn_demo_v1"
+    },
+    {
+      "customer_key": "telco:0007",
+      "prediction_at": "2026-12-10",
+      "probability": 0.78,
+      "data_origin": "synthetic",
+      "eligibility_reason": null,
+      "model_version": "churn_demo_v1"
+    },
+    {
+      "customer_key": "telco:0008",
+      "prediction_at": "2026-12-10",
+      "probability": 0.7,
+      "data_origin": "synthetic",
+      "eligibility_reason": null,
+      "model_version": "churn_demo_v1"
+    },
+    {
+      "customer_key": "telco:0009",
+      "prediction_at": "2026-12-10",
+      "probability": 0.55,
+      "data_origin": "synthetic",
+      "eligibility_reason": null,
+      "model_version": "churn_demo_v1"
+    }
+  ],
+  "clv": [
+    {
+      "customer_key": "telco:0001",
+      "as_of": "2026-12-10",
+      "revenue_clv": 420.0,
       "amount_unit": "source",
-      "score_at": "2026-12-10",
-      "risk_segment": "high",
-      "value_segment": "high",
+      "data_origin": "synthetic",
+      "unavailable_reason": null,
+      "clv_version": "clv_v1"
+    },
+    {
+      "customer_key": "telco:0002",
+      "as_of": "2026-12-10",
+      "revenue_clv": 200.0,
+      "amount_unit": "source",
+      "data_origin": "synthetic",
+      "unavailable_reason": null,
+      "clv_version": "clv_v1"
+    },
+    {
+      "customer_key": "telco:0003",
+      "as_of": "2026-12-10",
+      "revenue_clv": 500.0,
+      "amount_unit": "source",
+      "data_origin": "synthetic",
+      "unavailable_reason": null,
+      "clv_version": "clv_v1"
+    },
+    {
+      "customer_key": "telco:0004",
+      "as_of": "2026-12-10",
+      "revenue_clv": 310.0,
+      "amount_unit": "source",
+      "data_origin": "synthetic",
+      "unavailable_reason": null,
+      "clv_version": "clv_v1"
+    },
+    {
+      "customer_key": "telco:0005",
+      "as_of": "2026-12-10",
+      "revenue_clv": null,
+      "amount_unit": "source",
+      "data_origin": "synthetic",
+      "unavailable_reason": "horizon_beyond_follow_up",
+      "clv_version": "clv_v1"
+    },
+    {
+      "customer_key": "telco:0006",
+      "as_of": "2026-12-10",
+      "revenue_clv": 80.0,
+      "amount_unit": "source",
+      "data_origin": "synthetic",
+      "unavailable_reason": null,
+      "clv_version": "clv_v1"
+    },
+    {
+      "customer_key": "telco:0007",
+      "as_of": "2026-12-10",
+      "revenue_clv": 600.0,
+      "amount_unit": "source",
+      "data_origin": "synthetic",
+      "unavailable_reason": null,
+      "clv_version": "clv_v1"
+    },
+    {
+      "customer_key": "telco:0008",
+      "as_of": "2026-12-10",
+      "revenue_clv": 260.0,
+      "amount_unit": "source",
+      "data_origin": "synthetic",
+      "unavailable_reason": null,
+      "clv_version": "clv_v1"
+    },
+    {
+      "customer_key": "telco:0009",
+      "as_of": "2026-12-10",
+      "revenue_clv": 120.0,
+      "amount_unit": "source",
+      "data_origin": "synthetic",
+      "unavailable_reason": null,
+      "clv_version": "clv_v1"
+    }
+  ],
+  "segments": [
+    {
+      "customer_key": "telco:0001",
+      "segment": "high_risk_high_value"
+    },
+    {
+      "customer_key": "telco:0002",
+      "segment": "high_risk_high_value"
+    },
+    {
+      "customer_key": "telco:0003",
+      "segment": "high_risk_high_value"
+    },
+    {
+      "customer_key": "telco:0004",
+      "segment": "unscored"
+    },
+    {
+      "customer_key": "telco:0005",
+      "segment": "unscored"
+    },
+    {
+      "customer_key": "telco:0006",
+      "segment": "low_risk_high_value"
+    },
+    {
+      "customer_key": "telco:0007",
+      "segment": "high_risk_high_value"
+    },
+    {
+      "customer_key": "telco:0008",
+      "segment": "high_risk_high_value"
+    },
+    {
+      "customer_key": "telco:0009",
+      "segment": "high_risk_high_value"
+    }
+  ],
+  "customer_state": [
+    {
+      "customer_key": "telco:0001",
+      "active": true,
       "proposal_in_progress": false,
       "last_action_at": "2026-06-01"
     },
     {
-      "customer_id": "telco:0002",
-      "source": "telco",
+      "customer_key": "telco:0002",
       "active": true,
-      "churn_probability": 0.65,
-      "churn_model_version": "churn_xgboost_v1",
-      "clv_amount": 200.0,
-      "clv_currency": "source",
-      "clv_model_version": "clv_survival_v1",
-      "clv_horizon_months": 12,
-      "amount_unit": "source",
-      "score_at": "2026-12-10",
-      "risk_segment": "medium",
-      "value_segment": "medium",
       "proposal_in_progress": false,
       "last_action_at": "2026-07-01"
     },
     {
-      "customer_id": "kkbox:0001",
-      "source": "kkbox",
+      "customer_key": "telco:0003",
       "active": true,
-      "churn_probability": 0.45,
-      "churn_model_version": "churn_kkbox_v1",
-      "clv_amount": 80.0,
-      "clv_currency": "source",
-      "clv_model_version": "clv_kkbox_v1",
-      "clv_horizon_months": 12,
-      "amount_unit": "source",
-      "score_at": "2026-12-11",
-      "risk_segment": "low",
-      "value_segment": "low",
+      "proposal_in_progress": true,
+      "last_action_at": "2026-09-01"
+    },
+    {
+      "customer_key": "telco:0004",
+      "active": true,
       "proposal_in_progress": false,
       "last_action_at": "2026-05-15"
     },
     {
-      "customer_id": "telco:0003",
-      "source": "telco",
+      "customer_key": "telco:0005",
       "active": true,
-      "churn_probability": 0.9,
-      "churn_model_version": "churn_xgboost_v1",
-      "clv_amount": 500.0,
-      "clv_currency": "source",
-      "clv_model_version": "clv_survival_v1",
-      "clv_horizon_months": 12,
-      "amount_unit": "source",
-      "score_at": "2026-12-12",
-      "risk_segment": "critical",
-      "value_segment": "high",
-      "proposal_in_progress": true,
-      "last_action_at": "2026-09-01"
+      "proposal_in_progress": false,
+      "last_action_at": "2026-04-20"
+    },
+    {
+      "customer_key": "telco:0006",
+      "active": true,
+      "proposal_in_progress": false,
+      "last_action_at": "2026-03-10"
+    },
+    {
+      "customer_key": "telco:0007",
+      "active": true,
+      "proposal_in_progress": false,
+      "last_action_at": "2026-08-01"
+    },
+    {
+      "customer_key": "telco:0008",
+      "active": true,
+      "proposal_in_progress": false,
+      "last_action_at": "2026-02-14"
+    },
+    {
+      "customer_key": "telco:0009",
+      "active": true,
+      "proposal_in_progress": false,
+      "last_action_at": "2026-06-30"
     }
   ]
 }

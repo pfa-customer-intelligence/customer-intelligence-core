@@ -1,10 +1,11 @@
 {
   "as_of": "2026-12-19",
   "assumptions": {
-    "budget": "plafond de sélection uniquement, aucune réservation ni engagement",
+    "budget": "plafond de sélection d'une seule source, aucune réservation ni engagement",
     "currency_policy": "source",
     "data_freshness_max_days": 30,
     "no_currency_conversion": true,
+    "one_offer_per_customer": true,
     "retention_lift": "hypothèse de simulation issue du catalogue, non mesurée"
   },
   "budget_engaged": false,
@@ -24,32 +25,35 @@
       "delta_selected_count": 0,
       "delta_simulated_cost": 0,
       "is_simulated": true,
-      "scenario": "reference"
+      "scenario": "reference",
+      "source": "telco"
     },
     {
       "causal_effect_measured": false,
       "compared_to": "reference",
-      "delta_hypothetical_gain": 85.4,
-      "delta_selected_count": 4,
+      "delta_hypothetical_gain": 80.0,
+      "delta_selected_count": 5,
       "delta_simulated_cost": 25.0,
       "is_simulated": true,
-      "scenario": "budget_25"
+      "scenario": "budget_25",
+      "source": "telco"
     },
     {
       "causal_effect_measured": false,
       "compared_to": "reference",
-      "delta_hypothetical_gain": 193.4,
+      "delta_hypothetical_gain": 84.0,
       "delta_selected_count": 6,
-      "delta_simulated_cost": 60.0,
+      "delta_simulated_cost": 30.0,
       "is_simulated": true,
-      "scenario": "budget_100"
+      "scenario": "budget_100",
+      "source": "telco"
     }
   ],
-  "input_fingerprint": "ee92ab849a3fd33b52ddef443a13766e9f7300a30f36b214aeb5b5c30dfe07ce",
+  "input_fingerprint": "0968f950497f5ed78412976d2c533750c7e80fa0fae89783461e36a03fd78cbf",
   "input_is_simulated": true,
-  "input_provenance": "Jeu synthétique T16 — aucun client réel, scores factices au format T11/T13.",
+  "input_provenance": "Jeu synthétique T16 — aucun client réel, scores factices aux colonnes des sorties T11 (churn), T13 (CLV) et T15 (risk_value_v1).",
   "input_schema_version": "offers_input_v1",
-  "rules_fingerprint": "787eaf1bea9fb9eb5f22b41a9bdefef2f5114f420969a297c4368fbff6870581",
+  "rules_fingerprint": "9cd790b759f5006232595ad5e347498ca4b7f9fed245035901463a5cd3351b17",
   "rules_version": "offers_rules_v1",
   "scenarios": [
     {
@@ -74,19 +78,95 @@
         "total": 0
       },
       "name": "reference",
+      "not_selected": [],
       "rejected": [
         {
-          "customer_id": "telco:0002",
+          "customer_key": "telco:0002",
           "eligible": false,
           "offer_id": "retention_credit_25",
           "reasons": [
             "churn_below_min",
-            "clv_below_min",
-            "risk_segment_not_allowed"
+            "clv_below_min"
           ]
         },
         {
-          "customer_id": "kkbox:0001",
+          "customer_key": "telco:0003",
+          "eligible": false,
+          "offer_id": "retention_discount_10",
+          "reasons": [
+            "proposal_in_progress"
+          ]
+        },
+        {
+          "customer_key": "telco:0003",
+          "eligible": false,
+          "offer_id": "retention_credit_25",
+          "reasons": [
+            "proposal_in_progress"
+          ]
+        },
+        {
+          "customer_key": "telco:0003",
+          "eligible": false,
+          "offer_id": "loyalty_bonus_5",
+          "reasons": [
+            "proposal_in_progress"
+          ]
+        },
+        {
+          "customer_key": "telco:0004",
+          "eligible": false,
+          "offer_id": "retention_discount_10",
+          "reasons": [
+            "no_churn_score"
+          ]
+        },
+        {
+          "customer_key": "telco:0004",
+          "eligible": false,
+          "offer_id": "retention_credit_25",
+          "reasons": [
+            "no_churn_score",
+            "clv_below_min",
+            "segment_not_allowed"
+          ]
+        },
+        {
+          "customer_key": "telco:0004",
+          "eligible": false,
+          "offer_id": "loyalty_bonus_5",
+          "reasons": [
+            "no_churn_score"
+          ]
+        },
+        {
+          "customer_key": "telco:0005",
+          "eligible": false,
+          "offer_id": "retention_discount_10",
+          "reasons": [
+            "clv_unavailable:horizon_beyond_follow_up"
+          ]
+        },
+        {
+          "customer_key": "telco:0005",
+          "eligible": false,
+          "offer_id": "retention_credit_25",
+          "reasons": [
+            "clv_unavailable:horizon_beyond_follow_up",
+            "churn_below_min",
+            "segment_not_allowed"
+          ]
+        },
+        {
+          "customer_key": "telco:0005",
+          "eligible": false,
+          "offer_id": "loyalty_bonus_5",
+          "reasons": [
+            "clv_unavailable:horizon_beyond_follow_up"
+          ]
+        },
+        {
+          "customer_key": "telco:0006",
           "eligible": false,
           "offer_id": "retention_discount_10",
           "reasons": [
@@ -95,43 +175,46 @@
           ]
         },
         {
-          "customer_id": "kkbox:0001",
+          "customer_key": "telco:0006",
           "eligible": false,
           "offer_id": "retention_credit_25",
           "reasons": [
             "churn_below_min",
             "clv_below_min",
-            "risk_segment_not_allowed"
+            "segment_not_allowed"
           ]
         },
         {
-          "customer_id": "telco:0003",
-          "eligible": false,
-          "offer_id": "retention_discount_10",
-          "reasons": [
-            "proposal_in_progress"
-          ]
-        },
-        {
-          "customer_id": "telco:0003",
+          "customer_key": "telco:0008",
           "eligible": false,
           "offer_id": "retention_credit_25",
           "reasons": [
-            "proposal_in_progress"
+            "churn_below_min",
+            "clv_below_min"
           ]
         },
         {
-          "customer_id": "telco:0003",
+          "customer_key": "telco:0009",
           "eligible": false,
-          "offer_id": "loyalty_bonus_5",
+          "offer_id": "retention_discount_10",
           "reasons": [
-            "proposal_in_progress"
+            "churn_below_min",
+            "clv_below_min"
+          ]
+        },
+        {
+          "customer_key": "telco:0009",
+          "eligible": false,
+          "offer_id": "retention_credit_25",
+          "reasons": [
+            "churn_below_min",
+            "clv_below_min"
           ]
         }
       ],
       "selected": [],
       "selection_policy": "rank_greedy",
-      "source": "all",
+      "source": "telco",
       "stage": "T16_simulation"
     },
     {
@@ -153,22 +236,147 @@
         "causal_effect_measured": false,
         "currency": "source",
         "is_simulated": true,
-        "total": 85.4
+        "total": 80.0
       },
       "name": "budget_25",
+      "not_selected": [
+        {
+          "customer_key": "telco:0007",
+          "eligible": true,
+          "offer_id": "retention_discount_10",
+          "reasons": [
+            "one_offer_per_customer"
+          ]
+        },
+        {
+          "customer_key": "telco:0001",
+          "eligible": true,
+          "offer_id": "retention_discount_10",
+          "reasons": [
+            "one_offer_per_customer"
+          ]
+        },
+        {
+          "customer_key": "telco:0007",
+          "eligible": true,
+          "offer_id": "retention_credit_25",
+          "reasons": [
+            "one_offer_per_customer"
+          ]
+        },
+        {
+          "customer_key": "telco:0001",
+          "eligible": true,
+          "offer_id": "retention_credit_25",
+          "reasons": [
+            "one_offer_per_customer"
+          ]
+        },
+        {
+          "customer_key": "telco:0008",
+          "eligible": true,
+          "offer_id": "retention_discount_10",
+          "reasons": [
+            "one_offer_per_customer"
+          ]
+        },
+        {
+          "customer_key": "telco:0002",
+          "eligible": true,
+          "offer_id": "retention_discount_10",
+          "reasons": [
+            "one_offer_per_customer"
+          ]
+        }
+      ],
       "rejected": [
         {
-          "customer_id": "telco:0002",
+          "customer_key": "telco:0002",
           "eligible": false,
           "offer_id": "retention_credit_25",
           "reasons": [
             "churn_below_min",
-            "clv_below_min",
-            "risk_segment_not_allowed"
+            "clv_below_min"
           ]
         },
         {
-          "customer_id": "kkbox:0001",
+          "customer_key": "telco:0003",
+          "eligible": false,
+          "offer_id": "retention_discount_10",
+          "reasons": [
+            "proposal_in_progress"
+          ]
+        },
+        {
+          "customer_key": "telco:0003",
+          "eligible": false,
+          "offer_id": "retention_credit_25",
+          "reasons": [
+            "proposal_in_progress"
+          ]
+        },
+        {
+          "customer_key": "telco:0003",
+          "eligible": false,
+          "offer_id": "loyalty_bonus_5",
+          "reasons": [
+            "proposal_in_progress"
+          ]
+        },
+        {
+          "customer_key": "telco:0004",
+          "eligible": false,
+          "offer_id": "retention_discount_10",
+          "reasons": [
+            "no_churn_score"
+          ]
+        },
+        {
+          "customer_key": "telco:0004",
+          "eligible": false,
+          "offer_id": "retention_credit_25",
+          "reasons": [
+            "no_churn_score",
+            "clv_below_min",
+            "segment_not_allowed"
+          ]
+        },
+        {
+          "customer_key": "telco:0004",
+          "eligible": false,
+          "offer_id": "loyalty_bonus_5",
+          "reasons": [
+            "no_churn_score"
+          ]
+        },
+        {
+          "customer_key": "telco:0005",
+          "eligible": false,
+          "offer_id": "retention_discount_10",
+          "reasons": [
+            "clv_unavailable:horizon_beyond_follow_up"
+          ]
+        },
+        {
+          "customer_key": "telco:0005",
+          "eligible": false,
+          "offer_id": "retention_credit_25",
+          "reasons": [
+            "clv_unavailable:horizon_beyond_follow_up",
+            "churn_below_min",
+            "segment_not_allowed"
+          ]
+        },
+        {
+          "customer_key": "telco:0005",
+          "eligible": false,
+          "offer_id": "loyalty_bonus_5",
+          "reasons": [
+            "clv_unavailable:horizon_beyond_follow_up"
+          ]
+        },
+        {
+          "customer_key": "telco:0006",
           "eligible": false,
           "offer_id": "retention_discount_10",
           "reasons": [
@@ -177,37 +385,40 @@
           ]
         },
         {
-          "customer_id": "kkbox:0001",
+          "customer_key": "telco:0006",
           "eligible": false,
           "offer_id": "retention_credit_25",
           "reasons": [
             "churn_below_min",
             "clv_below_min",
-            "risk_segment_not_allowed"
+            "segment_not_allowed"
           ]
         },
         {
-          "customer_id": "telco:0003",
-          "eligible": false,
-          "offer_id": "retention_discount_10",
-          "reasons": [
-            "proposal_in_progress"
-          ]
-        },
-        {
-          "customer_id": "telco:0003",
+          "customer_key": "telco:0008",
           "eligible": false,
           "offer_id": "retention_credit_25",
           "reasons": [
-            "proposal_in_progress"
+            "churn_below_min",
+            "clv_below_min"
           ]
         },
         {
-          "customer_id": "telco:0003",
+          "customer_key": "telco:0009",
           "eligible": false,
-          "offer_id": "loyalty_bonus_5",
+          "offer_id": "retention_discount_10",
           "reasons": [
-            "proposal_in_progress"
+            "churn_below_min",
+            "clv_below_min"
+          ]
+        },
+        {
+          "customer_key": "telco:0009",
+          "eligible": false,
+          "offer_id": "retention_credit_25",
+          "reasons": [
+            "churn_below_min",
+            "clv_below_min"
           ]
         }
       ],
@@ -219,7 +430,48 @@
             "currency": "source",
             "is_real_expense": false
           },
-          "customer_id": "telco:0001",
+          "customer_key": "telco:0007",
+          "decision": "simulated_candidate_only",
+          "hypothetical_gain": {
+            "basis": "Hypothèse de simulation : +5 % de rétention, non mesurée en campagne réelle.",
+            "causal_effect_measured": false,
+            "currency": "source",
+            "hypothetical_retention_lift": 0.05,
+            "is_simulated": true,
+            "value": 30.0
+          },
+          "offer_id": "loyalty_bonus_5",
+          "offer_version": "v1",
+          "rank": 1,
+          "ranking_version": "offers_rules_v1",
+          "requires_manager_approval": true,
+          "score": 0.532,
+          "score_components": {
+            "cost": 0.1,
+            "risk": 0.78,
+            "value": 0.6
+          },
+          "scores_used": {
+            "amount_unit": "source",
+            "as_of": "2026-12-10",
+            "clv_version": "clv_v1",
+            "data_origin": "synthetic",
+            "model_version": "churn_demo_v1",
+            "prediction_at": "2026-12-10",
+            "probability": 0.78,
+            "revenue_clv": 600.0,
+            "segment": "high_risk_high_value"
+          },
+          "source": "telco"
+        },
+        {
+          "catalog_version": "offers_catalog_v1",
+          "cost": {
+            "amount": 5.0,
+            "currency": "source",
+            "is_real_expense": false
+          },
+          "customer_key": "telco:0001",
           "decision": "simulated_candidate_only",
           "hypothetical_gain": {
             "basis": "Hypothèse de simulation : +5 % de rétention, non mesurée en campagne réelle.",
@@ -231,7 +483,7 @@
           },
           "offer_id": "loyalty_bonus_5",
           "offer_version": "v1",
-          "rank": 1,
+          "rank": 3,
           "ranking_version": "offers_rules_v1",
           "requires_manager_approval": true,
           "score": 0.476,
@@ -241,50 +493,15 @@
             "value": 0.42
           },
           "scores_used": {
-            "churn_model_version": "churn_xgboost_v1",
-            "churn_probability": 0.82,
-            "clv_amount": 420.0,
-            "clv_model_version": "clv_survival_v1",
-            "data_origin": null,
-            "score_at": "2026-12-10"
-          },
-          "source": "telco"
-        },
-        {
-          "catalog_version": "offers_catalog_v1",
-          "cost": {
-            "amount": 10.0,
-            "currency": "source",
-            "is_real_expense": false
-          },
-          "customer_id": "telco:0001",
-          "decision": "simulated_candidate_only",
-          "hypothetical_gain": {
-            "basis": "Hypothèse de simulation : +12 % de rétention, non mesurée en campagne réelle.",
-            "causal_effect_measured": false,
-            "currency": "source",
-            "hypothetical_retention_lift": 0.12,
-            "is_simulated": true,
-            "value": 50.4
-          },
-          "offer_id": "retention_discount_10",
-          "offer_version": "v1",
-          "rank": 2,
-          "ranking_version": "offers_rules_v1",
-          "requires_manager_approval": true,
-          "score": 0.456,
-          "score_components": {
-            "cost": 0.2,
-            "risk": 0.82,
-            "value": 0.42
-          },
-          "scores_used": {
-            "churn_model_version": "churn_xgboost_v1",
-            "churn_probability": 0.82,
-            "clv_amount": 420.0,
-            "clv_model_version": "clv_survival_v1",
-            "data_origin": null,
-            "score_at": "2026-12-10"
+            "amount_unit": "source",
+            "as_of": "2026-12-10",
+            "clv_version": "clv_v1",
+            "data_origin": "synthetic",
+            "model_version": "churn_demo_v1",
+            "prediction_at": "2026-12-10",
+            "probability": 0.82,
+            "revenue_clv": 420.0,
+            "segment": "high_risk_high_value"
           },
           "source": "telco"
         },
@@ -295,7 +512,48 @@
             "currency": "source",
             "is_real_expense": false
           },
-          "customer_id": "telco:0002",
+          "customer_key": "telco:0008",
+          "decision": "simulated_candidate_only",
+          "hypothetical_gain": {
+            "basis": "Hypothèse de simulation : +5 % de rétention, non mesurée en campagne réelle.",
+            "causal_effect_measured": false,
+            "currency": "source",
+            "hypothetical_retention_lift": 0.05,
+            "is_simulated": true,
+            "value": 13.0
+          },
+          "offer_id": "loyalty_bonus_5",
+          "offer_version": "v1",
+          "rank": 7,
+          "ranking_version": "offers_rules_v1",
+          "requires_manager_approval": true,
+          "score": 0.364,
+          "score_components": {
+            "cost": 0.1,
+            "risk": 0.7,
+            "value": 0.26
+          },
+          "scores_used": {
+            "amount_unit": "source",
+            "as_of": "2026-12-10",
+            "clv_version": "clv_v1",
+            "data_origin": "synthetic",
+            "model_version": "churn_demo_v1",
+            "prediction_at": "2026-12-10",
+            "probability": 0.7,
+            "revenue_clv": 260.0,
+            "segment": "high_risk_high_value"
+          },
+          "source": "telco"
+        },
+        {
+          "catalog_version": "offers_catalog_v1",
+          "cost": {
+            "amount": 5.0,
+            "currency": "source",
+            "is_real_expense": false
+          },
+          "customer_key": "telco:0002",
           "decision": "simulated_candidate_only",
           "hypothetical_gain": {
             "basis": "Hypothèse de simulation : +5 % de rétention, non mesurée en campagne réelle.",
@@ -307,7 +565,7 @@
           },
           "offer_id": "loyalty_bonus_5",
           "offer_version": "v1",
-          "rank": 4,
+          "rank": 9,
           "ranking_version": "offers_rules_v1",
           "requires_manager_approval": true,
           "score": 0.32,
@@ -317,12 +575,15 @@
             "value": 0.2
           },
           "scores_used": {
-            "churn_model_version": "churn_xgboost_v1",
-            "churn_probability": 0.65,
-            "clv_amount": 200.0,
-            "clv_model_version": "clv_survival_v1",
-            "data_origin": null,
-            "score_at": "2026-12-10"
+            "amount_unit": "source",
+            "as_of": "2026-12-10",
+            "clv_version": "clv_v1",
+            "data_origin": "synthetic",
+            "model_version": "churn_demo_v1",
+            "prediction_at": "2026-12-10",
+            "probability": 0.65,
+            "revenue_clv": 200.0,
+            "segment": "high_risk_high_value"
           },
           "source": "telco"
         },
@@ -333,7 +594,7 @@
             "currency": "source",
             "is_real_expense": false
           },
-          "customer_id": "kkbox:0001",
+          "customer_key": "telco:0009",
           "decision": "simulated_candidate_only",
           "hypothetical_gain": {
             "basis": "Hypothèse de simulation : +5 % de rétention, non mesurée en campagne réelle.",
@@ -341,32 +602,35 @@
             "currency": "source",
             "hypothetical_retention_lift": 0.05,
             "is_simulated": true,
-            "value": 4.0
+            "value": 6.0
           },
           "offer_id": "loyalty_bonus_5",
           "offer_version": "v1",
-          "rank": 6,
+          "rank": 11,
           "ranking_version": "offers_rules_v1",
           "requires_manager_approval": true,
-          "score": 0.192,
+          "score": 0.248,
           "score_components": {
             "cost": 0.1,
-            "risk": 0.45,
-            "value": 0.08
+            "risk": 0.55,
+            "value": 0.12
           },
           "scores_used": {
-            "churn_model_version": "churn_kkbox_v1",
-            "churn_probability": 0.45,
-            "clv_amount": 80.0,
-            "clv_model_version": "clv_kkbox_v1",
-            "data_origin": null,
-            "score_at": "2026-12-11"
+            "amount_unit": "source",
+            "as_of": "2026-12-10",
+            "clv_version": "clv_v1",
+            "data_origin": "synthetic",
+            "model_version": "churn_demo_v1",
+            "prediction_at": "2026-12-10",
+            "probability": 0.55,
+            "revenue_clv": 120.0,
+            "segment": "high_risk_high_value"
           },
-          "source": "kkbox"
+          "source": "telco"
         }
       ],
       "selection_policy": "rank_greedy",
-      "source": "all",
+      "source": "telco",
       "stage": "T16_simulation"
     },
     {
@@ -381,29 +645,154 @@
         "budget_committed": 0.0,
         "currency": "source",
         "is_real_expense": false,
-        "remaining_simulated": 40.0,
-        "simulated_total": 60.0
+        "remaining_simulated": 70.0,
+        "simulated_total": 30.0
       },
       "hypothetical_gain": {
         "causal_effect_measured": false,
         "currency": "source",
         "is_simulated": true,
-        "total": 193.4
+        "total": 84.0
       },
       "name": "budget_100",
+      "not_selected": [
+        {
+          "customer_key": "telco:0007",
+          "eligible": true,
+          "offer_id": "retention_discount_10",
+          "reasons": [
+            "one_offer_per_customer"
+          ]
+        },
+        {
+          "customer_key": "telco:0001",
+          "eligible": true,
+          "offer_id": "retention_discount_10",
+          "reasons": [
+            "one_offer_per_customer"
+          ]
+        },
+        {
+          "customer_key": "telco:0007",
+          "eligible": true,
+          "offer_id": "retention_credit_25",
+          "reasons": [
+            "one_offer_per_customer"
+          ]
+        },
+        {
+          "customer_key": "telco:0001",
+          "eligible": true,
+          "offer_id": "retention_credit_25",
+          "reasons": [
+            "one_offer_per_customer"
+          ]
+        },
+        {
+          "customer_key": "telco:0008",
+          "eligible": true,
+          "offer_id": "retention_discount_10",
+          "reasons": [
+            "one_offer_per_customer"
+          ]
+        },
+        {
+          "customer_key": "telco:0002",
+          "eligible": true,
+          "offer_id": "retention_discount_10",
+          "reasons": [
+            "one_offer_per_customer"
+          ]
+        }
+      ],
       "rejected": [
         {
-          "customer_id": "telco:0002",
+          "customer_key": "telco:0002",
           "eligible": false,
           "offer_id": "retention_credit_25",
           "reasons": [
             "churn_below_min",
-            "clv_below_min",
-            "risk_segment_not_allowed"
+            "clv_below_min"
           ]
         },
         {
-          "customer_id": "kkbox:0001",
+          "customer_key": "telco:0003",
+          "eligible": false,
+          "offer_id": "retention_discount_10",
+          "reasons": [
+            "proposal_in_progress"
+          ]
+        },
+        {
+          "customer_key": "telco:0003",
+          "eligible": false,
+          "offer_id": "retention_credit_25",
+          "reasons": [
+            "proposal_in_progress"
+          ]
+        },
+        {
+          "customer_key": "telco:0003",
+          "eligible": false,
+          "offer_id": "loyalty_bonus_5",
+          "reasons": [
+            "proposal_in_progress"
+          ]
+        },
+        {
+          "customer_key": "telco:0004",
+          "eligible": false,
+          "offer_id": "retention_discount_10",
+          "reasons": [
+            "no_churn_score"
+          ]
+        },
+        {
+          "customer_key": "telco:0004",
+          "eligible": false,
+          "offer_id": "retention_credit_25",
+          "reasons": [
+            "no_churn_score",
+            "clv_below_min",
+            "segment_not_allowed"
+          ]
+        },
+        {
+          "customer_key": "telco:0004",
+          "eligible": false,
+          "offer_id": "loyalty_bonus_5",
+          "reasons": [
+            "no_churn_score"
+          ]
+        },
+        {
+          "customer_key": "telco:0005",
+          "eligible": false,
+          "offer_id": "retention_discount_10",
+          "reasons": [
+            "clv_unavailable:horizon_beyond_follow_up"
+          ]
+        },
+        {
+          "customer_key": "telco:0005",
+          "eligible": false,
+          "offer_id": "retention_credit_25",
+          "reasons": [
+            "clv_unavailable:horizon_beyond_follow_up",
+            "churn_below_min",
+            "segment_not_allowed"
+          ]
+        },
+        {
+          "customer_key": "telco:0005",
+          "eligible": false,
+          "offer_id": "loyalty_bonus_5",
+          "reasons": [
+            "clv_unavailable:horizon_beyond_follow_up"
+          ]
+        },
+        {
+          "customer_key": "telco:0006",
           "eligible": false,
           "offer_id": "retention_discount_10",
           "reasons": [
@@ -412,37 +801,40 @@
           ]
         },
         {
-          "customer_id": "kkbox:0001",
+          "customer_key": "telco:0006",
           "eligible": false,
           "offer_id": "retention_credit_25",
           "reasons": [
             "churn_below_min",
             "clv_below_min",
-            "risk_segment_not_allowed"
+            "segment_not_allowed"
           ]
         },
         {
-          "customer_id": "telco:0003",
-          "eligible": false,
-          "offer_id": "retention_discount_10",
-          "reasons": [
-            "proposal_in_progress"
-          ]
-        },
-        {
-          "customer_id": "telco:0003",
+          "customer_key": "telco:0008",
           "eligible": false,
           "offer_id": "retention_credit_25",
           "reasons": [
-            "proposal_in_progress"
+            "churn_below_min",
+            "clv_below_min"
           ]
         },
         {
-          "customer_id": "telco:0003",
+          "customer_key": "telco:0009",
           "eligible": false,
-          "offer_id": "loyalty_bonus_5",
+          "offer_id": "retention_discount_10",
           "reasons": [
-            "proposal_in_progress"
+            "churn_below_min",
+            "clv_below_min"
+          ]
+        },
+        {
+          "customer_key": "telco:0009",
+          "eligible": false,
+          "offer_id": "retention_credit_25",
+          "reasons": [
+            "churn_below_min",
+            "clv_below_min"
           ]
         }
       ],
@@ -454,7 +846,48 @@
             "currency": "source",
             "is_real_expense": false
           },
-          "customer_id": "telco:0001",
+          "customer_key": "telco:0007",
+          "decision": "simulated_candidate_only",
+          "hypothetical_gain": {
+            "basis": "Hypothèse de simulation : +5 % de rétention, non mesurée en campagne réelle.",
+            "causal_effect_measured": false,
+            "currency": "source",
+            "hypothetical_retention_lift": 0.05,
+            "is_simulated": true,
+            "value": 30.0
+          },
+          "offer_id": "loyalty_bonus_5",
+          "offer_version": "v1",
+          "rank": 1,
+          "ranking_version": "offers_rules_v1",
+          "requires_manager_approval": true,
+          "score": 0.532,
+          "score_components": {
+            "cost": 0.1,
+            "risk": 0.78,
+            "value": 0.6
+          },
+          "scores_used": {
+            "amount_unit": "source",
+            "as_of": "2026-12-10",
+            "clv_version": "clv_v1",
+            "data_origin": "synthetic",
+            "model_version": "churn_demo_v1",
+            "prediction_at": "2026-12-10",
+            "probability": 0.78,
+            "revenue_clv": 600.0,
+            "segment": "high_risk_high_value"
+          },
+          "source": "telco"
+        },
+        {
+          "catalog_version": "offers_catalog_v1",
+          "cost": {
+            "amount": 5.0,
+            "currency": "source",
+            "is_real_expense": false
+          },
+          "customer_key": "telco:0001",
           "decision": "simulated_candidate_only",
           "hypothetical_gain": {
             "basis": "Hypothèse de simulation : +5 % de rétention, non mesurée en campagne réelle.",
@@ -466,7 +899,7 @@
           },
           "offer_id": "loyalty_bonus_5",
           "offer_version": "v1",
-          "rank": 1,
+          "rank": 3,
           "ranking_version": "offers_rules_v1",
           "requires_manager_approval": true,
           "score": 0.476,
@@ -476,88 +909,15 @@
             "value": 0.42
           },
           "scores_used": {
-            "churn_model_version": "churn_xgboost_v1",
-            "churn_probability": 0.82,
-            "clv_amount": 420.0,
-            "clv_model_version": "clv_survival_v1",
-            "data_origin": null,
-            "score_at": "2026-12-10"
-          },
-          "source": "telco"
-        },
-        {
-          "catalog_version": "offers_catalog_v1",
-          "cost": {
-            "amount": 10.0,
-            "currency": "source",
-            "is_real_expense": false
-          },
-          "customer_id": "telco:0001",
-          "decision": "simulated_candidate_only",
-          "hypothetical_gain": {
-            "basis": "Hypothèse de simulation : +12 % de rétention, non mesurée en campagne réelle.",
-            "causal_effect_measured": false,
-            "currency": "source",
-            "hypothetical_retention_lift": 0.12,
-            "is_simulated": true,
-            "value": 50.4
-          },
-          "offer_id": "retention_discount_10",
-          "offer_version": "v1",
-          "rank": 2,
-          "ranking_version": "offers_rules_v1",
-          "requires_manager_approval": true,
-          "score": 0.456,
-          "score_components": {
-            "cost": 0.2,
-            "risk": 0.82,
-            "value": 0.42
-          },
-          "scores_used": {
-            "churn_model_version": "churn_xgboost_v1",
-            "churn_probability": 0.82,
-            "clv_amount": 420.0,
-            "clv_model_version": "clv_survival_v1",
-            "data_origin": null,
-            "score_at": "2026-12-10"
-          },
-          "source": "telco"
-        },
-        {
-          "catalog_version": "offers_catalog_v1",
-          "cost": {
-            "amount": 25.0,
-            "currency": "source",
-            "is_real_expense": false
-          },
-          "customer_id": "telco:0001",
-          "decision": "simulated_candidate_only",
-          "hypothetical_gain": {
-            "basis": "Hypothèse de simulation : +20 % de rétention, non mesurée en campagne réelle.",
-            "causal_effect_measured": false,
-            "currency": "source",
-            "hypothetical_retention_lift": 0.2,
-            "is_simulated": true,
-            "value": 84.0
-          },
-          "offer_id": "retention_credit_25",
-          "offer_version": "v1",
-          "rank": 3,
-          "ranking_version": "offers_rules_v1",
-          "requires_manager_approval": true,
-          "score": 0.396,
-          "score_components": {
-            "cost": 0.5,
-            "risk": 0.82,
-            "value": 0.42
-          },
-          "scores_used": {
-            "churn_model_version": "churn_xgboost_v1",
-            "churn_probability": 0.82,
-            "clv_amount": 420.0,
-            "clv_model_version": "clv_survival_v1",
-            "data_origin": null,
-            "score_at": "2026-12-10"
+            "amount_unit": "source",
+            "as_of": "2026-12-10",
+            "clv_version": "clv_v1",
+            "data_origin": "synthetic",
+            "model_version": "churn_demo_v1",
+            "prediction_at": "2026-12-10",
+            "probability": 0.82,
+            "revenue_clv": 420.0,
+            "segment": "high_risk_high_value"
           },
           "source": "telco"
         },
@@ -568,7 +928,48 @@
             "currency": "source",
             "is_real_expense": false
           },
-          "customer_id": "telco:0002",
+          "customer_key": "telco:0008",
+          "decision": "simulated_candidate_only",
+          "hypothetical_gain": {
+            "basis": "Hypothèse de simulation : +5 % de rétention, non mesurée en campagne réelle.",
+            "causal_effect_measured": false,
+            "currency": "source",
+            "hypothetical_retention_lift": 0.05,
+            "is_simulated": true,
+            "value": 13.0
+          },
+          "offer_id": "loyalty_bonus_5",
+          "offer_version": "v1",
+          "rank": 7,
+          "ranking_version": "offers_rules_v1",
+          "requires_manager_approval": true,
+          "score": 0.364,
+          "score_components": {
+            "cost": 0.1,
+            "risk": 0.7,
+            "value": 0.26
+          },
+          "scores_used": {
+            "amount_unit": "source",
+            "as_of": "2026-12-10",
+            "clv_version": "clv_v1",
+            "data_origin": "synthetic",
+            "model_version": "churn_demo_v1",
+            "prediction_at": "2026-12-10",
+            "probability": 0.7,
+            "revenue_clv": 260.0,
+            "segment": "high_risk_high_value"
+          },
+          "source": "telco"
+        },
+        {
+          "catalog_version": "offers_catalog_v1",
+          "cost": {
+            "amount": 5.0,
+            "currency": "source",
+            "is_real_expense": false
+          },
+          "customer_key": "telco:0002",
           "decision": "simulated_candidate_only",
           "hypothetical_gain": {
             "basis": "Hypothèse de simulation : +5 % de rétention, non mesurée en campagne réelle.",
@@ -580,7 +981,7 @@
           },
           "offer_id": "loyalty_bonus_5",
           "offer_version": "v1",
-          "rank": 4,
+          "rank": 9,
           "ranking_version": "offers_rules_v1",
           "requires_manager_approval": true,
           "score": 0.32,
@@ -590,50 +991,15 @@
             "value": 0.2
           },
           "scores_used": {
-            "churn_model_version": "churn_xgboost_v1",
-            "churn_probability": 0.65,
-            "clv_amount": 200.0,
-            "clv_model_version": "clv_survival_v1",
-            "data_origin": null,
-            "score_at": "2026-12-10"
-          },
-          "source": "telco"
-        },
-        {
-          "catalog_version": "offers_catalog_v1",
-          "cost": {
-            "amount": 10.0,
-            "currency": "source",
-            "is_real_expense": false
-          },
-          "customer_id": "telco:0002",
-          "decision": "simulated_candidate_only",
-          "hypothetical_gain": {
-            "basis": "Hypothèse de simulation : +12 % de rétention, non mesurée en campagne réelle.",
-            "causal_effect_measured": false,
-            "currency": "source",
-            "hypothetical_retention_lift": 0.12,
-            "is_simulated": true,
-            "value": 24.0
-          },
-          "offer_id": "retention_discount_10",
-          "offer_version": "v1",
-          "rank": 5,
-          "ranking_version": "offers_rules_v1",
-          "requires_manager_approval": true,
-          "score": 0.3,
-          "score_components": {
-            "cost": 0.2,
-            "risk": 0.65,
-            "value": 0.2
-          },
-          "scores_used": {
-            "churn_model_version": "churn_xgboost_v1",
-            "churn_probability": 0.65,
-            "clv_amount": 200.0,
-            "clv_model_version": "clv_survival_v1",
-            "data_origin": null,
-            "score_at": "2026-12-10"
+            "amount_unit": "source",
+            "as_of": "2026-12-10",
+            "clv_version": "clv_v1",
+            "data_origin": "synthetic",
+            "model_version": "churn_demo_v1",
+            "prediction_at": "2026-12-10",
+            "probability": 0.65,
+            "revenue_clv": 200.0,
+            "segment": "high_risk_high_value"
           },
           "source": "telco"
         },
@@ -644,7 +1010,48 @@
             "currency": "source",
             "is_real_expense": false
           },
-          "customer_id": "kkbox:0001",
+          "customer_key": "telco:0009",
+          "decision": "simulated_candidate_only",
+          "hypothetical_gain": {
+            "basis": "Hypothèse de simulation : +5 % de rétention, non mesurée en campagne réelle.",
+            "causal_effect_measured": false,
+            "currency": "source",
+            "hypothetical_retention_lift": 0.05,
+            "is_simulated": true,
+            "value": 6.0
+          },
+          "offer_id": "loyalty_bonus_5",
+          "offer_version": "v1",
+          "rank": 11,
+          "ranking_version": "offers_rules_v1",
+          "requires_manager_approval": true,
+          "score": 0.248,
+          "score_components": {
+            "cost": 0.1,
+            "risk": 0.55,
+            "value": 0.12
+          },
+          "scores_used": {
+            "amount_unit": "source",
+            "as_of": "2026-12-10",
+            "clv_version": "clv_v1",
+            "data_origin": "synthetic",
+            "model_version": "churn_demo_v1",
+            "prediction_at": "2026-12-10",
+            "probability": 0.55,
+            "revenue_clv": 120.0,
+            "segment": "high_risk_high_value"
+          },
+          "source": "telco"
+        },
+        {
+          "catalog_version": "offers_catalog_v1",
+          "cost": {
+            "amount": 5.0,
+            "currency": "source",
+            "is_real_expense": false
+          },
+          "customer_key": "telco:0006",
           "decision": "simulated_candidate_only",
           "hypothetical_gain": {
             "basis": "Hypothèse de simulation : +5 % de rétention, non mesurée en campagne réelle.",
@@ -656,7 +1063,7 @@
           },
           "offer_id": "loyalty_bonus_5",
           "offer_version": "v1",
-          "rank": 6,
+          "rank": 12,
           "ranking_version": "offers_rules_v1",
           "requires_manager_approval": true,
           "score": 0.192,
@@ -666,18 +1073,21 @@
             "value": 0.08
           },
           "scores_used": {
-            "churn_model_version": "churn_kkbox_v1",
-            "churn_probability": 0.45,
-            "clv_amount": 80.0,
-            "clv_model_version": "clv_kkbox_v1",
-            "data_origin": null,
-            "score_at": "2026-12-11"
+            "amount_unit": "source",
+            "as_of": "2026-12-10",
+            "clv_version": "clv_v1",
+            "data_origin": "synthetic",
+            "model_version": "churn_demo_v1",
+            "prediction_at": "2026-12-10",
+            "probability": 0.45,
+            "revenue_clv": 80.0,
+            "segment": "low_risk_high_value"
           },
-          "source": "kkbox"
+          "source": "telco"
         }
       ],
       "selection_policy": "rank_greedy",
-      "source": "all",
+      "source": "telco",
       "stage": "T16_simulation"
     }
   ],

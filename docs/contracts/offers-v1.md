@@ -20,44 +20,65 @@ causal mesuré : les hypothèses d'efficacité sont déclarées dans le catalogu
 `assess_source_support(source)` renvoie `{supported, source, reason}` sans lever d'erreur.
 Une offre hors périmètre est écartée avec `source_not_supported` ou `source_not_allowed`.
 
-La clé client est préfixée par la source (`<source>:<id>`, DAT-01). Aucune jointure
-ni agrégation monétaire entre sources n'est autorisée : `currency = "source"` et
-les montants restent dans l'unité de la source, sans conversion implicite.
+La clé client `customer_key` est préfixée par la source (`<source>:<id>`, DAT-01).
+Aucune jointure ni agrégation monétaire entre sources n'est autorisée :
+`currency = "source"` et les montants restent dans l'unité de la source, sans
+conversion implicite. Une entrée ne porte qu'une seule source.
 
 ## 2. Entrée JSON
 
-Schéma : `offers_input_v1`. Un jeu synthétique est fourni dans
+Schéma : `offers_input_v1`. L'entrée reprend **telles quelles** les sorties T11,
+T13 et T15, sans couche intermédiaire. Un jeu synthétique est fourni dans
 `models/offers/examples/sample_scores.json` avec `is_simulated = true`.
 
 | Champ | Type | Règle |
 |---|---|---|
 | `schema_version` | chaîne | `offers_input_v1` |
-| `as_of` | date ISO | date de référence des comparaisons |
+| `as_of` | date ISO | date de référence de la simulation (fraîcheur, délais) |
 | `is_simulated` | booléen | obligatoire pour distinguer démonstration et observation |
 | `provenance` | chaîne | origine des scores, jamais une donnée personnelle |
-| `customers[]` | liste | non vide |
+| `churn[]` | table | sortie churn T11, au moins une ligne |
+| `clv[]` | table | sortie CLV T13 |
+| `segments[]` | table | segments T15 `risk_value_v1` |
+| `customer_state[]` | table | état opérationnel du client (hors scores) |
 
-Chaque élément de `customers[]` :
+Chaque table est une liste d'objets JSON ou, en Python, un DataFrame (lu par
+exemple depuis le Parquet de sortie). Les colonnes ci-dessous sont obligatoires ;
+les autres colonnes des sorties sont ignorées.
 
-| Champ | Type | Règle |
-|---|---|---|
-| `customer_id` | chaîne | `<source>:<id>` obligatoire |
-| `source` | chaîne | `telco` ou `kkbox` pour les scénarios intégrés |
-| `active` | booléen | requis ; `null` écarte l'offre |
-| `churn_probability` | nombre `[0,1]` | score T11 ; absent ⇒ `missing_churn_score` |
-| `churn_model_version` | chaîne | version du modèle T11, obligatoire pour traçabilité |
-| `clv_amount` | nombre >= 0 | revenu CLV T13 ; absent ⇒ `missing_clv` |
-| `clv_model_version` | chaîne | version T13, obligatoire pour traçabilité |
-| `clv_currency`, `amount_unit` | chaîne | `source` uniquement |
-| `clv_horizon_months` | entier | horizon T13, ex. 12 |
-| `score_at` | date ISO | date des scores ; absente ⇒ `missing_score_date` |
-| `data_origin` | chaîne | `observed`, `replay` ou `simulated` quand connu |
-| `risk_segment`, `value_segment` | chaîne | segments T15 ; requis si l'offre les contraint |
-| `proposal_in_progress` | booléen | `true` bloque la proposition (RET-02) |
-| `last_action_at` | date ISO | utilisée pour le délai minimal depuis la dernière action |
+| Table | Colonnes lues |
+|---|---|
+| `churn` (T11) | `customer_key`, `prediction_at`, `probability`, `data_origin`, `eligibility_reason`, `model_version` |
+| `clv` (T13) | `customer_key`, `as_of`, `revenue_clv`, `amount_unit`, `data_origin`, `unavailable_reason`, `clv_version` |
+| `segments` (T15) | `customer_key`, `segment` ∈ `high_risk_high_value`, `high_risk_low_value`, `low_risk_high_value`, `low_risk_low_value`, `unscored` |
+| `customer_state` | `customer_key`, `active`, `proposal_in_progress` (RET-02), `last_action_at` |
 
-Une valeur manquante ou non calculable reste **nulle** et produit un motif : elle
-n'est jamais remplacée par zéro ni par une offre inventée.
+Une ligne est évaluée par clé de la table `churn` (comme T15). Les motifs de
+scores manquants reprennent T15 :
+
+| Situation | Motif |
+|---|---|
+| `probability` nulle ou `eligibility_reason` renseigné | `no_churn_score` |
+| client absent de `clv`, ou `revenue_clv` nulle sans motif | `no_clv` |
+| `unavailable_reason` renseigné (ex. `no_survival_model`) | `clv_unavailable:<unavailable_reason>` |
+
+Une valeur nulle (`probability`, `revenue_clv`) n'est **jamais remplacée par
+zéro** ni par une offre inventée : elle produit l'un de ces motifs. Un client
+absent de `customer_state` est écarté (`customer_inactive`,
+`missing_proposal_state`, `missing_last_action_date`).
+
+### Contrôles de croisement (T15 §5)
+
+L'entrée est **refusée** (`ValueError` ; le CLI écrit un rapport
+`status = refused` avec `refusal_reason`) si :
+
+- les clés de `churn`, `clv`, `segments` et `customer_state` n'ont pas toutes la
+  même source ;
+- les dates `prediction_at` (churn) diffèrent des dates `as_of` (CLV), ou l'une
+  d'elles manque ;
+- plusieurs `data_origin` sont mélangées (ex. `observed` et `synthetic`) ;
+- une clé est dupliquée dans une table ;
+- une colonne obligatoire manque ou la table `churn` est vide.
 
 ## 3. Catalogue versionné
 
@@ -70,14 +91,16 @@ Chaque offre porte : `id`, `label`, `version`, `valid_from`, `valid_until`,
 |---|---|---|
 | `churn_min` | `>=` | seuil minimal de risque |
 | `churn_max` | `<=` | seuil maximal de risque |
-| `clv_min` | `>=` | seuil minimal de valeur |
-| `risk_segments`, `value_segments` | appartenance | segments T15 autorisés |
+| `clv_min` | `>=` sur `revenue_clv` | seuil minimal de valeur, **par source** (`{"telco": …, "kkbox": …}`) dans l'unité de la source |
+| `segments` | appartenance | segments T15 `risk_value_v1` autorisés |
 | `active_required` | `active is True` | client actif obligatoire |
 | `exclude_in_progress` | `proposal_in_progress is not True` | pas de doublon actif |
 | `min_days_since_last_action` | `>=` | délai minimal depuis la dernière action |
 | `max_score_age_days` | `<=` | fraîcheur des scores |
 
 Les bornes sont **inclusives** : une valeur exactement égale au seuil est admise.
+`clv_min` doit couvrir chaque source de l'offre ; une valeur commune à plusieurs
+sources est refusée.
 Une offre expirée, non encore valide, hors périmètre ou non éligible est écartée
 avec un motif explicite.
 
@@ -87,41 +110,55 @@ mesuré. Le champ `assumption` est obligatoire et repris dans chaque sortie.
 ## 4. Motifs d'écart (vocabulaire stable)
 
 `offer_not_yet_valid`, `offer_expired`, `source_not_allowed`, `source_not_supported`,
-`unsupported_currency`, `missing_churn_score`, `missing_churn_model_version`,
-`missing_clv`, `missing_clv_model_version`, `missing_score_date`, `customer_inactive`,
+`unsupported_currency`, `no_churn_score`, `missing_model_version`, `no_clv`,
+`clv_unavailable:<motif>`, `missing_clv_version`, `customer_inactive`,
 `missing_proposal_state`, `proposal_in_progress`, `churn_below_min`, `churn_above_max`,
-`clv_below_min`, `missing_risk_segment`, `risk_segment_not_allowed`,
-`missing_value_segment`, `value_segment_not_allowed`, `score_in_future`,
+`clv_below_min`, `missing_segment`, `segment_not_allowed`, `score_in_future`,
 `stale_score`, `missing_last_action_date`, `last_action_in_future`, `recent_action`.
 
 Tous les motifs sont collectés, dans cet ordre, pour une offre donnée. La liste
-complète est exposée dans `rejected[].reasons`.
+complète est exposée dans `rejected[].reasons`. La fraîcheur compare
+`prediction_at` à `as_of` de la simulation.
+
+Une offre éligible non retenue parce que le client a déjà une offre dans le
+scénario est listée dans `not_selected[]` avec le motif `one_offer_per_customer`.
 
 ## 5. Classement (NBO-02)
 
 Règles : `models/offers/rules.json` (`rules_version = offers_rules_v1`).
 
 ```
-risk_n     = clip((churn_probability - risk_low) / (risk_high - risk_low), 0, 1)
-value_n    = clip((clv_amount - value_low) / (value_high - value_low), 0, 1)
-cost_n     = clip((cost - cost_low) / (cost_high - cost_low), 0, 1)
+risk_n     = clip((probability - risk_low) / (risk_high - risk_low), 0, 1)
+value_n    = clip((revenue_clv - value_low[source]) / (value_high[source] - value_low[source]), 0, 1)
+cost_n     = clip((cost - cost_low[source]) / (cost_high[source] - cost_low[source]), 0, 1)
 score      = round(w_risk * risk_n + w_value * value_n - w_cost * cost_n, digits)
 ```
 
-Défauts : `w_risk = 0.4`, `w_value = 0.4`, `w_cost = 0.2`, bornes
-`risk [0,1]`, `value [0,1000]`, `cost [0,50]`, `digits = 6`.
+Défauts : `w_risk = 0.4`, `w_value = 0.4`, `w_cost = 0.2`, `risk [0,1]`,
+`digits = 6`. `value_bounds` et `cost_bounds` sont définis **par source**, dans
+l'unité de la source : `value` telco `[0,1000]`, kkbox `[0,3000]` ; `cost` telco
+`[0,50]`, kkbox `[0,50]`. Une source sans bornes est refusée.
 
-Départage deterministe : `score décroissant`, puis `customer_id`, puis `offer_id`.
+Départage deterministe : `score décroissant`, puis `customer_key`, puis `offer_id`.
 La formule, ses poids et ses bornes sont versionnés ; le LLM ne peut pas les
 remplacer par une préférence non vérifiable. Aucun apprentissage d'effet causal
 n'est tenté sans campagne réelle et groupe de comparaison.
 
 ## 6. Scénarios de coûts et budgets
 
-Un scénario est `{name, budget_amount, source?, policy}`. `budget_amount = null`
-signifie « sans plafond » ; `0` signifie « aucune offre sélectionnée ». La seule
-politique v1 est `rank_greedy` : on parcourt le classement et on retient une offre
-si son coût tient dans le budget restant simulé.
+Un scénario est `{name, budget_amount, source, policy}`. **Un budget porte sur une
+seule source** : `source` est obligatoire et un scénario sans source est refusé
+(CLI : `nom:budget:source`). `budget_amount = null` signifie « sans plafond » ;
+`0` signifie « aucune offre sélectionnée ». La seule politique v1 est
+`rank_greedy` : on parcourt le classement et on retient, pour chaque client,
+**au plus une offre** : celle de meilleur rang qui tient dans le budget restant
+simulé. Les autres offres éligibles du client sont listées dans `not_selected[]`
+avec `one_offer_per_customer`.
+
+Aucun coût ni gain n'est additionné entre sources : chaque scénario ne contient
+que des clients de sa source, et les comparaisons ne rapprochent que des
+scénarios de la même source (`comparisons[].compared_to` = premier scénario de
+cette source).
 
 Invariants vérifiés par les tests :
 
@@ -150,12 +187,13 @@ Schéma : `offers_simulation_v1`. Champs racine :
 | `assumptions` | devises, absence de conversion, lift simulé, fraîcheur |
 | `commitment` | toujours zéro, étape `T16_simulation` |
 | `budget_engaged` | toujours `false` |
-| `scenarios[]` | résultats détaillés (sélection, écarts, coûts, gains) |
-| `comparisons[]` | écarts par rapport au scénario de référence |
+| `scenarios[]` | résultats détaillés par source (`selected`, `not_selected`, `rejected`, coûts, gains) |
+| `comparisons[]` | écarts par rapport au premier scénario de la même source |
 
-Chaque offre retenue conserve les scores utilisés, leurs versions, la date de
-score, la version de classement, le coût simulé, le gain hypothétique et son
-hypothèse. Exemple complet : `models/offers/examples/simulation_output_example.json`.
+Chaque offre retenue conserve les scores utilisés (`probability`,
+`model_version`, `prediction_at`, `revenue_clv`, `amount_unit`, `clv_version`,
+`as_of`, `segment`, `data_origin`), la version de classement, le coût simulé, le
+gain hypothétique (`revenue_clv × hypothetical_retention_lift`) et son hypothèse. Exemple complet : `models/offers/examples/simulation_output_example.json`.
 
 ## 8. Reproduire
 
@@ -164,12 +202,16 @@ Depuis la racine du dépôt :
 ```bash
 python -m models.offers.simulate \
   --input models/offers/examples/sample_scores.json \
-  --scenario reference:0 \
-  --scenario budget_25:25 \
-  --scenario budget_100:100 \
+  --scenario reference:0:telco \
+  --scenario budget_25:25:telco \
+  --scenario budget_100:100:telco \
   --output "$HOME/code/pfa-ci/data/offers/simulation.json"
 python -m pytest models/offers/test_offers.py -q
 ```
+
+Résultat observé sur le jeu synthétique (telco) : `reference` 0 offre, coût
+simulé 0 ; `budget_25` 5 offres, coût simulé 25.0 ; `budget_100` 6 offres, coût
+simulé 30.0 ; budget engagé 0.0 partout. Tests : **31 réussis**.
 
 Le rapport est refusé s'il pointe dans le dépôt. Les runs MLflow optionnels
 (`--log-mlflow`) utilisent une base SQLite locale hors dépôt ou
@@ -181,7 +223,9 @@ Le rapport est refusé s'il pointe dans le dépôt. Les runs MLflow optionnels
   paramètres métier validés ; ils doivent être confirmés par le groupe.
 - Le lift de rétention est une hypothèse : aucune performance commerciale n'est
   revendiquée avant campagne réelle et évaluation contrôlée.
-- `retention_credit_25` nécessite un segment de risque `high` ou `critical`
-  issu de T15 ; les autres sources que telco/kkbox restent hors périmètre.
+- `retention_credit_25` nécessite le segment T15 `high_risk_high_value` ; les
+  autres sources que telco/kkbox restent hors périmètre.
+- La sortie CLV Telco de T13 n'a pas de colonne `as_of` : il faut la renseigner
+  (date de calcul) pour qu'elle passe le contrôle `prediction_at = as_of`.
 - T21 devra conserver versions, motifs et hypothèses dans sa proposition ;
   T22 appliquera l'engagement budgétaire et le ticket unique.

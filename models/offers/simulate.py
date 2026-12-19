@@ -4,20 +4,22 @@ Exemple (depuis la racine du dépôt) ::
 
     python -m models.offers.simulate \\
       --input models/offers/examples/sample_scores.json \\
-      --scenario baseline:0 \\
-      --scenario budget_25:25 \\
+      --scenario reference:0:telco \\
+      --scenario budget_25:25:telco \\
       --output "$HOME/code/pfa-ci/data/offers/simulation.json"
 
-Aucun fichier n'est écrit dans le dépôt et aucun budget n'est engagé.
+Aucun fichier n'est écrit dans le dépôt et aucun budget n'est engagé. Une entrée
+refusée (contrôles T15 §5) produit un rapport ``status = refused`` avec son motif.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 from typing import Sequence
 
-from .engine import Scenario, build_report, to_json
+from .engine import SIMULATION_SCHEMA, Scenario, build_report, to_json
 from .rules import load_catalog, load_rules
 from .tracking import log_simulation
 
@@ -34,11 +36,14 @@ def ensure_outside_repo(path: str | Path) -> Path:
 
 
 def parse_scenario(text: str) -> Scenario:
-    """Analyse ``nom:budget[:source]`` où budget vaut un nombre ou ``none``."""
+    """Analyse ``nom:budget:source`` où budget vaut un nombre ou ``none``.
+
+    La source est obligatoire : un budget porte sur une seule source.
+    """
     parts = text.split(":")
-    if len(parts) not in (2, 3):
+    if len(parts) != 3 or not parts[2].strip():
         raise argparse.ArgumentTypeError(
-            "Format attendu: nom:budget[:source], ex. budget_25:25:telco"
+            "Format attendu: nom:budget:source (source obligatoire), ex. budget_25:25:telco"
         )
     name, raw_budget = parts[0].strip(), parts[1].strip()
     if not name:
@@ -52,19 +57,23 @@ def parse_scenario(text: str) -> Scenario:
             raise argparse.ArgumentTypeError(f"Budget invalide: {raw_budget!r}") from exc
         if budget < 0:
             raise argparse.ArgumentTypeError("Le budget ne peut pas être négatif")
-    source = parts[2].strip() if len(parts) == 3 else None
-    return Scenario(name=name, budget_amount=budget, source=source or None)
+    return Scenario(name=name, budget_amount=budget, source=parts[2].strip())
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Simulation T16 des offres et budgets")
-    parser.add_argument("--input", type=Path, default=DEFAULT_INPUT, help="Scores T11/T13 en JSON")
+    parser.add_argument(
+        "--input",
+        type=Path,
+        default=DEFAULT_INPUT,
+        help="Sorties T11 (churn), T13 (clv), T15 (segments) et état client, en JSON",
+    )
     parser.add_argument(
         "--scenario",
         type=parse_scenario,
         action="append",
         required=True,
-        help="Scénario nom:budget[:source], répétable",
+        help="Scénario nom:budget:source (source obligatoire), répétable",
     )
     parser.add_argument("--as-of", help="Date de référence ISO (défaut: champ as_of de l'entrée)")
     parser.add_argument("--rules", type=Path, help="Fichier de règles alternatif")
@@ -84,16 +93,28 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     catalog = load_catalog(args.catalog) if args.catalog else None
     rules = load_rules(args.rules) if args.rules else None
-    report = build_report(
-        payload,
-        args.scenario,
-        catalog=catalog,
-        rules=rules,
-        as_of=args.as_of,
-    )
-
     output = ensure_outside_repo(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        report = build_report(
+            payload,
+            args.scenario,
+            catalog=catalog,
+            rules=rules,
+            as_of=args.as_of,
+        )
+    except ValueError as exc:
+        refusal = {
+            "schema_version": SIMULATION_SCHEMA,
+            "status": "refused",
+            "refusal_reason": str(exc),
+            "budget_engaged": False,
+        }
+        output.write_text(to_json(refusal), encoding="utf-8")
+        print(f"Refus: {exc}", file=sys.stderr)
+        print(f"Rapport: {output}")
+        return 2
+
     output.write_text(to_json(report), encoding="utf-8")
 
     if args.log_mlflow:

@@ -19,6 +19,15 @@ CATALOG_SCHEMA_VERSION = "offers_catalog_v1"
 RULES_VERSION = "offers_rules_v1"
 CATALOG_VERSION = "offers_catalog_v1"
 
+#: Segments T15 ``risk_value_v1`` (``models/segmentation/registry.py``).
+RISK_VALUE_SEGMENTS = (
+    "high_risk_high_value",
+    "high_risk_low_value",
+    "low_risk_high_value",
+    "low_risk_low_value",
+    "unscored",
+)
+
 DEFAULT_RULES_PATH = Path(__file__).with_name("rules.json")
 DEFAULT_CATALOG_PATH = Path(__file__).with_name("catalog.json")
 
@@ -74,6 +83,26 @@ def _required_float(value: Any, field: str) -> float:
     return number
 
 
+def _pair(values: Any, field: str) -> tuple[float, float]:
+    if not isinstance(values, (list, tuple)) or len(values) != 2:
+        raise ValueError(f"{field} doit être une paire [minimum, maximum]")
+    low = _required_float(values[0], f"{field}[0]")
+    high = _required_float(values[1], f"{field}[1]")
+    if high < low:
+        raise ValueError(f"{field}: le maximum doit être >= au minimum")
+    return low, high
+
+
+def _per_source(value: Any, field: str) -> dict[str, Any]:
+    """Valeurs définies par source, dans l'unité de chaque source (jamais une valeur commune)."""
+    if not isinstance(value, Mapping) or not value:
+        raise ValueError(f"{field} doit être défini par source, ex. {{\"telco\": ..., \"kkbox\": ...}}")
+    parsed = {str(key).strip(): item for key, item in value.items()}
+    if any(not key for key in parsed):
+        raise ValueError(f"{field}: source vide")
+    return parsed
+
+
 def _tuple_str(value: Any, field: str) -> tuple[str, ...]:
     if value is None:
         return ()
@@ -93,9 +122,16 @@ class RankingRules:
 
     weights: Mapping[str, float]
     risk_bounds: tuple[float, float]
-    value_bounds: tuple[float, float]
-    cost_bounds: tuple[float, float]
+    value_bounds: Mapping[str, tuple[float, float]]
+    cost_bounds: Mapping[str, tuple[float, float]]
     round_digits: int = 6
+
+    def bounds_for(self, field: str, source: str) -> tuple[float, float]:
+        """Bornes ``value_bounds`` ou ``cost_bounds`` d'une source ; absence = refus explicite."""
+        per_source = getattr(self, field)
+        if source not in per_source:
+            raise ValueError(f"{field} non défini pour la source {source!r}")
+        return per_source[source]
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> "RankingRules":
@@ -109,24 +145,20 @@ class RankingRules:
         if sum(parsed_weights.values()) <= 0:
             raise ValueError("La somme des poids de classement doit être strictement positive")
 
-        def bounds(field: str) -> tuple[float, float]:
-            values = raw.get(field)
-            if not isinstance(values, (list, tuple)) or len(values) != 2:
-                raise ValueError(f"{field} doit être une paire [minimum, maximum]")
-            low = _required_float(values[0], f"{field}[0]")
-            high = _required_float(values[1], f"{field}[1]")
-            if high < low:
-                raise ValueError(f"{field}: le maximum doit être >= au minimum")
-            return low, high
+        def per_source_bounds(field: str) -> dict[str, tuple[float, float]]:
+            return {
+                source: _pair(values, f"{field}.{source}")
+                for source, values in _per_source(raw.get(field), field).items()
+            }
 
         round_digits = int(raw.get("round_digits", 6))
         if not 0 <= round_digits <= 12:
             raise ValueError("round_digits doit être compris entre 0 et 12")
         return cls(
             weights=parsed_weights,
-            risk_bounds=bounds("risk_bounds"),
-            value_bounds=bounds("value_bounds"),
-            cost_bounds=bounds("cost_bounds"),
+            risk_bounds=_pair(raw.get("risk_bounds"), "risk_bounds"),
+            value_bounds=per_source_bounds("value_bounds"),
+            cost_bounds=per_source_bounds("cost_bounds"),
             round_digits=round_digits,
         )
 
@@ -185,9 +217,8 @@ class Offer:
     assumption: str
     churn_min: float | None = None
     churn_max: float | None = None
-    clv_min: float | None = None
-    risk_segments: tuple[str, ...] = ()
-    value_segments: tuple[str, ...] = ()
+    clv_min: Mapping[str, float] | None = None
+    segments: tuple[str, ...] = ()
     active_required: bool = True
     exclude_in_progress: bool = True
     min_days_since_last_action: int | None = None
@@ -222,6 +253,21 @@ class Offer:
             raise ValueError("Une hypothèse d'efficacité simulée doit être déclarée")
 
         conditions = dict(raw.get("conditions", {}))
+        clv_min = None
+        if conditions.get("clv_min") is not None:
+            clv_min = {
+                source: _required_float(value, f"clv_min.{source}")
+                for source, value in _per_source(conditions["clv_min"], "clv_min").items()
+            }
+            missing = sorted(set(sources) - set(clv_min))
+            if missing:
+                raise ValueError(f"Offre {offer_id}: clv_min manquant pour les sources {missing}")
+        segments = _tuple_str(conditions.get("segments"), "segments")
+        unknown = sorted(set(segments) - set(RISK_VALUE_SEGMENTS))
+        if unknown:
+            raise ValueError(
+                f"Offre {offer_id}: segments inconnus {unknown} (attendus: segments T15 risk_value_v1)"
+            )
         min_days = conditions.get("min_days_since_last_action")
         max_age = conditions.get("max_score_age_days")
         return cls(
@@ -237,9 +283,8 @@ class Offer:
             assumption=assumption,
             churn_min=_optional_float(conditions.get("churn_min"), "churn_min"),
             churn_max=_optional_float(conditions.get("churn_max"), "churn_max"),
-            clv_min=_optional_float(conditions.get("clv_min"), "clv_min"),
-            risk_segments=_tuple_str(conditions.get("risk_segments"), "risk_segments"),
-            value_segments=_tuple_str(conditions.get("value_segments"), "value_segments"),
+            clv_min=clv_min,
+            segments=segments,
             active_required=bool(conditions.get("active_required", True)),
             exclude_in_progress=bool(conditions.get("exclude_in_progress", True)),
             min_days_since_last_action=None if min_days in (None, "") else int(min_days),
