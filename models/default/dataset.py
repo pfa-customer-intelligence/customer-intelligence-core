@@ -71,7 +71,9 @@ def verify_silver_file(path, expected):
 
 
 def _validate_statements(frame, *, check_duplicates=True):
-    frame = frame.copy()
+    # Copie superficielle : pandas 3 (copy-on-write) ne duplique que les colonnes
+    # réaffectées ci-dessous, pas les 192 colonnes du lot.
+    frame = frame.copy(deep=False)
     missing = set(STATEMENT_COLUMNS) - set(frame.columns)
     extra = set(frame.columns) - set(STATEMENT_COLUMNS)
     if missing or extra:
@@ -289,6 +291,12 @@ def extract_last_statements(statements_path, *, batch_size=100_000):
         mask = batch["S_2"].eq(wanted).to_numpy()
         selected = batch.loc[mask, ["customer_ID", "S_2", *FEATURES]].copy()
         if len(selected):
+            # Types finaux dès le lot : la mémoire cumulée reste en float32/string.
+            for name in FEATURES:
+                if name in _CATEGORICAL_SET:
+                    selected[name] = selected[name].astype("string")
+                else:
+                    selected[name] = selected[name].astype("float32")
             latest_parts.append(selected)
 
     if read_rows != total_rows:
