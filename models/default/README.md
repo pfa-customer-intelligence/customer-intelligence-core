@@ -103,7 +103,76 @@ de charger. `--report` réécrit le rapport agrégé versionné (sans identifian
 
 ## Recette
 
-> Section mise à jour après l'exécution complète sur les données Silver observées.
+Exécution réelle observée le 19/12/2026 (PowerShell, Python 3.14.0, MLflow 3.17.2),
+code exécuté à la révision `ff6eb5727d4e752cf4fe2252ef478264f83c8257` (les commits
+ultérieurs ne modifient que la documentation).
+
+### Jeu client (`dataset`)
+
+- Durée : 147 s ; `clients.parquet` : 343 908 180 octets, SHA-256
+  `351e9f512af067a9806d796da773a4bbbf75005465bc8d7bb1cd8d77998d5aef`.
+- 5 531 451 relevés lus en 56 lots ; 458 913 clients, 118 828 défauts,
+  prévalence 25,8934 % ; dates des derniers relevés du 2018-03-01 au 2018-03-31 ;
+  `n_statements` de 1 à 13.
+- Partitions : train 275 347 clients (71 296 défauts, 25,8931 %), validation
+  91 783 (23 766, 25,8937 %), test 91 783 (23 766, 25,8937 %).
+- `dataset_manifest.json` : SHA-256
+  `14a884a7f9dd9eb327841e9f15e85c8c46b3185fbd2b53fc83c5ed91102e5efd`.
+
+### Entraînement (`train`)
+
+- Durée : 530 s ; dossier `Documents\t14_amex\experience-01` hors dépôt.
+- MLflow SQLite : expérience `t14-amex-default`, run/modèle
+  `97d6ff57618440a98ed5f57606d7b2f5`, statut `FINISHED`, 55 métriques et
+  25 paramètres ; artefacts `model.ubj`, `xgboost_preprocessor.joblib`,
+  `reference_logistique.joblib`, `model_metadata.json`, `evaluation.json`,
+  `report.md` enregistrés.
+- XGBoost : `best_iteration = 299` sur 300 estimateurs configurés (arrêt anticipé
+  non déclenché), Booster tronqué à 300 arbres ; 228 colonnes transformées.
+- Seuil de décision validation figé : `0.3869072198867798` ; configuration
+  `amex_default_decision_v1`, empreinte
+  `ae70bd70115fc8f921609f349b03fd42f15504232c235dee6d37adc4abfe4218`.
+- Empreintes : `model.ubj`
+  `6c0ed536320513543ed9d926f965dc54f9f646eee648d33694109a08868f874f` ;
+  préprocesseur XGBoost
+  `1a6e6ab1d5426422c4823550e76e7a373bad28892f7dd16ab892a398e6ec63f4` ;
+  référence logistique
+  `435d1726db264a89134e3e4d85c3455aac399be72b904ce604918653dfa0f7cf`.
+- Rapport agrégé `reports/amex_default_v1.md` : SHA-256
+  `f06c6159639c06248f1cdbc5331368a0ff88eb6a568a29c2d0a26ae2cb658eb8`,
+  identique à `experience-01\report.md`.
+
+| Métrique | Validation référence | Validation XGBoost | Test référence | Test XGBoost |
+| :--- | ---: | ---: | ---: | ---: |
+| PR-AUC (average precision) | 0,883471 | 0,890606 | 0,887932 | 0,894839 |
+| ROC-AUC | 0,955572 | 0,958462 | 0,957750 | 0,960146 |
+| Précision | 0,754710 | 0,764355 | 0,759132 | 0,764972 |
+| Rappel | 0,866364 | 0,867079 | 0,866616 | 0,868552 |
+| F1 | 0,806692 | 0,812483 | 0,809321 | 0,813478 |
+| Balanced accuracy | 0,883988 | 0,886838 | 0,885269 | 0,887655 |
+| Brier | 0,073081 | 0,070583 | 0,071494 | 0,069349 |
+| Seuil figé | 0,346925 | 0,386907 | 0,346925 | 0,386907 |
+
+- Matrices de confusion test : référence `[[61482, 6535], [3170, 20596]]` ;
+  XGBoost `[[61675, 6342], [3124, 20642]]` (format `[[TN, FP], [FN, TP]]`).
+- SHAP TreeSHAP test XGBoost : 91 783 lignes, écart maximal de reconstruction de
+  la marge `9,059906e-06` (conforme, tolérance `1e-4`) ; principales contributions
+  absolues moyennes (log-odds) : `P_2` 1,17866, `B_1` 0,25323, `B_4` 0,19191.
+
+### Scoring test (`score`)
+
+- Durée : 208 s ; `scores_test.parquet` : 123 836 214 octets, SHA-256
+  `7b3fe92774fc36dcae055207c5a528e6c76199f3a33b360c8f30b6ee3245242e` ;
+  91 783 lignes éligibles, 0 inéligible, aucun doublon ni score nul, même ordre
+  de `customer_key` que la partition test.
+- 26 984 positifs prédits (`risk_class = 1`), 64 799 négatifs ; probabilité
+  moyenne 0,258806 (min 0,000317, max 0,999444) ; matrice recalculée depuis les
+  scores identique au rapport. Le rapport `scoring_report.json` (SHA-256
+  `7173e7a542f815528a9be610820ffa3269a2e1f221bf562e5a71c59dcd11f31c`)
+  retrouve les mêmes 15 variables SHAP ; l'écart numérique maximal avec le
+  rapport d'entraînement est `1,3e-05`, dû à l'agrégation float32 côté
+  `train.py` contre float64 côté `score.py`.
+- Les 13 tests synthétiques passent (`python -m unittest models.default.test_default`).
 
 ## Limites
 
