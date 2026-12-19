@@ -1,0 +1,30 @@
+import { Navigate, Route, Routes } from 'react-router-dom'
+import { useAuth } from './auth/AuthContext'
+import Layout from './components/Layout'
+import ProtectedRoute from './components/ProtectedRoute'
+import Dashboard from './pages/Dashboard'
+import Customers from './pages/Customers'
+import Admin from './pages/Admin'
+import AccessDenied from './pages/AccessDenied'
+import LoginError from './pages/LoginError'
+
+export default function App() {
+  const { status } = useAuth()
+
+  if (status === 'loading') {
+    return <div className="page-state">Chargement de la session Keycloak...</div>
+  }
+
+  return (
+    <Routes>
+      <Route path="/login-error" element={<LoginError />} />
+      <Route path="/forbidden" element={<AccessDenied />} />
+      <Route element={<ProtectedRoute><Layout /></ProtectedRoute>}>
+        <Route index element={<Dashboard />} />
+        <Route path="customers" element={<ProtectedRoute roles={['analyst', 'manager', 'admin']}><Customers /></ProtectedRoute>} />
+        <Route path="admin" element={<ProtectedRoute roles={['admin']}><Admin /></ProtectedRoute>} />
+      </Route>
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  )
+}
