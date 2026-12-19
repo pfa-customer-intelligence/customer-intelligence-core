@@ -21,3 +21,9 @@ target/
 dbt_packages/
 logs/
 .user.yml
+
+# application T17
+.env.*.local
+app/frontend/dist/
+.pytest_cache/
+.coverage

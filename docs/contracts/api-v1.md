@@ -1,0 +1,68 @@
+# Contrat API v1 (T17)
+
+Statut : **brouillon de socle** — fige les conventions communes pour les tâches T18–T24.
+
+## Base
+
+- Préfixe : `/api/v1`
+- Format : JSON UTF-8
+- Authentification : `Authorization: Bearer <JWT Keycloak>`
+- Le backend est la source d'autorité (rôles + périmètres). Le frontend ne suffit jamais.
+
+## Rôles métier
+
+| Rôle | Usage principal |
+|---|---|
+| `analyst` | Consultation, exploration, analyse, préparation de propositions |
+| `manager` | Priorisation, validation/refus, budget, pilotage |
+| `admin` | Configuration, exploitation, gestion des accès |
+
+`admin` hérite des accès des autres rôles dans le socle T17.
+
+## Périmètres (scopes)
+
+Claim token `scope` (liste ou chaîne espace-séparée) :
+- `source:telco`, `source:kkbox`, `source:amex`, `source:bank`
+- `*` (tous périmètres, usage admin/contrôlé)
+
+Convention : un identifiant client est préfixé par la source (`<source>:<id>`), conformément à DAT-01.
+
+## Erreurs
+
+Format commun :
+
+```json
+{
+  "error": {
+    "code": "missing_token",
+    "message": "Authentication required."
+  }
+}
+```
+
+Codes utilisés par le socle :
+- `missing_token` (401)
+- `invalid_token` / `token_expired` / `invalid_audience` / `invalid_issuer` (401)
+- `forbidden_role` / `forbidden_scope` (403)
+- `validation_error` (422)
+- `internal_error` (500)
+
+Les messages d'erreur ne doivent pas exposer de secrets, stack traces ni détails SQL.
+
+## Endpoints livrés (T17)
+
+| Méthode | Chemin | Auth | Rôle | Description |
+|---|---|---|---|---|
+| GET | `/health` | non | public | Santé du service |
+| GET | `/auth/me` | oui | tout rôle authentifié | Identité + rôles + scopes |
+| GET | `/customers` | oui | analyst/manager/admin | Point d'intégration T18 (filtre `source`, pagination) |
+| GET | `/customers/{customer_id}` | oui | analyst/manager/admin | Point d'intégration T18 (contrôle scope source) |
+| GET | `/admin/config` | oui | admin | Point d'intégration admin |
+
+## Conventions pour T18–T24
+
+- Pagination : `page` (>=1), `page_size` (1..200) ; réponse `{ items, meta }`.
+- Filtres explicites dans la query string ; pas de valeurs implicites.
+- Toute ressource métier inclut la source/périmètre pour contrôle backend.
+- Les actions sensibles (validation, ticket, export) devront être journalisées (audit) et idempotentes.
+- Les dates exposées : ISO 8601 UTC.
