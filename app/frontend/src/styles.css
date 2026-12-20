@@ -125,3 +125,37 @@ button, select { font: inherit; }
 .tech-code { overflow-wrap: normal; word-break: normal; hyphens: none; }
 .tech-code > span { white-space: nowrap; }
 .proposals-table th, .proposals-table td { padding: 12px 8px; }
+
+/* T20 : Copilot d'analyse. Identifiants tronqués avec info-bulle, SQL replié, jamais de débordement. */
+.copilot-page { min-width: 0; }
+.copilot-form { display: flex; flex-direction: column; gap: 10px; margin-bottom: 20px; }
+.copilot-form label { font-weight: 600; overflow-wrap: anywhere; }
+.copilot-form textarea { font: inherit; width: 100%; padding: 12px 14px; border: 1px solid #c8d7ce; border-radius: 10px; resize: vertical; }
+.copilot-form-footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.copilot-limits { margin: 0; }
+.copilot-question { overflow-wrap: anywhere; margin: 0 0 14px; }
+.copilot-section { margin-bottom: 20px; min-width: 0; }
+.copilot-context .wide { grid-column: 1 / -1; }
+.copilot-context .block { display: block; }
+.copilot-context > div { min-width: 0; }
+/* Lot publié : identifiant complet, renvoyé à la ligne dans sa colonne plutôt que tronqué. */
+.copilot-context .ident-clip { display: inline; max-width: none; white-space: normal; overflow-wrap: anywhere; }
+.inline-sql { display: inline-block; margin: 0 6px 6px 0; padding: 2px 6px; background: #f6f8f7; border: 1px solid var(--line); border-radius: 6px; font-size: .82rem; font-weight: 500; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
+.ident-clip { display: inline-block; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.copilot-table td { max-width: 340px; overflow-wrap: break-word; }
+.copilot-table th { white-space: nowrap; }
+.missing { color: var(--muted); font-style: italic; }
+.sql-block { margin-top: 14px; }
+.sql-block summary { cursor: pointer; color: var(--brand); font-weight: 600; }
+.sql-block pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 10px 0 0; }
+.copilot-chart { margin: 14px 0; }
+.copilot-chart figcaption { font-size: .85rem; color: var(--muted); margin-bottom: 6px; overflow-wrap: anywhere; }
+.copilot-chart svg { width: 100%; max-width: 720px; height: auto; display: block; }
+.chart-mark { fill: var(--brand); }
+.chart-line { fill: none; stroke: var(--brand); stroke-width: 2; }
+.chart-axis { stroke: var(--line); }
+.chart-label, .chart-value { font-size: 12px; fill: var(--muted); }
+.chart-value { fill: var(--ink); }
+.chart-warning { color: #79500b; font-weight: 600; }
+.alert.info { background: #eef4fb; color: #234b8c; border: 1px solid #d3e0f3; }
+.data-status.error { background: var(--danger-bg); color: var(--danger); }

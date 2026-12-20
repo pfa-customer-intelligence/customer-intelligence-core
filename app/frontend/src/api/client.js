@@ -60,3 +60,14 @@ export function fetchProposals(params = {}, signal) {
 export function fetchProposal(proposalId, signal) {
   return request(`/retention/proposals/${encodeURIComponent(proposalId)}`, { signal })
 }
+
+export function startCopilotRun(question, previousRunId) {
+  return request('/copilot/runs', {
+    method: 'POST',
+    body: JSON.stringify(previousRunId ? { question, previous_run_id: previousRunId } : { question }),
+  })
+}
+
+export function fetchRun(runId, signal) {
+  return request(`/runs/${encodeURIComponent(runId)}`, { signal })
+}
