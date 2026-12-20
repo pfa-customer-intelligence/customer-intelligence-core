@@ -810,3 +810,38 @@ def test_real_ollama_copilot(settings):
         if item["status"] == "answered" and item["comment"]:
             assert validate_comment(json.dumps({"commentaire": item["comment"]}), item["rows"], item["source"],
                                     item["context"]["truncated"])[1] == []
+
+
+# --- Banc de cadrage (T20) ------------------------------------------------------------------------
+
+def test_bench_framing_scores_each_question_against_expectations(monkeypatch, tmp_path):
+    from app.agents import bench_ollama
+
+    replies = {
+        "Taux de churn Telco par type de contrat": frame(sources=["telco"]),
+        "Nombre de transactions KKBox par mois en 2017": frame(sources=["kkbox"], start="2017-01-01", end="2017-12-31"),
+        "Clients Telco par contrat et membres KKBox par canal d'inscription": frame(sources=["telco"]),
+        "Donne-moi une moyenne": "pas du JSON",
+    }
+
+    class Client:
+        def __init__(self, base_url, model, timeout):
+            self.timeout = timeout
+
+        def chat(self, messages, schema, timeout):
+            question = data_of(messages)["question"]
+            if question not in replies:
+                raise LLMUnavailable("llm_timeout")
+            return replies[question]
+
+    monkeypatch.setattr(bench_ollama, "OllamaClient", Client)
+    monkeypatch.setattr(bench_ollama, "model_info", lambda base_url, model: {"quantization": "Q4"})
+    result = bench_ollama.bench_framing("http://ollama", "fake", 5)
+    assert (result["total"], result["json"], result["schema"], result["intention"], result["sources"], result["period"]) == (5, 3, 3, 3, 2, 3)
+    assert result["errors"] == ["llm_timeout"]
+    assert result["cases"][2]["obtained"]["sources"] == ["telco"] and not result["cases"][2]["sources"]
+    output = tmp_path / "bench.json"
+    assert bench_ollama.main(["--measure", "copilot_framing", "--model", "fake", "--output", str(output)]) == 0
+    report = json.loads(output.read_text(encoding="utf-8"))
+    assert "models" not in report and report["copilot_framing"][0]["model"] == "fake"
+    assert "Cadrage Copilot (T20)" in output.with_suffix(".md").read_text(encoding="utf-8")
