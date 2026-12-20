@@ -1,48 +1,42 @@
-"""Customer consultation routes (T17 shell).
+"""Consultation des clients des sources autorisées (T18)."""
 
-These routes demonstrate backend-enforced auth/role/scope controls.
-Real data access will be plugged in by T18+ using authorized Gold views.
-"""
-
-from fastapi import APIRouter, Depends, Query
-
-from app.core.security import UserContext, require_roles, require_scope, ROLE_ADMIN, ROLE_ANALYST, ROLE_MANAGER
-from app.schemas.common import MessageResponse
+from typing import Literal
+from fastapi import APIRouter, Depends, HTTPException, Query
+from app.core.security import UserContext, require_roles, ROLE_ADMIN, ROLE_ANALYST, ROLE_MANAGER
+from app.core.config import Settings
+from app.customer_read import customer_detail, list_customers as read_customers
+from app.gold import SOURCES, allowed_sources, get_gold_settings, read_gold
 
 router = APIRouter(prefix="/customers", tags=["customers"])
+Source = Literal["telco", "kkbox", "amex", "bank"]
+Origin = Literal["observed", "synthetic", "replayed"]
 
 
-@router.get("", response_model=MessageResponse)
+@router.get("")
 def list_customers(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=1_000_000),
     page_size: int = Query(25, ge=1, le=200),
-    source: str | None = Query(None, description="Data source filter (telco/kkbox/amex/bank)."),
+    source: Source | None = None,
+    q: str | None = Query(None, max_length=200),
+    origin: Origin | None = None,
     user: UserContext = Depends(require_roles(ROLE_ANALYST, ROLE_MANAGER, ROLE_ADMIN)),
-) -> MessageResponse:
-    # Scope is enforced per requested source when provided.
-    if source is not None:
-        require_scope(f"source:{source}")(user)
-    return MessageResponse(
-        message="Customer listing endpoint is ready. Data wiring is delivered by T18.",
-        context={
-            "page": page,
-            "page_size": page_size,
-            "source": source,
-            "requested_by": user.subject,
-        },
-    )
+    settings: Settings = Depends(get_gold_settings),
+):
+    sources = allowed_sources(user, source)
+    with read_gold(settings) as db:
+        return read_customers(db, sources, settings, search=q.strip() if q else None, origin=origin,
+                              page=page, page_size=page_size)
 
 
-@router.get("/{customer_id}", response_model=MessageResponse)
+@router.get("/{customer_id:path}")
 def get_customer(
     customer_id: str,
     user: UserContext = Depends(require_roles(ROLE_ANALYST, ROLE_MANAGER, ROLE_ADMIN)),
-) -> MessageResponse:
-    # Convention: customer_id starts with source prefix (e.g. telco:...).
-    source = customer_id.split(":", 1)[0] if ":" in customer_id else None
-    if source:
-        require_scope(f"source:{source}")(user)
-    return MessageResponse(
-        message="Customer detail endpoint is ready. Data wiring is delivered by T18.",
-        context={"customer_id": customer_id, "requested_by": user.subject},
-    )
+    settings: Settings = Depends(get_gold_settings),
+):
+    source, separator, identifier = customer_id.partition(":")
+    if source not in SOURCES or not separator or not identifier or len(customer_id) > 512:
+        raise HTTPException(422, detail={"code": "invalid_customer_key", "message": "Clé client préfixée requise."})
+    allowed_sources(user, source)
+    with read_gold(settings) as db:
+        return customer_detail(db, source, customer_id, settings)

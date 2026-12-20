@@ -57,6 +57,28 @@ button, select { font: inherit; }
 .filters { display: flex; gap: 16px; align-items: end; margin-bottom: 20px; flex-wrap: wrap; }
 .filters label { display: flex; flex-direction: column; gap: 8px; font-size: 0.9rem; font-weight: 500; }
 .filters select { min-width: 240px; padding: 12px 14px; border-radius: 10px; border: 1px solid #c8d7ce; background: white; color: var(--ink); }
+.filters input { font: inherit; min-width: 160px; padding: 12px 14px; border: 1px solid #c8d7ce; border-radius: 10px; }
+.filters select { min-width: 125px; }
+.table-wrap { overflow-x: auto; }
+.data-table { width: 100%; border-collapse: collapse; text-align: left; font-size: .9rem; }
+.data-table th, .data-table td { padding: 12px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.data-table th { color: var(--muted); white-space: nowrap; }
+.data-table td:first-child { overflow-wrap: anywhere; }
+.data-link { color: var(--brand); font-weight: 600; text-decoration: underline; text-underline-offset: .2em; }
+.panel-heading { display: flex; justify-content: space-between; align-items: start; gap: 12px; }
+.data-status { display: inline-block; font-size: .75rem; border-radius: 12px; padding: 4px 9px; white-space: nowrap; background: #eef2f0; color: var(--muted); }
+.data-status.available { background: var(--brand-2); color: var(--brand); }
+.data-status.stale { background: #fff1d5; color: #79500b; }
+.pagination { display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin-top: 20px; flex-wrap: wrap; }
+.btn-secondary:disabled { opacity: .5; cursor: default; }
+.detail-section { margin: 18px 0; }
+.detail-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(140px,1fr)); gap: 12px; margin: 12px 0; }
+.detail-grid dt { color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
+.detail-grid dd { margin: 4px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+.metric-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,260px),1fr)); gap: 12px; }
+.metric-box { border: 1px solid var(--line); padding: 16px; border-radius: 10px; min-width: 0; }
+.metric-box h3 { margin: 0; font-size: .95rem; }
+.metric-value { display: block; font-size: 1.55rem; margin: 12px 0 4px; }
 .btn-primary, .btn-secondary { padding: 12px 18px; border-radius: 10px; border: 1px solid transparent; cursor: pointer; font-weight: 600; }
 .btn-primary { background: var(--brand); color: white; }
 .btn-primary:hover { filter: brightness(0.96); }

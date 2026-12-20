@@ -30,13 +30,17 @@ export function fetchHealth() {
   return request('/health')
 }
 
-export function fetchCustomers(params = {}) {
+export function fetchCustomers(params = {}, signal) {
   const q = new URLSearchParams()
   Object.entries(params).forEach(([k, v]) => {
     if (v !== undefined && v !== null && v !== '') q.set(k, v)
   })
   const suffix = q.toString() ? `?${q.toString()}` : ''
-  return request(`/customers${suffix}`)
+  return request(`/customers${suffix}`, { signal })
+}
+
+export function fetchCustomer(customerId, signal) {
+  return request(`/customers/${encodeURIComponent(customerId)}`, { signal })
 }
 
 export function fetchAdminConfig() {

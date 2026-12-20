@@ -54,6 +54,6 @@ Résultat observé : **18 tests réussis** (`18 passed`).
 
 ## Limites
 
-- Les routes `/customers` sont des points d'intégration (T18 branchera les vues Gold autorisées).
+- Les routes `/customers` lisent les vues Gold autorisées. Voir [le contrat T18](../../docs/contracts/customers-v1.md) pour les réglages, les remises de scores et les tests.
 - La gestion fine des périmètres (par entité/portefeuille) sera étendue selon les contrats phase 4.
 - `AUTH_DISABLED=true` est réservé aux tests automatisés : l'application refuse de démarrer si `AUTH_DISABLED=true` et `ENVIRONMENT` est différent de `test`.
