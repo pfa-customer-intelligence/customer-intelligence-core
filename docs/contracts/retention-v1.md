@@ -245,7 +245,7 @@ Script : `app/agents/bench_ollama.py` (résultat écrit hors dépôt). Textes : 
 synthétique ; SQL (préparation T20) : 10 questions Gold simples, requête unique en lecture acceptée
 par `EXPLAIN` DuckDB sur un schéma Gold vide.
 
-Mesuré le 20/12/2026 (Ollama 0.40.19, température 0, schéma JSON imposé) :
+Mesuré le 20/12/2026 avec le prompt `retention_text_v2` (Ollama 0.40.19, température 0, schéma JSON imposé) :
 
 | Élément | Valeur |
 |---|---|
@@ -254,8 +254,8 @@ Mesuré le 20/12/2026 (Ollama 0.40.19, température 0, schéma JSON imposé) :
 
 | Modèle | Paramètres | Quantification | Licence | JSON valide | Schéma texte | Contrôles texte | SQL valide | Latence médiane |
 |---|---|---|---|---|---|---|---|---|
-| `qwen2.5:1.5b-instruct` | 1,5 B | Q4_K_M | Apache 2.0 | 6/6 | 6/6 | 6/6 | 10/10 | 2,3 s |
-| `qwen2.5:7b-instruct` | 7,6 B | Q4_K_M | Apache 2.0 | 6/6 | 6/6 | 6/6 | 9/10 | 5,5 s |
+| `qwen2.5:1.5b-instruct` | 1,5 B | Q4_K_M | Apache 2.0 | 6/6 | 6/6 | 6/6 | 10/10 | 2,2 s |
+| `qwen2.5:7b-instruct` | 7,6 B | Q4_K_M | Apache 2.0 | 6/6 | 6/6 | 6/6 | 9/10 | 5,2 s |
 
 **Modèle retenu par défaut : `qwen2.5:1.5b-instruct`** (règle du projet : `qwen2.5:7b-instruct` à
 partir de 16 Go de RAM, sinon le 1,5 B ; jamais le 3 B, dont la licence n'est pas Apache 2.0). Sur
