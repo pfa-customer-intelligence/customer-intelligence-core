@@ -46,6 +46,7 @@ Codes utilisés par le socle :
 - `auth_service_unavailable` (503, JWKS Keycloak injoignable)
 - `forbidden_role` / `forbidden_scope` (403)
 - `not_found` (404), `run_not_resumable` (409), `source_not_supported` (422), `app_unavailable` (503) — T21
+- `copilot_run_in_progress` (409), `invalid_question` (422) — T20
 - `validation_error` (422)
 - `internal_error` (500)
 
@@ -64,7 +65,8 @@ Les messages d'erreur ne doivent pas exposer de secrets, stack traces ni détail
 | POST | `/retention/runs/{id}/resume` | oui | analyst/manager, auteur | T21 : reprise d'un run en échec (ou interrompu au-delà de `AGENT_MAX_SECONDS`), sans doublon. |
 | GET | `/retention/proposals` | oui | analyst/manager/admin | T21 : propositions des sources autorisées, filtres source/statut, pagination. |
 | GET | `/retention/proposals/{id}` | oui | analyst/manager/admin | T21 : détail, versions, motifs, hypothèses, historique. |
-| GET | `/runs/{id}` | oui | auteur du run | T20/T21 : état d'une exécution d'agent ; 404 sinon. |
+| POST | `/copilot/runs` | oui | analyst/manager/admin + périmètre source | T20 : question d'analyse (ou précision via `previous_run_id`), exécution bornée en arrière-plan ; un run à la fois par utilisateur. |
+| GET | `/runs/{id}` | oui | auteur du run | T20/T21 : état d'une exécution d'agent ; 404 sinon (Copilot : toutes les sources du run dans le périmètre). |
 | GET | `/admin/config` | oui | admin | Point d'intégration admin |
 
 ## Conventions pour T18–T24
@@ -72,6 +74,8 @@ Les messages d'erreur ne doivent pas exposer de secrets, stack traces ni détail
 Contrat détaillé T18 : [Exploration et fiche client](customers-v1.md).
 
 Contrat détaillé T19 : [Dashboard et définitions des indicateurs](dashboard-v1.md).
+
+Contrat détaillé T20 : [Copilot d'analyse SQL contrôlé](copilot-v1.md).
 
 Contrat détaillé T21 : [Retention Agent et propositions persistées](retention-v1.md).
 

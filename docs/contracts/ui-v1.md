@@ -14,6 +14,7 @@ Statut : **brouillon de socle** — conventions pour brancher les modules T18–
 - Dashboard (tous rôles métier)
 - Clients (analyst/manager/admin) — T18
 - Propositions (analyst/manager/admin, consultation seule) — T21
+- Copilot (analyst/manager/admin) — T20
 - Administration (admin)
 
 ## Conventions
@@ -29,7 +30,7 @@ Statut : **brouillon de socle** — conventions pour brancher les modules T18–
 |---|---|
 | T18 | `/customers`, `/customers/:id` |
 | T19 | Dashboard indicateurs Gold |
-| T20 | Copilot |
+| T20 | `/copilot` — Copilot d'analyse (question, précision, une section par source, tableau, graphique, SQL validé) |
 | T21 | `/proposals`, `/proposals/:id` — propositions de rétention (lecture seule) |
 | T22 | Validation manager + CRM |
 | T23 | Campagnes |

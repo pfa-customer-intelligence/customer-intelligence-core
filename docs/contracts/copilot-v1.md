@@ -1,0 +1,205 @@
+# Contrat T20 — Copilot d'analyse SQL contrôlé v1
+
+Statut : **v1**, à valider par le groupe.
+Code : `app/agents/copilot/` (graphe, objets exposés, validation SQL, exécution bornée, prompts
+versionnés), `app/backend/app/api/routes/copilot.py` et `runs.py` (API), `infra/sql/copilot_reader.sql`
+(vues et rôle de lecture PostgreSQL), `app/frontend/src/pages/Copilot.jsx` (page `/copilot`).
+Dépendances : T17 (accès), T18/T19 (lecture Gold, publications, dictionnaire des indicateurs),
+T21 (`agents.runs`, client Ollama, neutralisation des données, format des nombres), importés tels quels.
+
+Le Copilot répond à une question d'analyse sur les données Gold publiées des sources autorisées
+(§9.2) : il cadre la question, écrit une requête SQL par source, la fait contrôler puis exécuter en
+lecture seule et bornée, et rend les résultats avec un tableau, un graphique et un commentaire
+vérifié. Il n'approuve aucune offre, ne crée ni ticket ni proposition et n'écrit rien dans Gold.
+Les sources ne sont **jamais jointes ni additionnées** : une section par source.
+
+## 1. Entrées
+
+`POST /api/v1/copilot/runs` `{question, previous_run_id?}` (aucun autre champ accepté).
+
+- `question` : 1 à `COPILOT_MAX_QUESTION_CHARS` caractères après suppression des espaces de bord,
+  sinon `422 invalid_question`.
+- `previous_run_id` : réponse à une demande de précision. Le run cité doit appartenir au même
+  utilisateur, être un run Copilot `succeeded` d'issue `clarification_needed` et rester dans son
+  périmètre ; sinon `404 not_found` (aucune fuite). La question analysée devient
+  « Question initiale : … / Précision apportée : … » (chaîne de 5 précisions au plus).
+- Les sources autorisées (`source:<x>` ou `*`) sont figées au lancement dans
+  `agents.copilot_requests.allowed_sources`.
+
+## 2. Graphe
+
+```
+cadrer → (refus | précision) ou, pour chaque source : préparer → générer SQL ⇄ valider → exécuter → répondre
+```
+
+| Nœud | Rôle |
+|---|---|
+| `cadrer` | demande d'action ou d'écriture (approuver, `DELETE`, `UPDATE … SET`…) → refus sans LLM ; sinon cadrage LLM (`Frame`) ; source citée ou retenue hors périmètre, ou `hors_perimetre` → refus ; aucune source citée et plusieurs devinées, ou `ambigu` → demande de précision ; une seule source autorisée → elle est retenue |
+| `preparer` | objets exposés de la source (lot publié), période appliquée aux objets datés |
+| `generer` | SQL écrit par le LLM pour **la seule source courante**, à partir de la partie de la question qui la concerne |
+| `valider` | contrôle `sqlglot` (§4) ; refus → nouvelle tentative avec le motif (et la colonne ou fonction fautive si c'est un identifiant simple) |
+| `executer` | requête enveloppée, transaction en lecture seule, délai, `LIMIT N+1`, plafond d'octets (§5) |
+| `repondre` | bloc de contexte, graphique, commentaire LLM vérifié (§6) |
+
+Sans checkpointer : un run interrompu n'est pas repris, la question se repose. `recursion_limit =
+AGENT_MAX_STEPS`. Cadrage : `Frame` pydantic `extra=forbid` (`intention` ∈ `analyse`,
+`hors_perimetre`, `ambigu` ; `sources` ; `periode_debut`/`periode_fin` ensemble ou absentes ;
+`question_precision` ≤ 300 caractères). Une question de précision du LLM qui cite une source hors
+périmètre est remplacée par un message fixe.
+
+Prompts versionnés : `prompts/copilot_frame_v1.md`, `copilot_sql_v1.md`, `copilot_answer_v1.md`.
+Données transmises dans le bloc `<<<DONNEES>>> … <<<FIN_DONNEES>>>` de T21, balises neutralisées
+dans les valeurs (AI-02).
+
+## 3. Objets exposés
+
+Une requête ne voit que des CTE nommées comme les tables Gold, construites par le backend : lot
+publié de la source, clients du registre de la source, colonnes autorisées (`exposure.py`). Clés
+toujours exposées : `customer_key`, `batch_id`.
+
+| Source | Objets (colonnes métier) | Colonne de date |
+|---|---|---|
+| telco | `gold_telco_customers` (contrat, ancienneté, charges, services, `senior_citizen`, `churn`…) | — (instantané) |
+| kkbox | `gold_kkbox_members` (`registered_via`, `registration_init_time`), `gold_kkbox_train` (`is_churn`), `gold_kkbox_transactions`, `gold_kkbox_user_logs` | `transaction_date`, `date` |
+| amex | `gold_amex_labels` (`target`), `gold_amex_statements` (`s_2`) | `s_2` |
+| bank | `gold_bank_customers` (clés seules), `gold_bank_transactions` | `transaction_date` |
+| toutes | `model_metrics` (sans `explanations`), `indicator_dictionary` (filtré sur la source) | — |
+
+Jamais exposées : Telco `age`, `gender`, `city`, `latitude`, `longitude`, `zip_code`, `population`,
+`married`, `partner`, `dependents`, `number_of_dependents`, `under_30` ; KKBox members `city`, `bd`,
+`gender` ; partout `_batch_pk`, `_row_number`, `_source` (et `_origin`). `model_metrics` et
+`indicator_dictionary` suivent les filtres de T19 (`model_selection`, lot publié et registre).
+
+AmEx : `target` = **défaut de paiement à 120 jours, jamais un churn** (note de section, contrôle du
+commentaire). Une valeur absente reste absente : jamais 0.
+
+## 4. Validation SQL
+
+`sqlglot` 30.41.0 (épinglé), lecture `postgres`, rendu `postgres` ou `duckdb`. Refus si : texte
+vide ou > 4000 caractères, plus d'une instruction, racine autre que `SELECT`/`UNION`/`INTERSECT`/
+`EXCEPT`, nœud hors liste blanche (structure et fonctions d'agrégat, de date, de texte, de fenêtre
+listées dans `sqlcheck.py` ; paramètres, verrous, `INTO`, fonctions de table interdits), conversion
+vers un type non listé, `COALESCE(x, 0)` (valeur absente remplacée par zéro), CTE qui masque un objet
+exposé, plus de 6 références de table, préfixe de schéma ou de catalogue, objet inconnu ou d'une
+autre source (`cross_source`), aucune lecture d'un objet exposé, colonne inconnue (une colonne
+qualifiée est contrôlée contre **son** objet ; les alias de colonnes sont acceptés).
+
+Le motif reste interne (journal, retour au LLM) : l'utilisateur ne voit qu'un message fixe. Les
+filtres `WHERE`/`HAVING` validés sont rendus dans le bloc de contexte.
+
+## 5. Exécution bornée
+
+- Requête finale : `WITH <objets exposés> SELECT * FROM (<requête validée>) AS copilot_result LIMIT N+1`.
+- DuckDB (dev/test) : connexion Gold en lecture seule, `BEGIN TRANSACTION`, interruption par minuterie
+  à `COPILOT_STATEMENT_TIMEOUT_SECONDS`.
+- PostgreSQL : `COPILOT_DATABASE_URL` (facultative, **différente** de `APP_DATABASE_URL`, sinon
+  erreur de configuration) ; transaction `READ ONLY`, `SET LOCAL statement_timeout`. Le rôle
+  `copilot_reader` (`infra/sql/copilot_reader.sql`, idempotent, `NOLOGIN`,
+  `default_transaction_read_only = on`) n'a que `USAGE` sur le schéma `copilot` et `SELECT` sur ses
+  vues (`security_barrier`, lot publié, registre, colonnes autorisées) ; un compte de connexion est
+  créé hors dépôt `IN ROLE copilot_reader`. Sans `COPILOT_DATABASE_URL`, lecture Gold habituelle
+  (T18/T19) avec les mêmes CTE.
+- Au plus `COPILOT_MAX_ROWS` lignes puis au plus `COPILOT_MAX_RESULT_BYTES` octets ; toute coupe
+  est déclarée (« tronqué : au moins N+1 lignes, total non calculé »). Aucun total n'est calculé sur
+  un résultat tronqué.
+- Erreurs : délai → `query_timeout` ; autre erreur → `sql_error` (aucun détail SQL renvoyé) ; Gold
+  injoignable → `gold_unavailable` ; aucun lot publié → `source_unavailable`.
+
+## 6. Réponse
+
+Une section par source : `source`, `source_label`, `status` (`answered`, `empty`, `error`), `code`,
+`message`, `sql` (requête validée), `columns`, `rows`, `context`, `chart`, `comment`,
+`comment_status`, `comment_message`.
+
+Bloc de contexte, **écrit par le code** : source, lot publié, date de publication, origine
+(« données simulées » / « données observées », badge « Simulé »), fraîcheur (`publication_status`
+de T19), population (« clients du registre … du lot publié … »), période (bornes appliquées aux
+objets datés, ou « instantané à la publication du AAAA-MM-JJ »), filtres de la requête, nombre de
+lignes et troncature, note de la source.
+
+Graphique, calculé depuis les lignes (première paire de colonnes adaptée) : barres (texte + nombre)
+ou courbe (date + nombre) ; les valeurs absentes ne sont pas tracées et sont comptées à part.
+
+Commentaire LLM (une à trois phrases), accepté seulement si : schéma strict, tout nombre présent dans les
+cellules (un pourcentage = ratio × 100 ; 120 accepté pour AmEx), aucun total sur un résultat tronqué,
+aucun churn AmEx, aucune décision ni approbation, aucune devise, aucune autre source citée. Sinon
+nouvelle tentative avec le motif, puis tableau seul et « Commentaire non vérifiable ». Les messages
+d'erreur sont fixes et sans chiffre.
+
+## 7. Tables et états
+
+Créées de façon idempotente par `appdb.ensure_schema` (`CREATE TABLE IF NOT EXISTS`, aucune table
+existante modifiée) :
+
+- `agents.copilot_requests` : `run_id` (clé), `question`, `previous_run_id`, `allowed_sources`, `created_at`.
+- `agents.copilot_active` : `user_sub` (clé), `run_id`, `created_at` — un run Copilot à la fois par
+  utilisateur (`409 copilot_run_in_progress`). Un verrou dont le run n'est plus `queued`/`running`, ou
+  plus vieux que `AGENT_MAX_SECONDS`, est repris : l'ancien run passe `failed` (`run_interrupted`).
+
+`agents.runs` (T21) : `kind = copilot`, `mode = real`, `source` = liste triée des sources séparées
+par des virgules (vide pour un refus), statuts `queued`, `running`, `succeeded`, `failed`.
+
+| Issue (`result.outcome`) | Statut | Contenu |
+|---|---|---|
+| `answered` | `succeeded` | `sources`, `sections`, `period` ; au moins une section `answered` |
+| `empty` | `succeeded` | sections `empty` |
+| `refused` | `succeeded` | `message` fixe, aucune source |
+| `clarification_needed` | `succeeded` | `clarification_question`, `sources` |
+| — | `failed` | `error_code`, `error_message` fixes ; sections en erreur conservées |
+
+## 8. Limites (AI-01)
+
+| Variable | Défaut (provisoire) | Effet |
+|---|---|---|
+| `COPILOT_MAX_ROWS` | 200 | lignes rendues par source (`LIMIT N+1`) |
+| `COPILOT_STATEMENT_TIMEOUT_SECONDS` | 10 | durée d'une requête → `query_timeout` |
+| `COPILOT_MAX_RESULT_BYTES` | 200000 | taille du résultat d'une source |
+| `COPILOT_MAX_QUESTION_CHARS` | 1000 | taille de la question |
+| `COPILOT_DATABASE_URL` | vide | connexion PostgreSQL du rôle de lecture |
+| `AGENT_MAX_STEPS`, `AGENT_MAX_SECONDS`, `AGENT_MAX_LLM_ATTEMPTS`, `AGENT_MAX_CONTEXT_CHARS`, `OLLAMA_*` | T21 | étapes, durée, tentatives par appel, contexte, LLM local |
+
+Les limites appliquées sont enregistrées avec le run (`limits`). Un dépassement arrête le run dans un
+état compréhensible (`step_limit`, `time_limit`, `context_limit`) ; un commentaire trop long pour le
+contexte laisse le tableau seul.
+
+## 9. Droits et API
+
+| Méthode | Chemin | Rôle | Effet |
+|---|---|---|---|
+| POST | `/copilot/runs` | `analyst`, `manager`, `admin` avec au moins un périmètre source | 202 `{run_id, status: queued}`, exécution en arrière-plan ; 403 `forbidden_role`/`forbidden_scope`, 404, 409 `copilot_run_in_progress`, 422 `invalid_question`, 503 `app_unavailable` |
+| GET | `/runs/{id}` | auteur du run, **toutes** ses sources dans le périmètre courant | état, limites, résultat, `question`, `previous_run_id` ; sinon 404 `not_found` |
+
+## 10. Banc Ollama (cadrage)
+
+`python -m app.agents.bench_ollama --measure copilot_framing --model qwen2.5:1.5b-instruct --output
+~/code/pfa-ci/data/agents/bench_ollama_t20.json` : 5 questions (une source, une période, deux sources,
+ambiguë, hors périmètre), mesures historiques T21 inchangées (`--measure t21`, défaut).
+
+Mesuré le 20/12/2026 (WSL2, 16 cœurs, 7,6 Go de RAM, sans GPU), `qwen2.5:1.5b-instruct` : JSON
+valide 5/5, schéma 5/5, intention 4/5, sources 4/5, période 5/5, latence médiane 2,5 s. Écart : la
+question ambiguë est cadrée « analyse » sur les quatre sources ; le graphe la transforme en demande de
+précision (aucune source citée, plusieurs devinées).
+
+## 11. Known limits
+
+- Qualité SQL du modèle 1,5 B (7 Go de RAM, sans GPU) : une partie des questions finit en
+  `sql_rejected` après les tentatives, ou en `sql_error` (moyenne d'une date, par exemple) ; le
+  modèle ajoute parfois un filtre ou une période non demandés, visibles dans « Filtres de la requête ».
+  `qwen2.5:7b-instruct` est conseillé à partir de 16 Go.
+- Le contrôle du commentaire est numérique et lexical : un commentaire dont les nombres viennent des
+  cellules peut contenir une interprétation fausse (« majorité », tendance) ; il reste marqué comme
+  commentaire, sous le tableau et le contexte produits par le code.
+- Le découpage de la question par source est lexical (propositions séparées par « , », « ; », « et »,
+  « puis ») : une proposition qui ne cite aucune source est envoyée à chaque branche.
+- Aucune reprise d'un run interrompu : la question se repose (verrou repris après `AGENT_MAX_SECONDS`).
+- Limites provisoires (§8), à valider par le groupe.
+- AmEx : seule la date `s_2` des relevés est exposée ; les variables anonymisées ne le sont pas.
+- `CREATE OR REPLACE VIEW` ne peut pas retirer une colonne d'une vue : retirer une colonne exposée
+  demande un `DROP VIEW` manuel avant de rejouer le script.
+- `COPILOT_DATABASE_URL` est comparée à `APP_DATABASE_URL`, pas à l'URL Gold ; l'isolation repose sur
+  les droits du rôle. Le script retire les droits du seul `copilot_reader` : les droits déjà accordés à
+  `PUBLIC` sur d'autres schémas relèvent de l'administration de la base.
+- Le graphique ne trace que la première paire de colonnes adaptée (30 barres au plus) ; un identifiant
+  numérique (`registered_via`) n'est pas tracé en barres.
+- Sur un résultat tronqué de 200 lignes, le commentaire dépasse souvent `AGENT_MAX_CONTEXT_CHARS` :
+  le tableau est affiché seul.
