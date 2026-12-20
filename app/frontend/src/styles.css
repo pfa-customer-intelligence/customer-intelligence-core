@@ -69,6 +69,14 @@ button, select { font: inherit; }
 .data-status { display: inline-block; font-size: .75rem; border-radius: 12px; padding: 4px 9px; white-space: nowrap; background: #eef2f0; color: var(--muted); }
 .data-status.available { background: var(--brand-2); color: var(--brand); }
 .data-status.stale { background: #fff1d5; color: #79500b; }
+.data-status.proposal-en_attente { background: #e3ecfb; color: #234b8c; }
+.data-status.proposal-preparee { background: #fff1d5; color: #79500b; }
+.data-status.simulated { background: #f1e6fb; color: #5b2a86; font-weight: 600; }
+.badge-row { display: inline-flex; gap: 8px; align-items: center; }
+.cell-note { display: block; color: var(--muted); font-size: .78rem; margin-top: 4px; }
+.alert.warning { background: #fff7e6; color: #79500b; border: 1px solid #f3dfb4; }
+.sub-heading { font-size: .9rem; color: var(--muted); margin: 14px 0 6px; }
+.quote { margin: 0; padding: 12px 16px; border-left: 3px solid var(--brand); background: #f6f8f7; border-radius: 6px; line-height: 1.6; }
 .pagination { display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin-top: 20px; flex-wrap: wrap; }
 .btn-secondary:disabled { opacity: .5; cursor: default; }
 .detail-section { margin: 18px 0; }
