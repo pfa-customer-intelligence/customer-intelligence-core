@@ -255,7 +255,7 @@ def test_t18_ollama_down_then_resume_same_proposals(settings):
     ids = [row["proposal_id"] for row in rows]
     with connect_app(settings) as db:
         run = store.get_run(db, failed["run_id"])
-    assert run["error_message"] and "llm" not in (run["error_message"] or "").split()
+    assert run["error_message"] == runner.ERRORS["llm_unavailable"]
     resumed = runner.execute(settings, failed["run_id"], resume=True, llm=ScriptedLLM())
     assert resumed["status"] == "succeeded" and sorted(resumed["en_attente"]) == sorted(ids)
     rows = proposals(settings)
@@ -263,6 +263,25 @@ def test_t18_ollama_down_then_resume_same_proposals(settings):
     with connect_app(settings) as db:
         assert store.get_run(db, failed["run_id"])["executions"] == 2
     assert runner.execute(settings, failed["run_id"], resume=True, llm=ScriptedLLM())["claimed"] is False
+
+
+def test_concurrent_resume_claims_run_once(settings):
+    with connect_app(settings) as db:
+        run_id = store.create_run(db, kind="retention", user_sub="cli", source="telco", mode="demo", limits={})
+        store.finish_run(db, run_id, "failed", {}, "llm_unavailable", "x")
+    claims, barrier = [], threading.Barrier(4)
+
+    def claim():
+        with connect_app(settings) as db:
+            barrier.wait()
+            claims.append(store.claim_run(db, run_id, ("failed",)))
+
+    threads = [threading.Thread(target=claim) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert sorted(claims) == [False, False, False, True]
 
 
 def test_t18_unexpected_crash_keeps_prepared_and_resume_is_idempotent(settings):

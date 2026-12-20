@@ -41,13 +41,15 @@ def get_run(db: AppDatabase, run_id: str) -> dict[str, Any] | None:
 def claim_run(db: AppDatabase, run_id: str, allowed: tuple[str, ...]) -> bool:
     """Passe le run à ``running`` s'il est dans un état autorisé ; faux si un autre traitement l'a pris."""
     placeholders = ",".join("?" for _ in allowed)
-    with db.transaction():
-        row = db.one(f"SELECT status FROM agents.runs WHERE run_id=? AND status IN ({placeholders})", (run_id, *allowed))
-        if not row:
-            return False
-        db.execute("""UPDATE agents.runs SET status='running', started_at=?, finished_at=NULL, error_code=NULL,
-            error_message=NULL, executions=executions+1 WHERE run_id=?""", (now(), run_id))
-    return True
+    # Mise à jour conditionnelle atomique : deux reprises simultanées ne peuvent pas toutes deux réussir.
+    try:
+        with db.transaction():
+            claimed = db.rows(f"""UPDATE agents.runs SET status='running', started_at=?, finished_at=NULL, error_code=NULL,
+                error_message=NULL, executions=executions+1 WHERE run_id=? AND status IN ({placeholders}) RETURNING run_id""",
+                              (now(), run_id, *allowed))
+    except CONFLICT_ERRORS:
+        return False
+    return bool(claimed)
 
 
 def finish_run(db: AppDatabase, run_id: str, status: str, result: dict[str, Any], error_code: str | None = None,
@@ -139,8 +141,8 @@ def _update(db: AppDatabase, proposal_id: str, assignments: str, params: tuple, 
         if not row:
             return None
         version = row["proposal_version"] + 1
-        db.execute(f"UPDATE retention.proposals SET {assignments}, proposal_version=?, updated_at=? WHERE proposal_id=?",
-                   (*params, version, now(), proposal_id))
+        db.execute(f"""UPDATE retention.proposals SET {assignments}, proposal_version=?, updated_at=?
+            WHERE proposal_id=? AND proposal_version=?""", (*params, version, now(), proposal_id, version - 1))
         add_event(db, proposal_id, version, event_type, run_id, detail)
     return version
 
