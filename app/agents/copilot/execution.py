@@ -51,6 +51,10 @@ def connect_copilot(settings: Settings):
     """Compte ``copilot_reader`` (vues ``copilot.*``) si configuré, sinon la connexion Gold en lecture seule."""
     if not settings.copilot_database_url:
         with connect_gold(settings) as db:
+            if not db.postgres:
+                # Défense en profondeur : aucun fichier ni URL lisible depuis le SQL, réglage verrouillé.
+                db.connection.execute("SET enable_external_access = false")
+                db.connection.execute("SET lock_configuration = true")
             yield db
         return
     with psycopg.connect(settings.copilot_database_url, row_factory=dict_row, connect_timeout=5) as connection:
@@ -146,10 +150,25 @@ def run_query(settings: Settings, checked: CheckedSql, exposure: Exposure, perio
     return cap(columns, raw_rows, settings)
 
 
+def unique_columns(columns: list[str]) -> list[str]:
+    """Noms de colonnes uniques (PostgreSQL garde les doublons, DuckDB les renomme) : ``x``, ``x_2``, ``x_3``…"""
+    seen: set[str] = set()
+    result = []
+    for column in columns:
+        name, index = column, 1
+        while name in seen:
+            index += 1
+            name = f"{column}_{index}"
+        seen.add(name)
+        result.append(name)
+    return result
+
+
 def cap(columns: list[str], raw_rows: list[tuple], settings: Settings) -> QueryResult:
     """Garde au plus N lignes et au plus ``COPILOT_MAX_RESULT_BYTES`` ; toute coupe est déclarée."""
     limit = settings.copilot_max_rows
     truncation = None
+    columns = unique_columns(columns)
     if len(raw_rows) > limit:
         truncation = {"reason": "rows", "shown": limit, "at_least": limit + 1}
         raw_rows = raw_rows[:limit]

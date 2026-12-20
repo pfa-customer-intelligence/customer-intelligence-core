@@ -79,8 +79,9 @@ commentaire). Une valeur absente reste absente : jamais 0.
 vide ou > 4000 caractères, plus d'une instruction, racine autre que `SELECT`/`UNION`/`INTERSECT`/
 `EXCEPT`, nœud hors liste blanche (structure et fonctions d'agrégat, de date, de texte, de fenêtre
 listées dans `sqlcheck.py` ; paramètres, verrous, `INTO`, fonctions de table interdits), conversion
-vers un type non listé, `COALESCE(x, 0)` (valeur absente remplacée par zéro), CTE qui masque un objet
-exposé, plus de 6 références de table, préfixe de schéma ou de catalogue, objet inconnu ou d'une
+vers un type non listé, valeur absente remplacée par zéro (`COALESCE(x, 0)`, `-0`, `'0'`, `1 - 1`,
+`CASE WHEN x IS NULL THEN 0`), `WITH` ailleurs qu'en tête ou récursif, référence à une CTE hors de
+sa portée (une CTE ne voit que les précédentes), CTE qui masque un objet exposé, plus de 6 références de table, préfixe de schéma ou de catalogue, objet inconnu ou d'une
 autre source (`cross_source`), aucune lecture d'un objet exposé, colonne inconnue (une colonne
 qualifiée est contrôlée contre **son** objet ; les alias de colonnes sont acceptés).
 
@@ -90,14 +91,17 @@ filtres `WHERE`/`HAVING` validés sont rendus dans le bloc de contexte.
 ## 5. Exécution bornée
 
 - Requête finale : `WITH <objets exposés> SELECT * FROM (<requête validée>) AS copilot_result LIMIT N+1`.
-- DuckDB (dev/test) : connexion Gold en lecture seule, `BEGIN TRANSACTION`, interruption par minuterie
+- DuckDB (dev/test) : connexion Gold en lecture seule, `BEGIN TRANSACTION`, accès aux fichiers et
+  URL coupé (`enable_external_access = false`, configuration verrouillée), interruption par minuterie
   à `COPILOT_STATEMENT_TIMEOUT_SECONDS`.
 - PostgreSQL : `COPILOT_DATABASE_URL` (facultative, **différente** de `APP_DATABASE_URL`, sinon
   erreur de configuration) ; transaction `READ ONLY`, `SET LOCAL statement_timeout`. Le rôle
   `copilot_reader` (`infra/sql/copilot_reader.sql`, idempotent, `NOLOGIN`,
   `default_transaction_read_only = on`) n'a que `USAGE` sur le schéma `copilot` et `SELECT` sur ses
   vues (`security_barrier`, lot publié, registre, colonnes autorisées) ; un compte de connexion est
-  créé hors dépôt `IN ROLE copilot_reader`. Sans `COPILOT_DATABASE_URL`, lecture Gold habituelle
+  créé hors dépôt `IN ROLE copilot_reader`. Il hérite des droits mais pas des réglages du rôle :
+  `ALTER ROLE <compte> SET default_transaction_read_only = on` est à appliquer aussi (le backend ouvre
+  de toute façon une transaction `READ ONLY`). Sans `COPILOT_DATABASE_URL`, lecture Gold habituelle
   (T18/T19) avec les mêmes CTE.
 - Au plus `COPILOT_MAX_ROWS` lignes puis au plus `COPILOT_MAX_RESULT_BYTES` octets ; toute coupe
   est déclarée (« tronqué : au moins N+1 lignes, total non calculé »). Aucun total n'est calculé sur
@@ -199,6 +203,7 @@ précision (aucune source citée, plusieurs devinées).
 - `COPILOT_DATABASE_URL` est comparée à `APP_DATABASE_URL`, pas à l'URL Gold ; l'isolation repose sur
   les droits du rôle. Le script retire les droits du seul `copilot_reader` : les droits déjà accordés à
   `PUBLIC` sur d'autres schémas relèvent de l'administration de la base.
+- Des colonnes de résultat de même nom sont renommées `x`, `x_2`… avant affichage.
 - Le graphique ne trace que la première paire de colonnes adaptée (30 barres au plus) ; un identifiant
   numérique (`registered_via`) n'est pas tracé en barres.
 - Sur un résultat tronqué de 200 lignes, le commentaire dépasse souvent `AGENT_MAX_CONTEXT_CHARS` :

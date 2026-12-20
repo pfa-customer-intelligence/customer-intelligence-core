@@ -132,6 +132,7 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'copilot_reader') THEN
         -- Rôle sans connexion : le compte de COPILOT_DATABASE_URL est créé hors dépôt, par exemple
         -- CREATE ROLE copilot_app LOGIN PASSWORD '<secret>' IN ROLE copilot_reader;
+        -- ALTER ROLE copilot_app SET default_transaction_read_only = on;  (réglage non hérité du rôle)
         CREATE ROLE copilot_reader NOLOGIN;
     END IF;
 END

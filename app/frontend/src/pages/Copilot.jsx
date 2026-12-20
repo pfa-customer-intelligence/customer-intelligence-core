@@ -6,6 +6,7 @@ import { Code, SimulatedBadge } from '../components/ProposalDisplay'
 
 const FINAL = ['succeeded', 'failed']
 const POLL_MS = 1500
+const POLL_RETRIES = 3
 const DEFAULT_LIMITS = { copilot_max_rows: 200, copilot_statement_timeout_seconds: 10, copilot_max_question_chars: 1000 }
 const CHART_POINTS = 30
 const number = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 })
@@ -157,18 +158,33 @@ export default function Copilot() {
   const [error, setError] = useState(null)
   const [submitting, setSubmitting] = useState(false)
   const timer = useRef(null)
+  const controller = useRef(null)
   const running = submitting || (run && !FINAL.includes(run.status))
 
-  useEffect(() => () => clearTimeout(timer.current), [])
+  // Démontage : plus aucune requête en vol ni relance programmée.
+  useEffect(() => () => { clearTimeout(timer.current); controller.current?.abort() }, [])
 
-  function poll(runId) {
+  function poll(runId, failures = 0) {
     clearTimeout(timer.current)
-    fetchRun(runId)
+    controller.current?.abort()
+    const current = new AbortController()
+    controller.current = current
+    fetchRun(runId, current.signal)
       .then(data => {
+        if (current.signal.aborted) return
         setRun(data)
         if (!FINAL.includes(data.status)) timer.current = setTimeout(() => poll(runId), POLL_MS)
       })
-      .catch(err => setError(err.status === 404 ? 'Analyse introuvable ou hors de votre périmètre.' : (err.message || 'Suivi de l’analyse impossible.')))
+      .catch(err => {
+        if (current.signal.aborted) return
+        // Erreur passagère : quelques relances espacées ; sinon suivi abandonné et formulaire rendu.
+        if (err.status !== 404 && failures < POLL_RETRIES) {
+          timer.current = setTimeout(() => poll(runId, failures + 1), POLL_MS * 2 ** (failures + 1))
+          return
+        }
+        setRun(null)
+        setError(err.status === 404 ? 'Analyse introuvable ou hors de votre périmètre.' : 'Suivi de l’analyse impossible : rechargez la page ou reposez la question.')
+      })
   }
 
   async function launch(text, previousRunId) {

@@ -25,7 +25,7 @@ MENTIONS = {
     "telco": re.compile(r"\btelco\b|telecom|gold_telco"),
     "kkbox": re.compile(r"kkbox"),
     "amex": re.compile(r"\bamex\b|american express|gold_amex"),
-    "bank": re.compile(r"\bbank\b|\bbanque|bancaire|\bttrs\b|gold_bank"),
+    "bank": re.compile(r"\bbank\b(?!\s+withdrawal)|\bbanque|bancaire|\bttrs\b|gold_bank"),
 }
 # Demandes d'action ou d'écriture : hors du périmètre d'analyse quel que soit le cadrage du LLM.
 ACTIONS = re.compile(r"approuv|\b(delete\s+from|insert\s+into|drop\s+(table|schema|view)|truncate|alter\s+table|update\s+\w+\s+set)\b")

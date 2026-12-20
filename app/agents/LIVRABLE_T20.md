@@ -43,7 +43,8 @@ curl localhost:8000/api/v1/runs/<run_id> -H "Authorization: Bearer $TOKEN"
 
 # PostgreSQL : vues et rôle de lecture, puis un compte de connexion créé hors dépôt
 psql "$GOLD_ADMIN_URL" -f ../../infra/sql/copilot_reader.sql
-# CREATE ROLE <compte> LOGIN PASSWORD '…' IN ROLE copilot_reader;  puis COPILOT_DATABASE_URL=postgresql://<compte>@…
+# CREATE ROLE <compte> LOGIN PASSWORD '…' IN ROLE copilot_reader;
+# ALTER ROLE <compte> SET default_transaction_read_only = on;   puis COPILOT_DATABASE_URL=postgresql://<compte>@…
 
 # Banc de cadrage (résultat hors dépôt)
 python -m app.agents.bench_ollama --measure copilot_framing --model qwen2.5:1.5b-instruct \

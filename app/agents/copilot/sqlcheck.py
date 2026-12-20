@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 import sqlglot
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
+from sqlglot.optimizer.simplify import simplify
 
 from app.agents.copilot.exposure import Exposure, all_object_names
 
@@ -32,7 +33,7 @@ STRUCTURE = (
 )
 FUNCTIONS = (
     exp.Count, exp.Sum, exp.Avg, exp.Min, exp.Max, exp.Stddev, exp.StddevPop, exp.StddevSamp, exp.Variance,
-    exp.VariancePop, exp.Median, exp.PercentileCont, exp.PercentileDisc, exp.CountIf, exp.GroupConcat,
+    exp.VariancePop, exp.Median, exp.PercentileCont, exp.PercentileDisc, exp.CountIf,
     exp.DateTrunc, exp.TimestampTrunc, exp.Extract, exp.Cast, exp.TryCast, exp.Coalesce, exp.Round, exp.Case,
     exp.If, exp.Nullif, exp.Greatest, exp.Least, exp.Abs, exp.Floor, exp.Ceil, exp.Lower, exp.Upper, exp.Length,
     exp.Trim, exp.Substring, exp.Concat, exp.TimeToStr, exp.CurrentDate,
@@ -86,16 +87,63 @@ def _check_nodes(tree: exp.Expression) -> None:
             raise SqlRejected("construct_not_allowed")
         if isinstance(node, exp.DataType) and node.this not in CAST_TYPES:
             raise SqlRejected("type_not_allowed")
-        if isinstance(node, exp.Coalesce) and any(
-                isinstance(argument, exp.Literal) and not argument.is_string and float(argument.this) == 0
-                for argument in node.expressions):
+        if _replaces_missing_by_zero(node):
             # Une valeur absente n'est jamais remplacée par zéro.
             raise SqlRejected("missing_as_zero")
 
 
+def _is_zero(node: exp.Expression | None) -> bool:
+    """Constante nulle, après simplification : 0, -0, '0', 0.0, (1 - 1)…"""
+    if node is None:
+        return False
+    folded = simplify(node.copy())
+    while isinstance(folded, (exp.Paren, exp.Neg)):
+        folded = folded.this
+    if isinstance(folded, exp.Cast):
+        return _is_zero(folded.this)
+    if not isinstance(folded, exp.Literal):
+        return False
+    try:
+        return float(folded.this) == 0
+    except ValueError:
+        return False
+
+
+def _replaces_missing_by_zero(node: exp.Expression) -> bool:
+    """``COALESCE(x, 0)`` sous toutes ses écritures, ou ``CASE WHEN x IS NULL THEN 0``."""
+    if isinstance(node, exp.Coalesce):
+        return any(_is_zero(argument) for argument in node.expressions)
+    if isinstance(node, exp.Case):
+        return any(isinstance(branch.this, exp.Is) and isinstance(branch.this.expression, exp.Null) and _is_zero(branch.args.get("true"))
+                   for branch in node.args.get("ifs") or [])
+    if isinstance(node, exp.If):
+        return isinstance(node.this, exp.Is) and isinstance(node.this.expression, exp.Null) and _is_zero(node.args.get("true"))
+    return False
+
+
+def _root_ctes(tree: exp.Expression) -> list[str]:
+    """CTE du WITH de tête, dans l'ordre ; tout autre WITH (imbriqué, récursif) est refusé."""
+    root = tree.args.get("with_")
+    withs = list(tree.find_all(exp.With))
+    if any(item is not root for item in withs) or (root is not None and root.args.get("recursive")):
+        raise SqlRejected("construct_not_allowed")
+    return [_name(cte.args["alias"]) for cte in root.expressions] if root is not None else []
+
+
+def _visible_ctes(table: exp.Table, ctes: list[str]) -> set[str]:
+    """CTE visibles depuis ``table`` : toutes dans la requête principale, seulement les précédentes dans le corps
+    d'une CTE (portée lexicale ; un nom non visible désigne une vraie table et sera refusé)."""
+    node = table.parent
+    while node is not None and not isinstance(node, exp.CTE):
+        node = node.parent
+    if node is None:
+        return set(ctes)
+    return set(ctes[:ctes.index(_name(node.args["alias"]))])
+
+
 def _defined_names(tree: exp.Expression) -> tuple[set[str], set[str]]:
     """CTE définies par la requête et alias (colonnes, tables, sous-requêtes) déclarés n'importe où."""
-    ctes = {_name(cte.args["alias"]) for cte in tree.find_all(exp.CTE)}
+    ctes = set(_root_ctes(tree))
     aliases = {(alias.alias or "").lower() for alias in tree.find_all(exp.Alias)}
     for table_alias in tree.find_all(exp.TableAlias):
         aliases.add(_name(table_alias))
@@ -119,6 +167,7 @@ def check_sql(sql: str, exposure: Exposure) -> CheckedSql:
     _check_nodes(tree)
 
     ctes, aliases = _defined_names(tree)
+    ordered_ctes = _root_ctes(tree)
     exposed = exposure.names()
     known_everywhere = all_object_names()
     if ctes & known_everywhere:
@@ -131,7 +180,7 @@ def check_sql(sql: str, exposure: Exposure) -> CheckedSql:
         if table.args.get("db") or table.args.get("catalog") or not isinstance(table.this, exp.Identifier):
             raise SqlRejected("schema_or_table_function")
         name = _name(table)
-        if name in ctes:
+        if name in _visible_ctes(table, ordered_ctes):
             continue
         if name not in exposed:
             raise SqlRejected("cross_source" if name in known_everywhere else "unknown_object")
