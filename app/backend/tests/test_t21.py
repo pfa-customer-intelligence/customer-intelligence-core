@@ -7,6 +7,7 @@ le LLM est remplacé par un client scripté.
 import json
 import os
 import threading
+from datetime import timedelta
 from pathlib import Path
 
 import duckdb
@@ -17,7 +18,7 @@ from app.agents.retention import runner, selection, store
 from app.agents.retention import run as cli
 from app.agents.retention.llm import LLMUnavailable, OllamaClient
 from app.agents.retention.text import DATA_END, DATA_START, build_messages, validate_text
-from app.appdb import AppDatabase, connect_app
+from app.appdb import AppDatabase, connect_app, now
 from app.core.config import Settings, get_settings
 from tests.conftest import auth_header
 
@@ -191,6 +192,8 @@ def test_ai03_text_validation_rejects_numbers_promises_and_lift():
     for reason, payload in cases.items():
         text, reasons = validate_text(json.dumps(payload, ensure_ascii=False), draft)
         assert text is None and reason in reasons, reason
+    dated = {**valid, "justification": valid["justification"] + " Score calculé le 10/12/2026."}
+    assert "unknown_number:justification" in validate_text(json.dumps(dated, ensure_ascii=False), draft)[1]
     assert validate_text("pas du JSON", draft) == (None, ["invalid_schema"])
     negated = {**valid, "justification": valid["justification"] + " Effet non garanti, hypothèse de simulation."}
     assert validate_text(json.dumps(negated, ensure_ascii=False), draft)[1] == []
@@ -282,6 +285,37 @@ def test_concurrent_resume_claims_run_once(settings):
     for thread in threads:
         thread.join()
     assert sorted(claims) == [False, False, False, True]
+
+
+def test_stale_running_run_can_be_resumed_but_not_a_recent_one(settings):
+    """Un run resté « running » après l'arrêt du processus n'est repris qu'au-delà de AGENT_MAX_SECONDS."""
+    with connect_app(settings) as db:
+        run_id = store.create_run(db, kind="retention", user_sub="cli", source="telco", mode="demo", limits={})
+        assert store.claim_run(db, run_id, ("queued",))
+        cutoff = now() - timedelta(seconds=settings.agent_max_seconds)
+        assert store.claim_run(db, run_id, ("failed",), cutoff) is False
+        db.execute("UPDATE agents.runs SET started_at = ? WHERE run_id = ?", (cutoff - timedelta(minutes=1), run_id))
+        assert store.claim_run(db, run_id, ("failed",)) is False
+        assert store.claim_run(db, run_id, ("failed",), cutoff) is True
+        run = store.get_run(db, run_id)
+    assert run["status"] == "running" and run["executions"] == 2
+
+
+def test_versioned_update_skips_a_stale_version(settings):
+    """Une mise à jour fondée sur une version déjà dépassée n'écrit rien et n'ajoute aucun événement."""
+    draft = selection.select(single_customer(0.82, 420.0))["drafts"][0]
+    with connect_app(settings) as db:
+        proposal_id = store.record_prepared(db, draft, run_id="run-1", prepared_by="cli")["proposal_id"]
+        assert store.set_reason(db, proposal_id, "llm_unavailable", "text_failed", "run-1") == 2
+        real_one = db.one
+        db.one = lambda sql, params=(): {"proposal_version": 1} if "SELECT proposal_version" in sql else real_one(sql, params)
+        assert store.put_on_hold(db, proposal_id, "run-1") is None
+        db.one = real_one
+        row = store.get_proposal(db, proposal_id)
+        assert (row["status"], row["proposal_version"]) == ("preparee", 2)
+        assert [event["event_type"] for event in store.events(db, proposal_id)] == ["prepared", "text_failed"]
+        assert store.put_on_hold(db, proposal_id, "run-1") == 3
+        assert store.put_on_hold(db, proposal_id, "run-1") is None
 
 
 def test_t18_unexpected_crash_keeps_prepared_and_resume_is_idempotent(settings):
@@ -484,6 +518,22 @@ def test_api_resume_after_failure(api, token_factory, monkeypatch, settings):
     assert response.status_code == 202
     run = api.get(f"/api/v1/runs/{run_id}", headers=owner).json()
     assert run["status"] == "no_eligible" and run["executions"] == 1
+
+
+def test_api_resume_of_running_run_depends_on_age(api, token_factory, settings):
+    """Un run « running » récent n'est pas repris (409) ; au-delà de la durée maximale, il l'est (202)."""
+    with connect_app(settings) as db:
+        run_id = store.create_run(db, kind="retention", user_sub="owner", source="telco", mode="real", limits={})
+        store.claim_run(db, run_id, ("queued",))
+    owner = auth_header(token_factory(sub="owner", roles=["analyst"], scopes=["source:telco"]))
+    response = api.post(f"/api/v1/retention/runs/{run_id}/resume", headers=owner)
+    assert response.status_code == 409 and response.json()["error"]["code"] == "run_not_resumable"
+    with connect_app(settings) as db:
+        db.execute("UPDATE agents.runs SET started_at = ? WHERE run_id = ?",
+                   (now() - timedelta(seconds=settings.agent_max_seconds + 60), run_id))
+    assert api.post(f"/api/v1/retention/runs/{run_id}/resume", headers=owner).status_code == 202
+    run = api.get(f"/api/v1/runs/{run_id}", headers=owner).json()
+    assert run["status"] == "no_eligible" and run["executions"] == 2
 
 
 def test_proposals_read_scope_and_filters(api, token_factory):

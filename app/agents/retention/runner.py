@@ -4,6 +4,7 @@ import logging
 import sqlite3
 import threading
 import time
+from datetime import timedelta
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -18,7 +19,7 @@ from app import REPOSITORY_ROOT
 from app.agents.retention import SUPPORTED, store
 from app.agents.retention.graph import AgentLimitReached, Dependencies, build_graph
 from app.agents.retention.llm import LLMClient, build_client
-from app.appdb import AppUnavailable, connect_app
+from app.appdb import AppUnavailable, connect_app, now
 from app.core.config import Settings
 
 logger = logging.getLogger(__name__)
@@ -105,10 +106,15 @@ def _owned_preparee(values: dict[str, Any]) -> list[str]:
 def execute(settings: Settings, run_id: str, *, payload: dict[str, Any] | None = None, resume: bool = False,
             llm: LLMClient | None = None) -> dict[str, Any]:
     """Exécute (ou reprend) un run ; ne lève pas : l'issue est écrite dans ``agents.runs``."""
-    with connect_app(settings) as db:
-        run = store.get_run(db, run_id)
-        if run is None or not store.claim_run(db, run_id, ("failed",) if resume else ("queued",)):
-            return {"run_id": run_id, "status": run["status"] if run else None, "claimed": False}
+    stale_before = now() - timedelta(seconds=settings.agent_max_seconds) if resume else None
+    try:
+        with connect_app(settings) as db:
+            run = store.get_run(db, run_id)
+            if run is None or not store.claim_run(db, run_id, ("failed",) if resume else ("queued",), stale_before):
+                return {"run_id": run_id, "status": run["status"] if run else None, "claimed": False}
+    except (AppUnavailable, duckdb.Error, psycopg.Error, OSError):
+        logger.exception("Retention run %s: application database unavailable", run_id)
+        return {"run_id": run_id, "status": None, "claimed": False, "error_code": "app_unavailable"}
     deps = Dependencies(settings=settings, llm=llm or build_client(settings),
                         deadline=time.monotonic() + settings.agent_max_seconds)
     config = {"configurable": {"thread_id": run_id}, "recursion_limit": settings.agent_max_steps}

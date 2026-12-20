@@ -5,6 +5,7 @@ Préparer ou reprendre exige explicitement le rôle ``analyst`` ou ``manager`` (
 ne décide, n'engage de budget ni ne crée de ticket (T22).
 """
 
+from datetime import timedelta
 from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
@@ -12,7 +13,7 @@ from pydantic import BaseModel, ConfigDict
 
 from app.agents.retention import SUPPORTED, store
 from app.agents.retention.runner import execute, limits
-from app.appdb import read_app
+from app.appdb import now, read_app
 from app.core.config import Settings, get_settings
 from app.core.security import (ROLE_ADMIN, ROLE_ANALYST, ROLE_MANAGER, AuthError, UserContext, get_current_user,
                                require_roles)
@@ -74,12 +75,17 @@ def resume_run(
     user: UserContext = Depends(require_preparer),
     settings: Settings = Depends(get_settings),
 ):
-    """Reprend un run en échec : les mêmes propositions sont complétées, sans doublon."""
+    """Reprend un run en échec, ou resté « running » au-delà de sa durée maximale (processus interrompu).
+
+    Les mêmes propositions sont complétées, sans doublon.
+    """
     with read_app(settings) as db:
         run = owned_run(db, run_id, user)
     if run["kind"] != "retention" or run["mode"] != "real":
         raise HTTPException(404, detail=NOT_FOUND)
-    if run["status"] != "failed":
+    stale = run["status"] == "running" and run["started_at"] is not None and \
+        run["started_at"] < now() - timedelta(seconds=settings.agent_max_seconds)
+    if run["status"] != "failed" and not stale:
         raise HTTPException(409, detail={"code": "run_not_resumable", "message": "Seul un run en échec peut être repris."})
     background.add_task(execute, settings, run_id, resume=True)
     return {"run_id": run_id, "status": "queued"}

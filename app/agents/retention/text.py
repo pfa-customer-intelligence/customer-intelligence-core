@@ -111,9 +111,14 @@ def _percents(text: str) -> set[float]:
 
 
 def allowed_numbers(proposal: dict[str, Any]) -> set[float]:
-    """Nombres présents dans les preuves, plus leurs écritures en pourcentage."""
-    found = _numbers(json.dumps(evidence(proposal), ensure_ascii=False))
-    return found | {round(value * 100, 2) for value in found if 0 < value <= 1}
+    """Nombres quantitatifs des preuves (probabilité, CLV, coût, lift, libellé de l'offre) et leurs pourcentages.
+
+    Les dates et les versions ne sont pas des sources de nombres autorisés.
+    """
+    scores = proposal["scores"]
+    values = [scores.get("probability"), scores.get("revenue_clv"), proposal["cost"], proposal["hypothetical_retention_lift"]]
+    found = {float(value) for value in values if value is not None} | _numbers(proposal["offer_label"])
+    return found | {round(value * 100, 2) for value in found if 0 < value < 1}
 
 
 def validate_text(raw: str, proposal: dict[str, Any]) -> tuple[ProposalText | None, list[str]]:

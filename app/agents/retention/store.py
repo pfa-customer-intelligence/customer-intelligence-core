@@ -8,6 +8,7 @@ renvoyée. ``budget_engaged`` reste faux : T21 n'engage aucun budget et ne crée
 
 import json
 import uuid
+from datetime import timezone
 from typing import Any
 
 from app.agents.retention import USAGE
@@ -38,15 +39,19 @@ def get_run(db: AppDatabase, run_id: str) -> dict[str, Any] | None:
     return row
 
 
-def claim_run(db: AppDatabase, run_id: str, allowed: tuple[str, ...]) -> bool:
-    """Passe le run à ``running`` s'il est dans un état autorisé ; faux si un autre traitement l'a pris."""
+def claim_run(db: AppDatabase, run_id: str, allowed: tuple[str, ...], stale_before=None) -> bool:
+    """Passe le run à ``running`` s'il est dans un état autorisé ; faux si un autre traitement l'a pris.
+
+    ``stale_before`` autorise aussi la reprise d'un run resté ``running`` (processus interrompu) démarré avant cette date.
+    """
     placeholders = ",".join("?" for _ in allowed)
+    stale = " OR (status='running' AND started_at < ?)" if stale_before is not None else ""
     # Mise à jour conditionnelle atomique : deux reprises simultanées ne peuvent pas toutes deux réussir.
     try:
         with db.transaction():
             claimed = db.rows(f"""UPDATE agents.runs SET status='running', started_at=?, finished_at=NULL, error_code=NULL,
-                error_message=NULL, executions=executions+1 WHERE run_id=? AND status IN ({placeholders}) RETURNING run_id""",
-                              (now(), run_id, *allowed))
+                error_message=NULL, executions=executions+1 WHERE run_id=? AND (status IN ({placeholders}){stale}) RETURNING run_id""",
+                              (now(), run_id, *allowed, *([stale_before] if stale_before is not None else [])))
     except CONFLICT_ERRORS:
         return False
     return bool(claimed)
@@ -68,7 +73,7 @@ def operational_state(db: AppDatabase, source: str) -> dict[str, dict[str, Any]]
     active = {row["customer_key"] for row in db.rows(
         "SELECT customer_key FROM retention.active_proposals WHERE usage=? AND customer_key LIKE ?", (USAGE, prefix))}
     state = {row["customer_key"]: {"active": row["customer_key"] in active,
-                                   "last_action_at": row["last_action_at"].date().isoformat()} for row in last}
+                                   "last_action_at": row["last_action_at"].astimezone(timezone.utc).date().isoformat()} for row in last}
     for key in active - set(state):
         state[key] = {"active": True, "last_action_at": None}
     return state
@@ -141,8 +146,10 @@ def _update(db: AppDatabase, proposal_id: str, assignments: str, params: tuple, 
         if not row:
             return None
         version = row["proposal_version"] + 1
-        db.execute(f"""UPDATE retention.proposals SET {assignments}, proposal_version=?, updated_at=?
-            WHERE proposal_id=? AND proposal_version=?""", (*params, version, now(), proposal_id, version - 1))
+        updated = db.rows(f"""UPDATE retention.proposals SET {assignments}, proposal_version=?, updated_at=?
+            WHERE proposal_id=? AND proposal_version=? RETURNING proposal_id""", (*params, version, now(), proposal_id, version - 1))
+        if not updated:
+            return None
         add_event(db, proposal_id, version, event_type, run_id, detail)
     return version
 
