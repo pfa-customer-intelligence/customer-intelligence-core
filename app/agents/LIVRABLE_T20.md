@@ -65,12 +65,13 @@ Mesures du 20/12/2026, machine Linux (WSL2), 16 cœurs, 7,6 Go de RAM, sans GPU.
 
 | Suite | Résultat |
 |---|---|
-| `app/backend` (`pytest -q`, LLM simulé) | 186 réussis, 2 ignorés avec PostgreSQL 16 jetable (`TEST_COPILOT_ADMIN_URL`, `TEST_APP_DATABASE_URL`) ; les 2 ignorés sont les tests Ollama |
+| `app/backend` (`pytest -q`, LLM simulé) | 216 réussis, 4 ignorés (Ollama et PostgreSQL sur demande) |
+| `tests/test_t20.py` et `test_t21.py` avec PostgreSQL 16 jetable (`TEST_COPILOT_ADMIN_URL`, `TEST_APP_DATABASE_URL`) | 189 réussis, 2 ignorés (les 2 tests Ollama) |
 | `RUN_OLLAMA=1 pytest tests/test_t20.py -k ollama` (`qwen2.5:1.5b-instruct`) | 1 réussi |
 | `app/frontend` : `npm run build` | OK |
 
-`tests/test_t20.py` couvre : 38 requêtes refusées (écriture, multi-instructions, fonctions et
-schémas interdits, autre source, colonnes sensibles, `COALESCE(x, 0)`…) jamais exécutées, refus hors
+`tests/test_t20.py` couvre : 53 requêtes refusées (écriture, multi-instructions, fonctions et
+schémas interdits, autre source, colonnes sensibles, valeur absente remplacée par zéro, CTE hors portée, identifiants entre guillemets…) jamais exécutées, refus hors
 périmètre et demandes d'action sans appel SQL, écriture impossible, délai, troncature par lignes et
 par octets, valeur absente restée absente, limites d'étapes, de durée et de contexte, réponse fondée
 (nombres, pourcentages, devise, AmEx, décision, autre source), injection dans les données, demande de

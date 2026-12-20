@@ -206,6 +206,11 @@ précision (aucune source citée, plusieurs devinées).
   `PUBLIC` sur d'autres schémas relèvent de l'administration de la base.
 - DuckDB (dev/test) : les connexions au même fichier partagent une instance ; une fois une connexion
   Copilot ouverte, l'accès aux fichiers reste coupé pour tout le processus.
+- Un `CASE … ELSE 0` dont la condition ne teste pas une valeur absente reste accepté
+  (`avg(CASE WHEN x > 0 THEN x ELSE 0 END)` compte une valeur absente comme 0) : l'interdire
+  bloquerait les comptages légitimes (`sum(CASE … THEN 1 ELSE 0 END)`). La requête est affichée.
+- DuckDB (dev/test) : deux connexions Copilot ouvertes au même instant peuvent faire échouer la
+  seconde (`gold_unavailable`), sans jamais rouvrir l'accès aux fichiers.
 - Des colonnes de résultat de même nom sont renommées `x`, `x_2`… avant affichage.
 - Le graphique ne trace que la première paire de colonnes adaptée (30 barres au plus) ; un identifiant
   numérique (`registered_via`) n'est pas tracé en barres.
