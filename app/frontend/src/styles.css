@@ -79,6 +79,17 @@ button, select { font: inherit; }
 .metric-box { border: 1px solid var(--line); padding: 16px; border-radius: 10px; min-width: 0; }
 .metric-box h3 { margin: 0; font-size: .95rem; }
 .metric-value { display: block; font-size: 1.55rem; margin: 12px 0 4px; }
+.dashboard-source { margin-bottom: 22px; }
+.dashboard-source h3 { font-size: 1rem; margin: 22px 0 12px; }
+.dashboard-source .metric-box h3 { margin: 0; }
+.dashboard-summary { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,180px),1fr)); gap: 12px; margin-bottom: 20px; }
+.chart-bars { padding: 10px 0 20px; display: grid; gap: 8px; }
+.chart-row { display: grid; grid-template-columns: 80px minmax(40px, 1fr) 90px; gap: 10px; align-items: center; font-size: .86rem; }
+.chart-track { background: #eef4f0; height: 17px; border-radius: 5px; overflow: hidden; }
+.chart-bar { height: 100%; background: var(--brand); border-radius: 5px; }
+.chart-row strong { text-align: right; font-variant-numeric: tabular-nums; }
+.indicator-table td small { display: block; color: var(--muted); margin: 4px 0; min-width: 100px; line-height: 1.4; }
+.indicator-table td:first-child { min-width: 220px; }
 .btn-primary, .btn-secondary { padding: 12px 18px; border-radius: 10px; border: 1px solid transparent; cursor: pointer; font-weight: 600; }
 .btn-primary { background: var(--brand); color: white; }
 .btn-primary:hover { filter: brightness(0.96); }

@@ -21,7 +21,7 @@ export default function App() {
       <Route path="/login-error" element={<LoginError />} />
       <Route path="/forbidden" element={<AccessDenied />} />
       <Route element={<ProtectedRoute><Layout /></ProtectedRoute>}>
-        <Route index element={<Dashboard />} />
+        <Route index element={<ProtectedRoute roles={['analyst', 'manager', 'admin']}><Dashboard /></ProtectedRoute>} />
         <Route path="customers" element={<ProtectedRoute roles={['analyst', 'manager', 'admin']}><Customers /></ProtectedRoute>} />
         <Route path="customers/*" element={<ProtectedRoute roles={['analyst', 'manager', 'admin']}><CustomerDetail /></ProtectedRoute>} />
         <Route path="admin" element={<ProtectedRoute roles={['admin']}><Admin /></ProtectedRoute>} />

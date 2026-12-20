@@ -3,7 +3,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api.routes import admin, auth, customers, health
+from app.api.routes import admin, auth, customers, dashboard, health
 from app.core.config import get_settings
 
 settings = get_settings()
@@ -62,4 +62,5 @@ async def unhandled_exception_handler(_request: Request, _exc: Exception) -> JSO
 app.include_router(health.router, prefix=settings.api_v1_prefix)
 app.include_router(auth.router, prefix=settings.api_v1_prefix)
 app.include_router(customers.router, prefix=settings.api_v1_prefix)
+app.include_router(dashboard.router, prefix=settings.api_v1_prefix)
 app.include_router(admin.router, prefix=settings.api_v1_prefix)

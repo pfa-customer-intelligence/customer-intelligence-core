@@ -43,6 +43,11 @@ export function fetchCustomer(customerId, signal) {
   return request(`/customers/${encodeURIComponent(customerId)}`, { signal })
 }
 
+export function fetchDashboard(params = {}, signal) {
+  const query = new URLSearchParams(Object.entries(params).filter(([, value]) => value))
+  return request(`/dashboard${query.size ? `?${query}` : ''}`, { signal })
+}
+
 export function fetchAdminConfig() {
   return request('/admin/config')
 }
