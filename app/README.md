@@ -56,3 +56,5 @@ Les tests prouvent que :
 
 - `docs/contracts/api-v1.md`
 - `docs/contracts/ui-v1.md`
+- [Exploration et fiche client T18](../docs/contracts/customers-v1.md)
+- [Dashboard décisionnel T19](../docs/contracts/dashboard-v1.md)
