@@ -1,4 +1,4 @@
-export const PROPOSAL_STATUS = { preparee: 'Préparée', en_attente: 'En attente de décision' }
+export const PROPOSAL_STATUS = { preparee: 'Préparée', en_attente: 'En attente' }
 
 export const REASON_LABELS = {
   llm_unavailable: 'Service LLM local injoignable',

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { fetchProposals } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
-import { SOURCES, scopedSources, formatDate } from '../components/DataDisplay'
+import { SOURCES, scopedSources, formatDate, formatValue } from '../components/DataDisplay'
 import { PROPOSAL_STATUS, REASON_LABELS, SimulatedBadge, StatusBadge, amount, errorMessage } from '../components/ProposalDisplay'
 
 const RETENTION_SOURCES = ['telco', 'kkbox']
@@ -77,12 +77,12 @@ export default function Proposals() {
               <td><Link className="data-link" to={`/proposals/${encodeURIComponent(item.proposal_id)}`} state={{ from: `?${current}` }}>{item.customer_key}</Link></td>
               <td>{SOURCES[item.source]}</td>
               <td>{item.offer_label}</td>
-              <td>{amount(item.cost, item.amount_unit)}</td>
+              <td>{item.amount_unit === 'source' ? formatValue(item.cost) : amount(item.cost, item.amount_unit)}</td>
               <td><StatusBadge status={item.status} />{item.status_reason && <small className="cell-note">{REASON_LABELS[item.status_reason] || item.status_reason}</small>}</td>
               <td>{item.is_simulated ? <SimulatedBadge simulated /> : 'Observées'}</td>
               <td>{formatDate(item.created_at)}</td>
             </tr>)}</tbody>
-          </table></div>}
+          </table><p className="card-meta">Coûts simulés dans l’unité de la source, sans conversion entre sources.</p></div>}
           <div className="pagination"><button className="btn-secondary" disabled={page <= 1 || loading} onClick={() => navigatePage(page - 1)}>Précédent</button><span>Page {page} / {Math.max(1, Math.ceil(result.meta.total / result.meta.page_size))}</span><button className="btn-secondary" disabled={page * result.meta.page_size >= result.meta.total || loading} onClick={() => navigatePage(page + 1)}>Suivant</button></div>
         </div>
       )}
