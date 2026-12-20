@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { fetchProposals } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { SOURCES, scopedSources, formatDate, formatValue } from '../components/DataDisplay'
-import { PROPOSAL_STATUS, REASON_LABELS, SimulatedBadge, StatusBadge, amount, errorMessage } from '../components/ProposalDisplay'
+import { Code, Ident, PROPOSAL_STATUS, REASON_LABELS, SimulatedBadge, StatusBadge, amount, errorMessage } from '../components/ProposalDisplay'
 
 const RETENTION_SOURCES = ['telco', 'kkbox']
 
@@ -71,14 +71,14 @@ export default function Proposals() {
       {result && (
         <div className="panel">
           <div className="panel-heading"><h2>Propositions</h2><span>{result.meta.total.toLocaleString('fr-FR')} proposition(s)</span></div>
-          {result.items.length === 0 ? <p role="status" className="muted">Aucune proposition pour ces filtres. En données réelles, aucun client n’est éligible tant que les scores de churn et de CLV ne sont pas publiés ensemble pour une même source.</p> : <div className="table-wrap"><table className="data-table">
+          {result.items.length === 0 ? <p role="status" className="muted">Aucune proposition pour ces filtres. En données réelles, aucun client n’est éligible tant que les scores de churn et de CLV ne sont pas publiés ensemble pour une même source.</p> : <div className="table-wrap"><table className="data-table proposals-table">
             <thead><tr><th>Client</th><th>Source</th><th>Offre</th><th>Coût</th><th>Statut</th><th>Données</th><th>Préparée le</th></tr></thead>
             <tbody>{result.items.map(item => <tr key={item.proposal_id}>
-              <td><Link className="data-link" to={`/proposals/${encodeURIComponent(item.proposal_id)}`} state={{ from: `?${current}` }}>{item.customer_key}</Link></td>
+              <td><Link className="data-link" to={`/proposals/${encodeURIComponent(item.proposal_id)}`} state={{ from: `?${current}` }}><Ident value={item.customer_key} /></Link></td>
               <td>{SOURCES[item.source]}</td>
               <td>{item.offer_label}</td>
               <td>{item.amount_unit === 'source' ? formatValue(item.cost) : amount(item.cost, item.amount_unit)}</td>
-              <td><StatusBadge status={item.status} />{item.status_reason && <small className="cell-note">{REASON_LABELS[item.status_reason] || item.status_reason}</small>}</td>
+              <td><StatusBadge status={item.status} />{item.status_reason && <small className="cell-note">{REASON_LABELS[item.status_reason] || <Code value={item.status_reason} />}</small>}</td>
               <td>{item.is_simulated ? <SimulatedBadge simulated /> : 'Observées'}</td>
               <td>{formatDate(item.created_at)}</td>
             </tr>)}</tbody>

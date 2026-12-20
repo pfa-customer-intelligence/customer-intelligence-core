@@ -8,7 +8,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-PROMPT_VERSION = "retention_text_v1"
+PROMPT_VERSION = "retention_text_v2"
 PROMPT_PATH = Path(__file__).with_name("prompts") / f"{PROMPT_VERSION}.md"
 DATA_START, DATA_END = "<<<DONNEES>>>", "<<<FIN_DONNEES>>>"
 
@@ -66,23 +66,37 @@ def percent(value: float | None) -> float | None:
     return None if value is None else round(value * 100, 2)
 
 
+def french_number(value: float | None) -> str | None:
+    """Nombre écrit à la française pour le texte : virgule décimale, sans zéro final inutile ni séparateur de milliers.
+
+    Exemples : 55.0 → « 55 », 55.5 → « 55,5 », 0.25 → « 0,25 ». Une valeur absente reste absente (jamais « 0 »).
+    """
+    if value is None:
+        return None
+    text = f"{round(float(value), 2):.2f}".rstrip("0").rstrip(".")
+    return "0" if text == "-0" else text.replace(".", ",")
+
+
 def evidence(proposal: dict[str, Any]) -> dict[str, Any]:
-    """Preuves transmises au LLM : uniquement ce que la proposition contient déjà, sans identifiant client."""
+    """Preuves transmises au LLM : uniquement ce que la proposition contient déjà, sans identifiant client.
+
+    Les nombres sont donnés en texte, déjà écrits à la française, pour être recopiés tels quels.
+    """
     scores = proposal["scores"]
     return {
         "source": proposal["source"],
-        "offre": {"libelle": proposal["offer_label"], "cout": proposal["cost"], "unite_montant": proposal["amount_unit"]},
+        "offre": {"libelle": proposal["offer_label"], "cout": french_number(proposal["cost"]), "unite_montant": proposal["amount_unit"]},
         "scores": {
-            "probabilite_churn": scores.get("probability"),
-            "probabilite_churn_pourcent": percent(scores.get("probability")),
+            "probabilite_churn": french_number(scores.get("probability")),
+            "probabilite_churn_pourcent": french_number(percent(scores.get("probability"))),
             "date_score": scores.get("prediction_at"),
             "version_modele": scores.get("model_version"),
-            "clv_revenu": scores.get("revenue_clv"),
+            "clv_revenu": french_number(scores.get("revenue_clv")),
             "version_clv": scores.get("clv_version"),
             "segment": scores.get("segment"),
         },
         "hypothese": {
-            "lift_retention_pourcent": percent(proposal["hypothetical_retention_lift"]),
+            "lift_retention_pourcent": french_number(percent(proposal["hypothetical_retention_lift"])),
             "nature": "hypothèse simulée, non mesurée",
             "texte": proposal["assumption"],
         },
@@ -111,14 +125,16 @@ def _percents(text: str) -> set[float]:
 
 
 def allowed_numbers(proposal: dict[str, Any]) -> set[float]:
-    """Nombres quantitatifs des preuves (probabilité, CLV, coût, lift, libellé de l'offre) et leurs pourcentages.
+    """Nombres quantitatifs des preuves (probabilité, CLV, coût, lift, libellé de l'offre), leurs pourcentages et arrondis.
 
     Les dates et les versions ne sont pas des sources de nombres autorisés.
     """
     scores = proposal["scores"]
     values = [scores.get("probability"), scores.get("revenue_clv"), proposal["cost"], proposal["hypothetical_retention_lift"]]
     found = {float(value) for value in values if value is not None} | _numbers(proposal["offer_label"])
-    return found | {round(value * 100, 2) for value in found if 0 < value < 1}
+    found |= {round(value * 100, 2) for value in found if 0 < value < 1}
+    # Valeurs telles que transmises au modèle (arrondies à 2 décimales) ; « 55 » et « 55,0 » valent le même nombre.
+    return found | {round(value, 2) for value in found}
 
 
 def validate_text(raw: str, proposal: dict[str, Any]) -> tuple[ProposalText | None, list[str]]:

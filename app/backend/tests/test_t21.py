@@ -17,7 +17,7 @@ from app import REPOSITORY_ROOT
 from app.agents.retention import runner, selection, store
 from app.agents.retention import run as cli
 from app.agents.retention.llm import LLMUnavailable, OllamaClient
-from app.agents.retention.text import DATA_END, DATA_START, build_messages, validate_text
+from app.agents.retention.text import DATA_END, DATA_START, PROMPT_PATH, build_messages, french_number, validate_text
 from app.appdb import AppDatabase, connect_app, now
 from app.core.config import Settings, get_settings
 from tests.conftest import auth_header
@@ -167,7 +167,7 @@ def test_demo_run_prepares_complete_proposals(settings):
     assert {item["offer_id"] for item in json.loads(row["not_selected"])} == {"retention_discount_10", "retention_credit_25"}
     assert row["assumption"].startswith("Hypothèse de simulation") and row["lift_is_simulated"] is True
     assert row["justification"] and row["texte_commercial"] and row["llm_model"] == "scripted-llm"
-    assert row["prompt_version"] == "retention_text_v1" and row["budget_engaged"] is False
+    assert row["prompt_version"] == "retention_text_v2" and row["budget_engaged"] is False
     rejected = json.loads(proposals(settings)[2]["rejected_offers"])
     assert rejected == [{"offer_id": "retention_discount_10", "reasons": ["churn_below_min", "clv_below_min"]},
                         {"offer_id": "retention_credit_25", "reasons": ["churn_below_min", "clv_below_min", "segment_not_allowed"]}]
@@ -197,6 +197,43 @@ def test_ai03_text_validation_rejects_numbers_promises_and_lift():
     assert validate_text("pas du JSON", draft) == (None, ["invalid_schema"])
     negated = {**valid, "justification": valid["justification"] + " Effet non garanti, hypothèse de simulation."}
     assert validate_text(json.dumps(negated, ensure_ascii=False), draft)[1] == []
+
+
+def test_evidence_numbers_are_french_text_and_absent_stays_absent():
+    """Prompt v2 : les nombres arrivent au modèle déjà écrits à la française ; une valeur absente n'est jamais 0."""
+    assert [french_number(value) for value in (55.0, 55.5, 120.0, 5.0, 0.25, 120.456, 0.0, None)] == \
+        ["55", "55,5", "120", "5", "0,25", "120,46", "0", None]
+    draft = selection.select(single_customer(0.555, 120.0))["drafts"][0]
+    data = evidence_of(build_messages(draft, 6000))
+    assert (data["scores"]["probabilite_churn_pourcent"], data["scores"]["clv_revenu"], data["offre"]["cout"]) == ("55,5", "120", "5")
+    missing = {**draft, "scores": {**draft["scores"], "probability": None, "revenue_clv": None}}
+    data = evidence_of(build_messages(missing, 6000))
+    assert data["scores"]["probabilite_churn_pourcent"] is None and data["scores"]["clv_revenu"] is None
+    assert data["scores"]["probabilite_churn"] is None
+    messages = build_messages(missing, 6000)
+    assert "retention_text_v2" in str(PROMPT_PATH) and "(unité de la source) : l'offre" in messages[0]["content"]
+
+
+def test_ai03_french_numbers_accepted_and_invented_number_refused():
+    """Les deux écritures d'une même valeur (55 et 55,0 ; 55.0) passent ; un nombre absent des preuves est refusé."""
+    draft = selection.select(single_customer(0.55, 120.0))["drafts"][0]
+    commercial = "Nous avons le plaisir de vous proposer l'offre « Bonus fidélité 5 ». N'hésitez pas à nous contacter."
+    template = ("Probabilité de churn de {p} % et CLV de revenu de {clv} (unité de la source) : l'offre « Bonus fidélité 5 » "
+                "(coût {cost}, unité de la source) est la mieux classée par les règles. "
+                "Le gain de rétention est une hypothèse simulée, non mesurée.")
+
+    def check(**values):
+        payload = {"justification": template.format(**values), "texte_commercial": commercial}
+        return validate_text(json.dumps(payload, ensure_ascii=False), draft)[1]
+
+    assert check(p="55", clv="120", cost="5") == []
+    assert check(p="55,0", clv="120,0", cost="5,0") == []
+    assert check(p="55.0", clv="120.0", cost="5.0") == []
+    assert check(p="56", clv="120", cost="5") == ["unknown_number:justification"]
+    assert check(p="55", clv="120,5", cost="5") == ["unknown_number:justification"]
+    rounded = selection.select(single_customer(0.55, 120.456))["drafts"][0]
+    payload = {"justification": template.format(p="55", clv="120,46", cost="5"), "texte_commercial": commercial}
+    assert validate_text(json.dumps(payload, ensure_ascii=False), rounded)[1] == []
 
 
 # --- RET-02 / T10 : unicité, idempotence, concurrence -------------------------------------------

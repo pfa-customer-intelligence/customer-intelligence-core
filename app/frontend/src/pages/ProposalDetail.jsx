@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { fetchProposal } from '../api/client'
 import { SOURCES, formatDate, formatValue } from '../components/DataDisplay'
-import { REASON_LABELS, SimulatedBadge, StatusBadge, amount, errorMessage, ratio, show } from '../components/ProposalDisplay'
+import { Code, Codes, Ident, REASON_LABELS, SimulatedBadge, StatusBadge, amount, errorMessage, ratio } from '../components/ProposalDisplay'
 
 const EVENT_LABELS = {
   prepared: 'Préparée par l’agent', text_drafted: 'Texte rédigé et validé', text_rejected: 'Texte rejeté par la validation',
@@ -18,7 +18,7 @@ function OfferReasons({ title, items, empty }) {
   return <section className="panel detail-section"><h2>{title}</h2>
     {!items.length ? <p className="muted">{empty}</p> : <div className="table-wrap"><table className="data-table">
       <thead><tr><th>Offre</th><th>Motifs</th></tr></thead>
-      <tbody>{items.map(item => <tr key={item.offer_id}><td>{item.offer_id}</td><td>{item.reasons.join(', ')}</td></tr>)}</tbody>
+      <tbody>{items.map(item => <tr key={item.offer_id}><td><Code value={item.offer_id} /></td><td><Codes values={item.reasons} /></td></tr>)}</tbody>
     </table></div>}
   </section>
 }
@@ -45,17 +45,17 @@ export default function ProposalDetail() {
     {error && <div role="alert" className="alert error">{error}</div>}
     {!data && !error && <p role="status">Chargement de la proposition…</p>}
     {data && <>
-      <p className="muted">{data.customer_key} · {SOURCES[data.source]} · version {data.proposal_version}</p>
+      <p className="muted"><Ident value={data.customer_key} /> · {SOURCES[data.source]} · version {data.proposal_version}</p>
       <section className="panel detail-section">
         <div className="panel-heading"><h2>{data.offer_label}</h2><span className="badge-row"><SimulatedBadge simulated={data.is_simulated} /><StatusBadge status={data.status} /></span></div>
-        {data.status_reason && <div className="alert warning">Proposition restée « préparée » : {REASON_LABELS[data.status_reason] || data.status_reason}.</div>}
+        {data.status_reason && <div className="alert warning">Proposition restée « préparée » : {REASON_LABELS[data.status_reason] || <Code value={data.status_reason} />}.</div>}
         <dl className="detail-grid">
-          <Field label="Offre">{data.offer_id} ({data.offer_version})</Field>
+          <Field label="Offre"><Code value={data.offer_id} /> (<Code value={data.offer_version} />)</Field>
           <Field label="Coût simulé">{amount(data.cost, data.amount_unit)}</Field>
           <Field label="Score de classement">{formatValue(data.rank_score)}</Field>
           <Field label="Budget engagé">Non (aucun engagement avant décision)</Field>
           <Field label="Préparée le">{formatDate(data.created_at)}</Field>
-          <Field label="Préparée par">{data.prepared_by}</Field>
+          <Field label="Préparée par"><Code value={data.prepared_by} /></Field>
         </dl>
         <p className="card-meta">Provenance : {data.provenance}</p>
         <p className="card-meta">La décision (approbation, refus, ticket CRM) relève du manager ; aucune action n’est possible depuis cette page.</p>
@@ -64,22 +64,22 @@ export default function ProposalDetail() {
       <section className="panel detail-section"><h2>Scores et versions</h2>
         <dl className="detail-grid">
           <Field label="Probabilité de churn">{ratio(scores.probability)}</Field>
-          <Field label="Modèle de churn">{show(scores.model_version)}</Field>
+          <Field label="Modèle de churn"><Code value={scores.model_version} /></Field>
           <Field label="Date du score">{formatDate(scores.prediction_at)}</Field>
           <Field label="CLV de revenu">{amount(scores.revenue_clv, scores.amount_unit)}</Field>
-          <Field label="Version CLV">{show(scores.clv_version)}</Field>
+          <Field label="Version CLV"><Code value={scores.clv_version} /></Field>
           <Field label="Date CLV">{formatDate(scores.as_of)}</Field>
-          <Field label="Segment risque / valeur">{show(scores.segment)}</Field>
-          <Field label="Origine des données">{show(scores.data_origin)}</Field>
+          <Field label="Segment risque / valeur"><Code value={scores.segment} /></Field>
+          <Field label="Origine des données"><Code value={scores.data_origin} /></Field>
         </dl>
-        {scores.top_shap ? <details><summary>Principales contributions SHAP (log-cotes)</summary><dl className="detail-grid">{Object.entries(scores.top_shap).map(([name, value]) => <Field key={name} label={name}>{formatValue(value)}</Field>)}</dl></details>
-          : <p className="card-meta">Explications SHAP indisponibles ({show(scores.top_shap_reason)}).</p>}
+        {scores.top_shap ? <details><summary>Principales contributions SHAP (log-cotes)</summary><dl className="detail-grid">{Object.entries(scores.top_shap).map(([name, value]) => <Field key={name} label={<Code value={name} />}>{formatValue(value)}</Field>)}</dl></details>
+          : <p className="card-meta">Explications SHAP indisponibles (<Code value={scores.top_shap_reason} />).</p>}
       </section>
 
       <section className="panel detail-section"><h2>Règles appliquées</h2>
         <dl className="detail-grid">
-          <Field label="Règles">{data.rules_version}</Field>
-          <Field label="Catalogue">{data.catalog_version}</Field>
+          <Field label="Règles"><Code value={data.rules_version} /></Field>
+          <Field label="Catalogue"><Code value={data.catalog_version} /></Field>
           <Field label="Composante risque">{formatValue(scores.score_components?.risk)}</Field>
           <Field label="Composante valeur">{formatValue(scores.score_components?.value)}</Field>
           <Field label="Composante coût">{formatValue(scores.score_components?.cost)}</Field>
@@ -92,21 +92,20 @@ export default function ProposalDetail() {
 
       <section className="panel detail-section"><h2>Hypothèses</h2>
         <p>{data.assumption}</p>
-        <p className="card-meta">Effet de rétention supposé : {ratio(data.hypothetical_retention_lift)} — hypothèse simulée, non mesurée en campagne réelle.</p>
       </section>
 
       <section className="panel detail-section"><h2>Justification et texte commercial</h2>
         {data.texte_commercial ? <>
           <h3 className="sub-heading">Justification (analyste)</h3><p>{data.justification}</p>
           <h3 className="sub-heading">Texte commercial (client)</h3><blockquote className="quote">{data.texte_commercial}</blockquote>
-          <p className="card-meta">Rédigé par {data.llm_model} · prompt {data.prompt_version} · validé par schéma et contrôles.</p>
+          <p className="card-meta">Rédigé par <Code value={data.llm_model} /> · prompt <Code value={data.prompt_version} /> · validé par schéma et contrôles.</p>
         </> : <p className="muted">Texte indisponible : la rédaction n’a pas abouti{data.status_reason ? ` (${REASON_LABELS[data.status_reason] || data.status_reason})` : ''}.</p>}
       </section>
 
       <section className="panel detail-section"><h2>Historique</h2>
         <div className="table-wrap"><table className="data-table">
           <thead><tr><th>Date</th><th>Événement</th><th>Version</th><th>Acteur</th></tr></thead>
-          <tbody>{data.events.map((event, index) => <tr key={index}><td>{formatDate(event.created_at)}</td><td>{EVENT_LABELS[event.event_type] || event.event_type}{event.detail?.reasons && <small className="cell-note">{event.detail.reasons.join(', ')}</small>}</td><td>{event.proposal_version}</td><td>{event.actor}</td></tr>)}</tbody>
+          <tbody>{data.events.map((event, index) => <tr key={index}><td>{formatDate(event.created_at)}</td><td>{EVENT_LABELS[event.event_type] || event.event_type}{event.detail?.reasons && <small className="cell-note"><Codes values={event.detail.reasons} /></small>}</td><td>{event.proposal_version}</td><td><Code value={event.actor} /></td></tr>)}</tbody>
         </table></div>
       </section>
     </>}

@@ -119,3 +119,9 @@ button, select { font: inherit; }
   .topbar { flex-direction: column; }
   .content, .topbar { padding-left: 20px; padding-right: 20px; }
 }
+
+/* T21 : identifiants et codes techniques jamais coupés au milieu d'un mot. */
+.ident { white-space: nowrap; }
+.tech-code { overflow-wrap: normal; word-break: normal; hyphens: none; }
+.tech-code > span { white-space: nowrap; }
+.proposals-table th, .proposals-table td { padding: 12px 8px; }

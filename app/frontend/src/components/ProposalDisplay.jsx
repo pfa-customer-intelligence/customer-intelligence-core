@@ -1,3 +1,5 @@
+import { Fragment } from 'react'
+
 export const PROPOSAL_STATUS = { preparee: 'Préparée', en_attente: 'En attente' }
 
 export const REASON_LABELS = {
@@ -14,6 +16,25 @@ export const REASON_LABELS = {
 
 export function show(value) {
   return value === null || value === undefined || value === '' ? 'Indisponible' : value
+}
+
+// Identifiant client : jamais coupé.
+export function Ident({ value }) {
+  return <span className="ident">{show(value)}</span>
+}
+
+// Code technique (segment, offre, version, motif) : coupure possible seulement après « _ », jamais dans un mot.
+export function Code({ value }) {
+  if (value === null || value === undefined || value === '') return 'Indisponible'
+  const parts = String(value).split('_')
+  return <span className="tech-code" title={String(value)}>{parts.map((part, index) => <Fragment key={index}>
+    <span>{index < parts.length - 1 ? `${part}_` : part}</span>{index < parts.length - 1 && <wbr />}
+  </Fragment>)}</span>
+}
+
+// Liste de codes séparés par des virgules.
+export function Codes({ values }) {
+  return values.map((value, index) => <Fragment key={index}>{index > 0 && ', '}<Code value={value} /></Fragment>)
 }
 
 export function amount(value, unit) {
