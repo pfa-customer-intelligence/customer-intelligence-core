@@ -1,0 +1,269 @@
+"""Graphe LangGraph du Copilot : cadrer → (par source) préparer → générer SQL ⇄ valider → exécuter → répondre.
+
+Chaque source demandée suit sa propre branche, avec sa requête et son résultat : les sources ne sont
+jamais jointes, additionnées ni comparées par un total. Le seul outil est la lecture SQL contrôlée.
+"""
+
+import logging
+import time
+from dataclasses import dataclass
+from typing import Any, TypedDict
+
+from langgraph.graph import END, START, StateGraph
+
+from app.agents.copilot.execution import QueryFailed, QueryResult, load_exposure, run_query
+from app.agents.copilot.exposure import SOURCE_LABELS, Exposure
+from app.agents.copilot.results import chart, context_block
+from app.agents.copilot.sqlcheck import CheckedSql, SqlRejected, check_sql
+from app.agents.copilot.text import (COMMENT_SCHEMA, FRAME_SCHEMA, SQL_SCHEMA, Frame, asks_for_action, comment_messages,
+                                     focus_question, frame_messages, mentioned_sources, parse_frame, parse_sql, sql_messages,
+                                     validate_comment)
+from app.agents.retention.llm import LLMClient, LLMUnavailable
+from app.agents.retention.text import ContextLimitExceeded
+from app.core.config import Settings
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_CLARIFICATION = "Pouvez-vous préciser la mesure souhaitée (comptage, moyenne, répartition ou évolution) et la période ?"
+
+# Messages stables, écrits par le code, sans chiffre, sans nom de table ni détail technique.
+MESSAGES = {
+    "refused": "Cette question ne peut pas être traitée dans votre périmètre d'analyse : seules des analyses en lecture "
+               "sur les données qui vous sont autorisées sont possibles.",
+    "empty": "Aucune ligne ne correspond à cette question pour cette source et cette période.",
+    "sql_rejected": "La requête proposée a été refusée par le contrôle de sécurité : aucune donnée n'a été lue.",
+    "sql_error": "La requête n'a pas pu être exécutée : aucun résultat n'est disponible.",
+    "query_timeout": "La requête a dépassé la durée maximale autorisée : aucun résultat n'est disponible.",
+    "source_unavailable": "Aucun lot publié n'est disponible pour cette source.",
+    "gold_unavailable": "Données indisponibles pour le moment : aucun résultat n'est disponible.",
+    "llm_unavailable": "Service LLM local injoignable : aucun résultat n'est disponible.",
+    "llm_timeout": "Service LLM local trop lent : aucun résultat n'est disponible.",
+    "llm_error": "Réponse du service LLM local inexploitable : aucun résultat n'est disponible.",
+    "invalid_llm_output": "Réponse du service LLM local invalide après toutes les tentatives : aucun résultat n'est disponible.",
+    "comment_unverifiable": "Commentaire non vérifiable : seul le tableau des résultats est affiché.",
+    "comment_unavailable": "Commentaire indisponible (service LLM local) : seul le tableau des résultats est affiché.",
+    "context_limit": "Question ou données trop longues pour la limite de contexte : aucun résultat n'est disponible.",
+    "comment_context_limit": "Résultat trop long pour être commenté : seul le tableau des résultats est affiché.",
+}
+
+
+class AgentStop(Exception):
+    """Arrêt du run (limite, LLM inexploitable au cadrage) : ``code`` stable."""
+
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+class CopilotState(TypedDict, total=False):
+    run_id: str
+    question: str
+    allowed: list[str]
+    outcome: str | None
+    message: str | None
+    clarification_question: str | None
+    sources: list[str]
+    period: tuple | None
+    pending: list[str]
+    sections: list[dict[str, Any]]
+    exposure: Exposure | None
+    attempts: int
+    feedback: list[str]
+    candidate: str | None
+    checked: CheckedSql | None
+    query: QueryResult | None
+    llm_error: str | None
+
+
+@dataclass
+class Dependencies:
+    settings: Settings
+    llm: LLMClient
+    deadline: float
+
+    def remaining(self) -> float:
+        left = self.deadline - time.monotonic()
+        if left <= 0:
+            raise AgentStop("time_limit")
+        return left
+
+
+def _section(source: str, status: str, code: str | None = None, **values: Any) -> dict[str, Any]:
+    return {"source": source, "source_label": SOURCE_LABELS[source], "status": status, "code": code,
+            "message": MESSAGES.get(code) if code else None, "sql": None, "columns": [], "rows": [], "context": None,
+            "chart": None, "comment": None, "comment_status": None, **values}
+
+
+def _next(state: CopilotState, section: dict[str, Any]) -> dict[str, Any]:
+    return {"sections": [*(state.get("sections") or []), section], "pending": (state.get("pending") or [])[1:],
+            "exposure": None, "attempts": 0, "feedback": [], "candidate": None, "checked": None, "query": None, "llm_error": None}
+
+
+def build_graph(deps: Dependencies) -> StateGraph:
+    settings = deps.settings
+    attempts_max = settings.agent_max_llm_attempts
+
+    def _frame(question: str) -> Frame:
+        feedback, error = [], "invalid_llm_output"
+        for _ in range(attempts_max):
+            try:
+                messages = frame_messages(question, settings.agent_max_context_chars, feedback)
+            except ContextLimitExceeded:
+                raise AgentStop("context_limit") from None
+            try:
+                frame = parse_frame(deps.llm.chat(messages, FRAME_SCHEMA, deps.remaining()))
+            except LLMUnavailable as exc:
+                error = exc.code
+                continue
+            if frame is not None:
+                return frame
+            feedback, error = ["invalid_schema"], "invalid_llm_output"
+        raise AgentStop(error)
+
+    def cadrer(state: CopilotState) -> dict[str, Any]:
+        deps.remaining()
+        question, allowed = state["question"], state["allowed"]
+        if asks_for_action(question):
+            return {"outcome": "refused", "message": MESSAGES["refused"], "sources": []}
+        frame = _frame(question)
+        mentioned = mentioned_sources(question)
+        requested = set(frame.sources) | mentioned
+        if frame.intention == "hors_perimetre" or requested - set(allowed):
+            return {"outcome": "refused", "message": MESSAGES["refused"], "sources": []}
+        if not mentioned and len(requested) > 1:
+            # Aucune source citée : plusieurs sources supposées par le modèle ne valent pas une demande explicite.
+            requested = set()
+        sources = sorted(requested) if requested else (list(allowed) if len(allowed) == 1 else [])
+        if frame.intention == "ambigu" or not sources:
+            text = frame.question_precision if frame.intention == "ambigu" and frame.question_precision else None
+            if not sources:
+                labels = ", ".join(SOURCE_LABELS[source] for source in allowed)
+                text = text or f"Sur quelle source souhaitez-vous cette analyse ({labels}) ?"
+            text = text or DEFAULT_CLARIFICATION
+            if mentioned_sources(text) - set(allowed):
+                text = DEFAULT_CLARIFICATION
+            return {"outcome": "clarification_needed", "clarification_question": text, "sources": sources}
+        period = (frame.periode_debut, frame.periode_fin) if frame.periode_debut else None
+        return {"sources": sources, "pending": sources, "period": period, "sections": []}
+
+    def preparer(state: CopilotState) -> dict[str, Any]:
+        deps.remaining()
+        source = state["pending"][0]
+        try:
+            exposure = load_exposure(settings, source)
+        except QueryFailed as exc:
+            return _next(state, _section(source, "error", exc.code))
+        if exposure is None or not exposure.columns:
+            return _next(state, _section(source, "error", "source_unavailable"))
+        return {"exposure": exposure, "attempts": 0, "feedback": [], "candidate": None, "llm_error": None}
+
+    def generer(state: CopilotState) -> dict[str, Any]:
+        attempts = state.get("attempts", 0) + 1
+        try:
+            # Chaque branche ne voit que la partie de la question qui concerne sa source.
+            question = focus_question(state["question"], state["pending"][0])
+            messages = sql_messages(question, state["exposure"], state.get("period"), settings.agent_max_context_chars,
+                                    state.get("feedback"))
+        except ContextLimitExceeded:
+            raise AgentStop("context_limit") from None
+        try:
+            raw = deps.llm.chat(messages, SQL_SCHEMA, deps.remaining())
+        except LLMUnavailable as exc:
+            return {"attempts": attempts, "candidate": None, "llm_error": exc.code}
+        return {"attempts": attempts, "candidate": parse_sql(raw), "llm_error": None}
+
+    def valider(state: CopilotState) -> dict[str, Any]:
+        deps.remaining()
+        source, exhausted = state["pending"][0], state["attempts"] >= attempts_max
+        if state.get("llm_error"):
+            return _next(state, _section(source, "error", state["llm_error"])) if exhausted else {}
+        if state.get("candidate") is None:
+            reasons = ["invalid_schema"]
+        else:
+            try:
+                return {"checked": check_sql(state["candidate"], state["exposure"])}
+            except SqlRejected as exc:
+                reasons = [f"{exc.reason}:{exc.detail}" if exc.detail else exc.reason]
+                # Motif interne (journal et retour au LLM) ; jamais renvoyé à l'utilisateur.
+                logger.info("Copilot run %s: SQL refused for %s (%s, attempt %s)", state["run_id"], source, exc.reason, state["attempts"])
+                logger.debug("Copilot run %s: refused SQL %s", state["run_id"], state["candidate"])
+        if exhausted:
+            code = "invalid_llm_output" if reasons == ["invalid_schema"] else "sql_rejected"
+            return _next(state, _section(source, "error", code))
+        return {"feedback": reasons}
+
+    def executer(state: CopilotState) -> dict[str, Any]:
+        deps.remaining()
+        source, checked = state["pending"][0], state["checked"]
+        sql = checked.render("postgres")
+        try:
+            result = run_query(settings, checked, state["exposure"], state.get("period"))
+        except QueryFailed as exc:
+            return _next(state, _section(source, "error", exc.code, sql=sql))
+        return {"query": result}
+
+    def repondre(state: CopilotState) -> dict[str, Any]:
+        deps.remaining()
+        source, checked, result, exposure = state["pending"][0], state["checked"], state["query"], state["exposure"]
+        context = context_block(exposure, checked.objects, checked.filters, state.get("period"), len(result.rows),
+                                result.truncation, settings)
+        base = {"sql": checked.render("postgres"), "columns": result.columns, "rows": result.rows, "context": context}
+        if not result.rows:
+            return _next(state, _section(source, "empty", "empty", **base))
+        truncated = result.truncation is not None
+        comment, status, feedback = None, "unverifiable", []
+        for _ in range(attempts_max):
+            try:
+                messages = comment_messages(focus_question(state["question"], source), source, result.columns, result.rows, truncated,
+                                            settings.agent_max_context_chars, feedback)
+            except ContextLimitExceeded:
+                status = "context_limit"
+                break
+            try:
+                raw = deps.llm.chat(messages, COMMENT_SCHEMA, deps.remaining())
+            except LLMUnavailable:
+                status = "unavailable"
+                continue
+            comment, feedback = validate_comment(raw, result.rows, source, truncated)
+            if comment is not None:
+                status = "verified"
+                break
+            status = "unverifiable"
+        section = _section(source, "answered", **base, chart=chart(result.columns, result.rows, result.raw_types, truncated),
+                           comment=comment, comment_status=status)
+        if comment is None:
+            section["comment_message"] = MESSAGES[{"unverifiable": "comment_unverifiable", "unavailable": "comment_unavailable",
+                                                   "context_limit": "comment_context_limit"}[status]]
+        return _next(state, section)
+
+    def after_frame(state: CopilotState) -> str:
+        return "preparer" if state.get("pending") else END
+
+    def after_section(state: CopilotState) -> str:
+        return "preparer" if state.get("pending") else END
+
+    def after_preparer(state: CopilotState) -> str:
+        return "generer" if state.get("exposure") is not None else after_section(state)
+
+    def after_validation(state: CopilotState) -> str:
+        if state.get("checked") is not None:
+            return "executer"
+        if state.get("exposure") is not None:
+            return "generer"
+        return after_section(state)
+
+    def after_execution(state: CopilotState) -> str:
+        return "repondre" if state.get("query") is not None else after_section(state)
+
+    graph = StateGraph(CopilotState)
+    for name, node in (("cadrer", cadrer), ("preparer", preparer), ("generer", generer), ("valider", valider),
+                       ("executer", executer), ("repondre", repondre)):
+        graph.add_node(name, node)
+    graph.add_edge(START, "cadrer")
+    graph.add_conditional_edges("cadrer", after_frame)
+    graph.add_conditional_edges("preparer", after_preparer)
+    graph.add_edge("generer", "valider")
+    graph.add_conditional_edges("valider", after_validation)
+    graph.add_conditional_edges("executer", after_execution)
+    graph.add_conditional_edges("repondre", after_section)
+    return graph

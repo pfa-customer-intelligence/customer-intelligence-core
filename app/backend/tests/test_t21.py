@@ -450,8 +450,9 @@ def test_no_ticket_no_budget_no_t22_state(settings):
     with connect_app(settings) as db:
         tables = {(row["table_schema"], row["table_name"]) for row in db.rows(
             "SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema IN ('agents', 'retention')")}
-        assert tables == {("agents", "runs"), ("retention", "proposals"), ("retention", "active_proposals"),
-                          ("retention", "proposal_events")}
+        # Les deux tables agents.copilot_* viennent de T20 ; aucune table de décision, de budget ou de ticket (T22).
+        assert tables == {("agents", "runs"), ("agents", "copilot_requests"), ("agents", "copilot_active"),
+                          ("retention", "proposals"), ("retention", "active_proposals"), ("retention", "proposal_events")}
         assert {row["status"] for row in db.rows("SELECT DISTINCT status FROM retention.proposals")} == {"en_attente"}
         assert db.one("SELECT bool_or(budget_engaged) AS engaged FROM retention.proposals")["engaged"] is False
         events = {row["event_type"] for row in db.rows("SELECT DISTINCT event_type FROM retention.proposal_events")}

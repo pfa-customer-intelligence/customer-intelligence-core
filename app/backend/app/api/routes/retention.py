@@ -44,9 +44,16 @@ def supported_source(source: str) -> None:
 
 
 def owned_run(db, run_id: str, user: UserContext) -> dict:
-    """Run de l'utilisateur, dans son périmètre ; sinon 404 sans indiquer s'il existe."""
+    """Run de l'utilisateur, dans son périmètre ; sinon 404 sans indiquer s'il existe.
+
+    Un run Copilot porte la liste de ses sources séparées par des virgules (vide avant cadrage ou pour
+    un refus) : chacune doit être couverte par le périmètre actuel.
+    """
     run = store.get_run(db, run_id)
-    if run is None or run["user_sub"] != user.subject or not ("*" in user.scopes or f"source:{run['source']}" in user.scopes):
+    if run is None or run["user_sub"] != user.subject:
+        raise HTTPException(404, detail=NOT_FOUND)
+    sources = [source for source in run["source"].split(",") if source] if run["kind"] == "copilot" else [run["source"]]
+    if not all("*" in user.scopes or f"source:{source}" in user.scopes for source in sources):
         raise HTTPException(404, detail=NOT_FOUND)
     return run
 
