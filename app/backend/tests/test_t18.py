@@ -5,6 +5,7 @@ import duckdb
 import pytest
 
 from app.core.config import Settings
+from app.customer_read import HISTORY, PROFILES
 from app.gold import connect
 from app.model_metrics import normalize, publish_file
 from tests.conftest import auth_header
@@ -80,3 +81,10 @@ def test_undated_outputs_require_explicit_reference():
         list(normalize(row, **args))
     metrics = list(normalize(row, **args, fallback_date="2020-01-01"))
     assert metrics[-1][5] is None and metrics[-1][11] == "result_missing"
+
+
+def test_gold_queries_use_t06_snake_case_columns():
+    """L'import T06 renomme les colonnes avec snake() : un identifiant entre guillemets échouerait sur PostgreSQL,
+    alors que DuckDB ignore la casse et ne le détecterait pas."""
+    fragments = [*PROFILES.values(), *(str(part) for entries in HISTORY.values() for entry in entries for part in entry)]
+    assert not [fragment for fragment in fragments if '"' in fragment]

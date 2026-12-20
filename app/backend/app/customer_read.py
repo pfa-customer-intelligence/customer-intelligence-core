@@ -8,7 +8,7 @@ from app.gold import CUSTOMER_TABLES, is_stale, publication_status, publications
 from app.model_metrics import TABLE
 
 PROFILES = {
-    "telco": '"Contract" AS contract, "Tenure in Months" AS tenure_months, "Monthly Charge" AS monthly_charge, "Churn" AS observed_churn',
+    "telco": "contract AS contract, tenure_in_months AS tenure_months, monthly_charge AS monthly_charge, churn AS observed_churn",
     "kkbox": "registration_init_time AS registered_at, registered_via",
     "amex": "target AS observed_default_120d",
     "bank": "customer_key AS registry_key",
@@ -19,7 +19,7 @@ HISTORY = {
         ("gold_kkbox_transactions", "transaction_date", "Abonnement", "actual_amount_paid", "source", "membership_expire_date"),
         ("gold_kkbox_user_logs", "date", "Écoute", "total_secs", "secondes", "NULL"),
     ],
-    "amex": [("gold_amex_statements", '"S_2"', "Relevé", "NULL", None, "NULL")],
+    "amex": [("gold_amex_statements", "s_2", "Relevé", "NULL", None, "NULL")],
     "bank": [("gold_bank_transactions", "transaction_date", "Opération", "amount_raw", "raw", "NULL")],
 }
 

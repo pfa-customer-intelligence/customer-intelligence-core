@@ -81,9 +81,9 @@ def gold_fixture(tmp_path_factory):
             db.execute("INSERT INTO publish.published_batch VALUES (?, ?, ?, CURRENT_TIMESTAMP)", [source, f"{source}-r1", index])
         db.execute("CREATE VIEW publish.v_published_batches AS SELECT source,batch_id,batch_pk FROM publish.published_batch")
         common = "customer_key varchar, batch_id varchar, _source varchar, _row_number bigint"
-        services = ["Phone Service", "Multiple Lines", "Internet Service", "Online Security", "Online Backup", "Device Protection Plan", "Premium Tech Support", "Streaming TV", "Streaming Movies", "Streaming Music", "Unlimited Data"]
-        db.execute(f'''CREATE TABLE gold.gold_telco_customers ({common}, "Contract" varchar, "Tenure in Months" integer,
-            "Monthly Charge" double, "Churn" integer, "Senior Citizen" integer, {','.join(f'"{s}" integer' for s in services)})''')
+        services = ["phone_service", "multiple_lines", "internet_service", "online_security", "online_backup", "device_protection_plan", "premium_tech_support", "streaming_tv", "streaming_movies", "streaming_music", "unlimited_data"]
+        db.execute(f"""CREATE TABLE gold.gold_telco_customers ({common}, contract varchar, tenure_in_months integer,
+            monthly_charge double, churn integer, senior_citizen integer, {','.join(f'{s} integer' for s in services)})""")
         for idx, key, charge, churn in [(1, "0001", 50, 1), (2, "0002", None, 0), (3, "zero", 0, 0)]:
             db.execute(f"INSERT INTO gold.gold_telco_customers VALUES ({','.join('?' for _ in range(20))})", [f"telco:{key}", "telco-r1", "telco", idx, "One Year", idx*12, charge, churn, 0, *([1]*11)])
         db.execute(f"CREATE TABLE gold.gold_kkbox_members ({common}, registration_init_time timestamp, registered_via integer)")
@@ -96,7 +96,7 @@ def gold_fixture(tmp_path_factory):
         db.execute("INSERT INTO gold.gold_kkbox_user_logs VALUES ('kkbox:0001','kkbox-r1','kkbox',1,'2017-02-01',30), ('kkbox:0001','kkbox-r1','kkbox',2,'2017-03-01',60), ('kkbox:0001','kkbox-r1','kkbox',3,'2017-03-03',90)")
         db.execute(f"CREATE TABLE gold.gold_amex_labels ({common}, target integer)")
         db.execute("INSERT INTO gold.gold_amex_labels VALUES ('amex:0001','amex-r1','amex',1,1)")
-        db.execute(f'CREATE TABLE gold.gold_amex_statements ({common}, "S_2" timestamp)')
+        db.execute(f"CREATE TABLE gold.gold_amex_statements ({common}, s_2 timestamp)")
         db.execute("INSERT INTO gold.gold_amex_statements VALUES ('amex:0001','amex-r1','amex',1,'2018-02-01'), ('amex:0001','amex-r1','amex',2,'2018-03-01')")
         db.execute(f"CREATE TABLE gold.gold_bank_customers ({common})")
         db.execute("INSERT INTO gold.gold_bank_customers VALUES ('bank:ttrs:0001','bank-r1','bank',1)")
