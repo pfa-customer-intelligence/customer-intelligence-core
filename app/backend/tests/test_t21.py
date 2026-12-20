@@ -593,10 +593,13 @@ def test_postgres_concurrency_resume_and_checkpoints(gold_fixture):
         thread.start()
     for thread in threads:
         thread.join()
-    failed = next(result for result in results if result["preparee"])
-    assert len(failed["preparee"]) == 6
-    resumed = runner.execute(settings, failed["run_id"], resume=True, llm=ScriptedLLM())
-    assert resumed["status"] == "succeeded" and len(resumed["en_attente"]) == 6
+    # Les deux runs concurrents se partagent les clients ; chacun ne reprend que les siens.
+    prepared = [proposal["proposal_id"] for result in results for proposal in result["preparee"]]
+    assert len(prepared) == len(set(prepared)) == 6
+    resumed = [runner.execute(settings, result["run_id"], resume=True, llm=ScriptedLLM())
+               for result in results if result["status"] == "failed"]
+    assert {result["status"] for result in resumed} == {"succeeded"}
+    assert sorted(proposal_id for result in resumed for proposal_id in result["en_attente"]) == sorted(prepared)
     with connect_app(settings) as db:
         assert db.one("SELECT count(*) AS n FROM retention.proposals")["n"] == 6
         assert db.one("SELECT count(*) AS n FROM retention.active_proposals")["n"] == 6

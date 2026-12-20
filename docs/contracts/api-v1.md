@@ -45,6 +45,7 @@ Codes utilisés par le socle :
 - `invalid_token` / `token_expired` / `invalid_audience` / `invalid_issuer` (401)
 - `auth_service_unavailable` (503, JWKS Keycloak injoignable)
 - `forbidden_role` / `forbidden_scope` (403)
+- `not_found` (404), `run_not_resumable` (409), `source_not_supported` (422), `app_unavailable` (503) — T21
 - `validation_error` (422)
 - `internal_error` (500)
 
@@ -59,6 +60,11 @@ Les messages d'erreur ne doivent pas exposer de secrets, stack traces ni détail
 | GET | `/customers` | oui | analyst/manager/admin | Liste T18 avec recherche, filtre source/origine et pagination. |
 | GET | `/customers/{customer_id}` | oui | analyst/manager/admin | Fiche T18, historique et scores, contrôle scope source. |
 | GET | `/dashboard` | oui | analyst/manager/admin | T19 : indicateurs Gold, modèles et volumes par source et période. |
+| POST | `/retention/runs` | oui | analyst/manager (explicite) | T21 : prépare des propositions de rétention (mode réel, arrière-plan). |
+| POST | `/retention/runs/{id}/resume` | oui | analyst/manager, auteur | T21 : reprise d'un run en échec (ou interrompu au-delà de `AGENT_MAX_SECONDS`), sans doublon. |
+| GET | `/retention/proposals` | oui | analyst/manager/admin | T21 : propositions des sources autorisées, filtres source/statut, pagination. |
+| GET | `/retention/proposals/{id}` | oui | analyst/manager/admin | T21 : détail, versions, motifs, hypothèses, historique. |
+| GET | `/runs/{id}` | oui | auteur du run | T20/T21 : état d'une exécution d'agent ; 404 sinon. |
 | GET | `/admin/config` | oui | admin | Point d'intégration admin |
 
 ## Conventions pour T18–T24
@@ -66,6 +72,8 @@ Les messages d'erreur ne doivent pas exposer de secrets, stack traces ni détail
 Contrat détaillé T18 : [Exploration et fiche client](customers-v1.md).
 
 Contrat détaillé T19 : [Dashboard et définitions des indicateurs](dashboard-v1.md).
+
+Contrat détaillé T21 : [Retention Agent et propositions persistées](retention-v1.md).
 
 - Pagination : `page` (>=1), `page_size` (1..200) ; réponse `{ items, meta }`.
 - Filtres explicites dans la query string ; pas de valeurs implicites.
