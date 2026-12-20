@@ -56,11 +56,13 @@ Les messages d'erreur ne doivent pas exposer de secrets, stack traces ni détail
 |---|---|---|---|---|
 | GET | `/health` | non | public | Santé du service |
 | GET | `/auth/me` | oui | tout rôle authentifié | Identité + rôles + scopes |
-| GET | `/customers` | oui | analyst/manager/admin | Point d'intégration T18 (filtre `source`, pagination) |
-| GET | `/customers/{customer_id}` | oui | analyst/manager/admin | Point d'intégration T18 (contrôle scope source) |
+| GET | `/customers` | oui | analyst/manager/admin | Liste T18 avec recherche, filtre source/origine et pagination. |
+| GET | `/customers/{customer_id}` | oui | analyst/manager/admin | Fiche T18, historique et scores, contrôle scope source. |
 | GET | `/admin/config` | oui | admin | Point d'intégration admin |
 
 ## Conventions pour T18–T24
+
+Contrat détaillé T18 : [Exploration et fiche client](customers-v1.md).
 
 - Pagination : `page` (>=1), `page_size` (1..200) ; réponse `{ items, meta }`.
 - Filtres explicites dans la query string ; pas de valeurs implicites.

@@ -42,12 +42,17 @@ class Settings(BaseSettings):
         default=False,
         description="Test-only bypass. Must remain false outside tests.",
     )
+    gold_database_url: str | None = None
+    gold_duckdb_path: str | None = None
+    freshness_days: int = Field(default=30, ge=1, le=3650)
 
     @model_validator(mode="after")
     def _forbid_auth_disabled_outside_test(self) -> "Settings":
         # Refuse to start with the authentication bypass outside the test environment.
         if self.auth_disabled and self.environment != "test":
             raise ValueError("AUTH_DISABLED=true is only allowed when ENVIRONMENT=test.")
+        if self.gold_duckdb_path and (self.environment == "prod" or self.gold_database_url):
+            raise ValueError("GOLD_DUCKDB_PATH is for local development/tests only, without GOLD_DATABASE_URL.")
         return self
 
     @property
