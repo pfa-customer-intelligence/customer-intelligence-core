@@ -246,6 +246,9 @@ def test_t15_sql_refused_by_validator(telco_exposure, sql, reason):
     "SELECT kind, avg(value) AS valeur FROM model_metrics GROUP BY kind",
     "SELECT title, unit FROM indicator_dictionary ORDER BY indicator_id",
     "SELECT count(*) FILTER (WHERE churn = 1) AS churners, lower(contract) AS c FROM gold_telco_customers GROUP BY 2",
+    # Régression : un alias de colonne réutilisé dans ORDER BY ou HAVING n'est pas une colonne inconnue.
+    "SELECT contract, avg(monthly_charge) AS avg_monthly_charge FROM gold_telco_customers GROUP BY contract ORDER BY avg_monthly_charge DESC",
+    "SELECT contract, count(*) AS n FROM gold_telco_customers GROUP BY contract HAVING count(*) > 1 ORDER BY n",
 ])
 def test_t15_sql_accepted(telco_exposure, sql):
     assert check_sql(sql, telco_exposure).objects
@@ -259,6 +262,15 @@ def test_t15_join_within_one_source_is_accepted(settings):
     with pytest.raises(SqlRejected) as refused:
         check_sql("SELECT bd, gender FROM gold_kkbox_members", exposure)
     assert refused.value.reason == "unknown_column"
+    # Une colonne qualifiée doit appartenir à l'objet qui la qualifie (nom ou alias).
+    for sql in ("SELECT t.registration_init_time FROM gold_kkbox_transactions t JOIN gold_kkbox_members m ON t.customer_key = m.customer_key",
+                "SELECT gold_kkbox_transactions.registered_via FROM gold_kkbox_transactions JOIN gold_kkbox_members "
+                "ON gold_kkbox_transactions.customer_key = gold_kkbox_members.customer_key"):
+        with pytest.raises(SqlRejected) as refused:
+            check_sql(sql, exposure)
+        assert refused.value.reason == "unknown_column"
+    assert check_sql("WITH x AS (SELECT customer_key, sum(actual_amount_paid) AS total FROM gold_kkbox_transactions GROUP BY 1) "
+                     "SELECT x.total, m.registered_via FROM x JOIN gold_kkbox_members m ON m.customer_key = x.customer_key", exposure)
 
 
 @pytest.mark.parametrize("sql, reason", REFUSED)
@@ -430,10 +442,17 @@ def test_t16_numbers_must_come_from_cells():
         return validate_comment(json.dumps({"commentaire": text}, ensure_ascii=False), rows, source, truncated)[1]
     assert check("Deux contrats : 2 et 1 clients, charge moyenne 60 ; ratio 0,65 soit 65,12 %, mois 2017-02.") == []
     assert check("La charge moyenne atteint 61.") == ["unknown_number"]
+    # Un ratio de 0,6512 s'écrit 65,12 % (ou 65 %), jamais « 0,65 % ».
+    assert check("Le ratio vaut 0,65 %.") == ["unknown_percent"]
+    assert check("Le ratio vaut 65 %, la charge 60.") == []
     assert check("Résultat partiel au total de 3 lignes.", truncated=True) == ["total_on_truncated_result"]
     assert check("Le churn concerne 1 client.", source="amex") == ["amex_is_default_not_churn"]
     assert check("Le défaut de paiement à 120 jours concerne 1 client.", source="amex") == []
     assert check("Nous recommandons d'approuver l'offre pour 2 clients.") == ["decision_claim"]
+    assert check("La charge moyenne atteint 60 euros.") == ["currency"]
+    # Une section ne parle que de sa source : pas de comparaison avec une autre.
+    assert check("Telco compte 2 clients, comme KKBox avec 2 membres.") == ["other_source"]
+    assert check("Les clients Telco sont 2 sur ce contrat.") == []
     assert validate_comment("pas du JSON", rows, "telco", False) == (None, ["invalid_schema"])
     assert validate_comment(json.dumps({"commentaire": "Texte correct ici.", "statut": "approuvee"}), rows, "telco", False)[1] == ["invalid_schema"]
 
@@ -491,9 +510,11 @@ def test_fon07_ambiguous_question_asks_for_clarification(settings):
         "outcome": "clarification_needed", "clarification_question": "Souhaitez-vous la charge moyenne ou le nombre de clients ?",
         "sources": ["telco"]}
     assert run["source"] == "telco" and llm.kinds() == ["intention"]
-    run = ask(settings, "Donne-moi une moyenne", FakeLLM(frame=frame()), allowed=["kkbox", "telco"])
-    assert run["result"]["outcome"] == "clarification_needed"
-    assert run["result"]["clarification_question"] == "Sur quelle source souhaitez-vous cette analyse (KKBox, Telco) ?"
+    for sources in ([], ["kkbox", "telco"]):
+        # Aucune source citée : ni absence de source ni plusieurs sources supposées par le modèle ne suffisent.
+        run = ask(settings, "Donne-moi une moyenne", FakeLLM(frame=frame(sources=sources)), allowed=["kkbox", "telco"])
+        assert run["result"]["outcome"] == "clarification_needed"
+        assert run["result"]["clarification_question"] == "Sur quelle source souhaitez-vous cette analyse (KKBox, Telco) ?"
     run = ask(settings, "Et les contrats ?", FakeLLM(frame=frame("ambigu", precision="Voulez-vous comparer avec AmEx ?")), allowed=["telco"])
     assert "amex" not in run["result"]["clarification_question"].lower()
     single = FakeLLM(frame=frame(), sql=TELCO_BY_CONTRACT, comment="Le contrat One Year regroupe 1 client.")

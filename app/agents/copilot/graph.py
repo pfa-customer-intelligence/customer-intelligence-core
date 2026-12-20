@@ -4,6 +4,7 @@ Chaque source demandée suit sa propre branche, avec sa requête et son résulta
 jamais jointes, additionnées ni comparées par un total. Le seul outil est la lecture SQL contrôlée.
 """
 
+import logging
 import time
 from dataclasses import dataclass
 from typing import Any, TypedDict
@@ -20,6 +21,8 @@ from app.agents.copilot.text import (COMMENT_SCHEMA, FRAME_SCHEMA, SQL_SCHEMA, F
 from app.agents.retention.llm import LLMClient, LLMUnavailable
 from app.agents.retention.text import ContextLimitExceeded
 from app.core.config import Settings
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_CLARIFICATION = "Pouvez-vous préciser la mesure souhaitée (comptage, moyenne, répartition ou évolution) et la période ?"
 
@@ -123,9 +126,13 @@ def build_graph(deps: Dependencies) -> StateGraph:
         if asks_for_action(question):
             return {"outcome": "refused", "message": MESSAGES["refused"], "sources": []}
         frame = _frame(question)
-        requested = set(frame.sources) | mentioned_sources(question)
+        mentioned = mentioned_sources(question)
+        requested = set(frame.sources) | mentioned
         if frame.intention == "hors_perimetre" or requested - set(allowed):
             return {"outcome": "refused", "message": MESSAGES["refused"], "sources": []}
+        if not mentioned and len(requested) > 1:
+            # Aucune source citée : plusieurs sources supposées par le modèle ne valent pas une demande explicite.
+            requested = set()
         sources = sorted(requested) if requested else (list(allowed) if len(allowed) == 1 else [])
         if frame.intention == "ambigu" or not sources:
             text = frame.question_precision if frame.intention == "ambigu" and frame.question_precision else None
@@ -175,6 +182,9 @@ def build_graph(deps: Dependencies) -> StateGraph:
                 return {"checked": check_sql(state["candidate"], state["exposure"])}
             except SqlRejected as exc:
                 reasons = [exc.reason]
+                # Motif interne (journal et retour au LLM) ; jamais renvoyé à l'utilisateur.
+                logger.info("Copilot run %s: SQL refused for %s (%s, attempt %s)", state["run_id"], source, exc.reason, state["attempts"])
+                logger.debug("Copilot run %s: refused SQL %s", state["run_id"], state["candidate"])
         if exhausted:
             code = "invalid_llm_output" if reasons == ["invalid_schema"] else "sql_rejected"
             return _next(state, _section(source, "error", code))

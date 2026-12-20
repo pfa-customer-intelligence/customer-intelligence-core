@@ -88,7 +88,7 @@ def _check_nodes(tree: exp.Expression) -> None:
 def _defined_names(tree: exp.Expression) -> tuple[set[str], set[str]]:
     """CTE définies par la requête et alias (colonnes, tables, sous-requêtes) déclarés n'importe où."""
     ctes = {_name(cte.args["alias"]) for cte in tree.find_all(exp.CTE)}
-    aliases = {_name(alias) for alias in tree.find_all(exp.Alias)}
+    aliases = {(alias.alias or "").lower() for alias in tree.find_all(exp.Alias)}
     for table_alias in tree.find_all(exp.TableAlias):
         aliases.add(_name(table_alias))
         aliases.update(_name(column) for column in table_alias.columns)
@@ -133,16 +133,26 @@ def check_sql(sql: str, exposure: Exposure) -> CheckedSql:
         raise SqlRejected("no_exposed_object")
 
     columns = set().union(*(exposure.column_names(name) for name in objects))
-    qualifiers = {_name(table) for table in tables} | {_name(table.args["alias"]) for table in tables if table.args.get("alias")} | aliases
+    # Qualificatif (nom ou alias de table) → objet exposé ; un alias de CTE ou de sous-requête reste libre.
+    owners: dict[str, str | None] = {}
+    for table in tables:
+        name = _name(table)
+        target = name if name in exposed and name not in ctes else None
+        owners[name] = target
+        if table.args.get("alias"):
+            owners[_name(table.args["alias"])] = target
     for column in tree.find_all(exp.Column):
         if column.args.get("db") or column.args.get("catalog"):
             raise SqlRejected("schema_or_table_function")
-        if column.table and column.table.lower() not in qualifiers:
+        qualifier = (column.table or "").lower()
+        if qualifier and qualifier not in owners and qualifier not in aliases:
             raise SqlRejected("unknown_object")
         if isinstance(column.this, exp.Star):
             continue
         name = _name(column)
-        if name not in columns and name not in aliases:
+        owner = owners.get(qualifier) if qualifier else None
+        known = exposure.column_names(owner) if owner else columns
+        if name not in known and (owner or name not in aliases):
             raise SqlRejected("unknown_column")
 
     filters = [condition.this.sql(dialect="postgres") for condition in tree.find_all(exp.Where, exp.Having)]

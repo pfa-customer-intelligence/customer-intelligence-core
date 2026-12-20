@@ -12,3 +12,4 @@ Règles :
 5. Ne compare pas avec une autre source et n'additionne rien entre sources.
 6. Pour AmEx, parle de « défaut de paiement à 120 jours », jamais de churn ni de résiliation.
 7. N'approuve, ne recommande et n'annonce aucune offre ni aucune décision.
+8. N'écris aucune devise (ni euro, ni dollar) : les montants sont dans l'unité de la source.
