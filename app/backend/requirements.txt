@@ -12,3 +12,5 @@ pytz>=2024.1
 langgraph==1.3.5
 langgraph-checkpoint-sqlite==3.2.0
 langgraph-checkpoint-postgres==3.3.0
+# T20 : analyse et contrôle du SQL du Copilot (liste blanche de constructions), transpilation vers DuckDB.
+sqlglot==30.41.0

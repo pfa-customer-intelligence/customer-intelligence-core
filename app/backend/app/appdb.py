@@ -52,6 +52,19 @@ DDL = (
         result varchar
     )""",
     "CREATE INDEX IF NOT EXISTS runs_user_idx ON agents.runs (user_sub, created_at)",
+    # T20 : question de chaque run Copilot et verrou d'un run à la fois par utilisateur.
+    """CREATE TABLE IF NOT EXISTS agents.copilot_requests (
+        run_id varchar PRIMARY KEY,
+        question varchar NOT NULL,
+        previous_run_id varchar,
+        allowed_sources varchar NOT NULL,
+        created_at timestamptz NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS agents.copilot_active (
+        user_sub varchar PRIMARY KEY,
+        run_id varchar NOT NULL,
+        created_at timestamptz NOT NULL
+    )""",
     f"""CREATE TABLE IF NOT EXISTS retention.proposals (
         proposal_id varchar PRIMARY KEY,
         proposal_version integer NOT NULL,

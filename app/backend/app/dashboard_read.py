@@ -148,14 +148,20 @@ def activity(db, source, info, period):
             "coverage_start": first, "coverage_end": last}
 
 
+def model_selection(source, info, period=None):
+    """Résultats de modèles du lot publié : source, lot, origine du lot, client présent dans le registre, période."""
+    condition, params = period_clause("m.as_of", period)
+    return (f"""SELECT m.* FROM {TABLE} m WHERE m.source=? AND m.batch_id=? AND m.data_origin=?{condition}
+        AND EXISTS (SELECT 1 FROM gold.{CUSTOMER_TABLES[source]} c WHERE c.customer_key=m.customer_key AND c._source=m.source AND c.batch_id=m.batch_id)""",
+            [source, info["batch_id"], info["data_origin"], *params])
+
+
 def model_values(db, source, info, period):
     if not db.has_relation("app_read", "model_metrics"):
         return []
-    condition, params = period_clause("m.as_of", period)
+    selection, args = model_selection(source, info, period)
     query = f"""SELECT * FROM (SELECT m.*, row_number() OVER (PARTITION BY m.customer_key,m.kind ORDER BY m.as_of DESC) AS rank
-        FROM {TABLE} m WHERE m.source=? AND m.batch_id=? AND m.data_origin=?{condition}
-        AND EXISTS (SELECT 1 FROM gold.{CUSTOMER_TABLES[source]} c WHERE c.customer_key=m.customer_key AND c._source=m.source AND c.batch_id=m.batch_id)) AS ranked WHERE rank=1"""
-    args = [source, info["batch_id"], info["data_origin"], *params]
+        FROM ({selection}) AS m) AS ranked WHERE rank=1"""
     rows = db.rows(f"""SELECT kind, unit, horizon, version, avg(value) AS value, count(value) AS denominator,
         count(*) AS population, min(as_of) AS reference_start, max(as_of) AS reference_end
         FROM ({query}) AS latest WHERE unit <> 'catégorie' GROUP BY kind,unit,horizon,version ORDER BY kind,version,horizon""", args)

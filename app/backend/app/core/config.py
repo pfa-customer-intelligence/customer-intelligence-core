@@ -62,6 +62,14 @@ class Settings(BaseSettings):
     agent_max_llm_attempts: int = Field(default=3, ge=1, le=10, description="Tentatives LLM par proposition.")
     agent_max_context_chars: int = Field(default=6000, ge=500, le=100_000, description="Taille maximale des données transmises au LLM.")
 
+    # Copilot (T20) : bornes de la requête SQL contrôlée, valeurs provisoires à mesurer en recette.
+    copilot_max_rows: int = Field(default=200, ge=1, le=10_000, description="Lignes renvoyées par requête et par source.")
+    copilot_statement_timeout_seconds: int = Field(default=10, ge=1, le=600, description="Durée maximale d'une requête.")
+    copilot_max_result_bytes: int = Field(default=200_000, ge=1_000, le=10_000_000, description="Taille maximale du résultat sérialisé.")
+    copilot_max_question_chars: int = Field(default=1000, ge=10, le=10_000, description="Longueur maximale d'une question.")
+    # Compte PostgreSQL copilot_reader (vues copilot.*, voir infra/sql/copilot_reader.sql) ; sinon connexion Gold.
+    copilot_database_url: str | None = None
+
     # LLM local uniquement (aucune API payante).
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "qwen2.5:1.5b-instruct"
@@ -78,6 +86,8 @@ class Settings(BaseSettings):
             raise ValueError("APP_DUCKDB_PATH is for local development/tests only, without APP_DATABASE_URL.")
         if self.app_database_url and self.app_database_url == self.gold_database_url:
             raise ValueError("APP_DATABASE_URL must use a write account separate from the Gold read account.")
+        if self.copilot_database_url and self.copilot_database_url == self.app_database_url:
+            raise ValueError("COPILOT_DATABASE_URL must use the copilot_reader account, separate from the application write account.")
         if self.app_duckdb_path and self.gold_duckdb_path and Path(self.app_duckdb_path).resolve() == Path(self.gold_duckdb_path).resolve():
             raise ValueError("APP_DUCKDB_PATH must differ from GOLD_DUCKDB_PATH: Gold stays read-only.")
         return self
