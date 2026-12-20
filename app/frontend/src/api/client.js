@@ -51,3 +51,12 @@ export function fetchDashboard(params = {}, signal) {
 export function fetchAdminConfig() {
   return request('/admin/config')
 }
+
+export function fetchProposals(params = {}, signal) {
+  const query = new URLSearchParams(Object.entries(params).filter(([, value]) => value !== undefined && value !== null && value !== ''))
+  return request(`/retention/proposals${query.size ? `?${query}` : ''}`, { signal })
+}
+
+export function fetchProposal(proposalId, signal) {
+  return request(`/retention/proposals/${encodeURIComponent(proposalId)}`, { signal })
+}

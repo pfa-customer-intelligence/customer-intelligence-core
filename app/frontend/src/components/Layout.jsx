@@ -4,6 +4,7 @@ import { useAuth } from '../auth/AuthContext'
 const navItems = [
   { to: '/', label: 'Dashboard', roles: ['analyst', 'manager', 'admin'] },
   { to: '/customers', label: 'Clients', roles: ['analyst', 'manager', 'admin'] },
+  { to: '/proposals', label: 'Propositions', roles: ['analyst', 'manager', 'admin'] },
   { to: '/admin', label: 'Administration', roles: ['admin'] },
 ]
 

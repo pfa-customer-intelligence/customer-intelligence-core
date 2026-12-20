@@ -5,6 +5,8 @@ import ProtectedRoute from './components/ProtectedRoute'
 import Dashboard from './pages/Dashboard'
 import Customers from './pages/Customers'
 import CustomerDetail from './pages/CustomerDetail'
+import Proposals from './pages/Proposals'
+import ProposalDetail from './pages/ProposalDetail'
 import Admin from './pages/Admin'
 import AccessDenied from './pages/AccessDenied'
 import LoginError from './pages/LoginError'
@@ -24,6 +26,8 @@ export default function App() {
         <Route index element={<ProtectedRoute roles={['analyst', 'manager', 'admin']}><Dashboard /></ProtectedRoute>} />
         <Route path="customers" element={<ProtectedRoute roles={['analyst', 'manager', 'admin']}><Customers /></ProtectedRoute>} />
         <Route path="customers/*" element={<ProtectedRoute roles={['analyst', 'manager', 'admin']}><CustomerDetail /></ProtectedRoute>} />
+        <Route path="proposals" element={<ProtectedRoute roles={['analyst', 'manager', 'admin']}><Proposals /></ProtectedRoute>} />
+        <Route path="proposals/:proposalId" element={<ProtectedRoute roles={['analyst', 'manager', 'admin']}><ProposalDetail /></ProtectedRoute>} />
         <Route path="admin" element={<ProtectedRoute roles={['admin']}><Admin /></ProtectedRoute>} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
