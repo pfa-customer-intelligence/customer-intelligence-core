@@ -1,14 +1,19 @@
+# Construire depuis la racine du dépôt (T21 : le backend embarque app/agents et le moteur T16) :
+#   docker build -f app/backend/Dockerfile -t customer-intelligence-api .
 FROM python:3.11-slim
-
-WORKDIR /app
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
-COPY requirements.txt .
+WORKDIR /repo/app/backend
+
+COPY app/backend/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app ./app
+# Même arborescence que le dépôt : app/backend/app/__init__.py retrouve la racine trois niveaux plus haut.
+COPY app/backend/app ./app
+COPY app/agents /repo/app/agents
+COPY models/offers /repo/models/offers
 
 EXPOSE 8000
 

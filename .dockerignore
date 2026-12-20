@@ -1,0 +1,9 @@
+# Contexte de construction depuis la racine (image backend T21) : seul le code utile est envoyé.
+**
+!app/backend/requirements.txt
+!app/backend/app/**
+!app/agents/**
+!models/offers/**
+**/__pycache__
+**/.pytest_cache
+models/offers/test_offers.py

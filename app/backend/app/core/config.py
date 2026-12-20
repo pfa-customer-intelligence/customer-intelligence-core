@@ -1,4 +1,6 @@
 from functools import lru_cache
+from pathlib import Path
+
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -46,6 +48,25 @@ class Settings(BaseSettings):
     gold_duckdb_path: str | None = None
     freshness_days: int = Field(default=30, ge=1, le=3650)
 
+    # Base applicative (T21/T20) : compte d'écriture limité aux schémas agents et retention,
+    # distinct de la connexion Gold, qui reste en lecture seule.
+    app_database_url: str | None = None
+    app_duckdb_path: str | None = None
+    # Checkpoints LangGraph sans APP_DATABASE_URL : fichier SQLite hors dépôt
+    # (par défaut à côté de APP_DUCKDB_PATH).
+    agent_checkpoint_path: str | None = None
+
+    # Limites des agents : valeurs provisoires, à ajuster après mesure en recette.
+    agent_max_steps: int = Field(default=25, ge=5, le=500, description="Étapes LangGraph par exécution.")
+    agent_max_seconds: int = Field(default=600, ge=5, le=7200, description="Durée maximale d'une exécution.")
+    agent_max_llm_attempts: int = Field(default=3, ge=1, le=10, description="Tentatives LLM par proposition.")
+    agent_max_context_chars: int = Field(default=6000, ge=500, le=100_000, description="Taille maximale des données transmises au LLM.")
+
+    # LLM local uniquement (aucune API payante).
+    ollama_base_url: str = "http://localhost:11434"
+    ollama_model: str = "qwen2.5:1.5b-instruct"
+    ollama_timeout_seconds: float = Field(default=120, gt=0, le=1800)
+
     @model_validator(mode="after")
     def _forbid_auth_disabled_outside_test(self) -> "Settings":
         # Refuse to start with the authentication bypass outside the test environment.
@@ -53,6 +74,12 @@ class Settings(BaseSettings):
             raise ValueError("AUTH_DISABLED=true is only allowed when ENVIRONMENT=test.")
         if self.gold_duckdb_path and (self.environment == "prod" or self.gold_database_url):
             raise ValueError("GOLD_DUCKDB_PATH is for local development/tests only, without GOLD_DATABASE_URL.")
+        if self.app_duckdb_path and (self.environment == "prod" or self.app_database_url):
+            raise ValueError("APP_DUCKDB_PATH is for local development/tests only, without APP_DATABASE_URL.")
+        if self.app_database_url and self.app_database_url == self.gold_database_url:
+            raise ValueError("APP_DATABASE_URL must use a write account separate from the Gold read account.")
+        if self.app_duckdb_path and self.gold_duckdb_path and Path(self.app_duckdb_path).resolve() == Path(self.gold_duckdb_path).resolve():
+            raise ValueError("APP_DUCKDB_PATH must differ from GOLD_DUCKDB_PATH: Gold stays read-only.")
         return self
 
     @property
