@@ -282,6 +282,14 @@ plus que doublée, sans gain mesuré. Sur une machine de 16 Go ou plus, définir
 - Les contrôles du texte (nombres, promesses, devise, termes internes) sont des règles lexicales
   en français : elles écartent les dérives observées au banc mais ne remplacent pas la relecture du
   manager prévue par T22.
+- Les identifiants client ne sont jamais coupés : un identifiant kkbox réel (`kkbox:` suivi d'un
+  `msno` de 44 caractères) ferait défiler horizontalement le tableau de la liste à 1024 px ; aucune
+  proposition kkbox n'existe aujourd'hui (CLV indisponible). À traiter par une troncature avec
+  l'identifiant complet en info-bulle.
+- La validation des nombres ignore le signe (« -55 » est lu comme 55) et refuse un séparateur de
+  milliers (« 1 234,5 ») : les seuils excluent aujourd'hui CLV et coûts négatifs, et un refus ne fait
+  que relancer la rédaction. Les nombres de la justification n'ont pas de séparateur de milliers
+  (« 1234,5 »), alors que la page en affiche un (« 1 234,5 »).
 - En mode développement (`npm run dev`), le double montage de React `StrictMode` initialise Keycloak
   deux fois (« A 'Keycloak' instance can only be initialized once ») : défaut antérieur à T21 (T17),
   non corrigé ici ; le build de production (`npm run build` puis `npm run preview`) n'est pas concerné.

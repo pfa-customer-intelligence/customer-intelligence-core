@@ -55,7 +55,7 @@ export default function ProposalDetail() {
           <Field label="Score de classement">{formatValue(data.rank_score)}</Field>
           <Field label="Budget engagé">Non (aucun engagement avant décision)</Field>
           <Field label="Préparée le">{formatDate(data.created_at)}</Field>
-          <Field label="Préparée par"><Code value={data.prepared_by} /></Field>
+          <Field label="Préparée par">{data.prepared_by}</Field>
         </dl>
         <p className="card-meta">Provenance : {data.provenance}</p>
         <p className="card-meta">La décision (approbation, refus, ticket CRM) relève du manager ; aucune action n’est possible depuis cette page.</p>
@@ -105,7 +105,7 @@ export default function ProposalDetail() {
       <section className="panel detail-section"><h2>Historique</h2>
         <div className="table-wrap"><table className="data-table">
           <thead><tr><th>Date</th><th>Événement</th><th>Version</th><th>Acteur</th></tr></thead>
-          <tbody>{data.events.map((event, index) => <tr key={index}><td>{formatDate(event.created_at)}</td><td>{EVENT_LABELS[event.event_type] || event.event_type}{event.detail?.reasons && <small className="cell-note"><Codes values={event.detail.reasons} /></small>}</td><td>{event.proposal_version}</td><td><Code value={event.actor} /></td></tr>)}</tbody>
+          <tbody>{data.events.map((event, index) => <tr key={index}><td>{formatDate(event.created_at)}</td><td>{EVENT_LABELS[event.event_type] || event.event_type}{event.detail?.reasons && <small className="cell-note"><Codes values={event.detail.reasons} /></small>}</td><td>{event.proposal_version}</td><td>{event.actor}</td></tr>)}</tbody>
         </table></div>
       </section>
     </>}

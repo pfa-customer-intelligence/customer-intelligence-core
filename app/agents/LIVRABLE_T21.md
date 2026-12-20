@@ -98,7 +98,7 @@ Mesures du 20/12/2026, machine Linux (WSL2), 16 cœurs, 7,6 Go de RAM, sans GPU.
 **Contrôle visuel** (build de production, 1440 et 1024 px), captures hors dépôt dans
 `~/code/pfa-ci/data/agents/screens/` : `proposals_list_1440.png`, `proposals_list_1024.png`,
 `proposal_detail_1440.png`, `proposal_detail_1024.png`, `proposals_empty_1440.png`,
-`proposal_not_found_1440.png`. À 1024 px, le tableau de la liste ne défile pas horizontalement,
+`proposal_not_found_1440.png`. À 1024 px, le tableau de la liste ne défile pas horizontalement (identifiants telco de la démonstration),
 les identifiants client ne sont jamais coupés et les codes techniques ne se coupent qu'après « _ »
 (vérification automatique de la mise en page en plus de la relecture des captures).
 
