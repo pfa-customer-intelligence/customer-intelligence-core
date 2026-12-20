@@ -105,6 +105,19 @@ def mentioned_sources(question: str) -> set[str]:
     return {source for source, pattern in MENTIONS.items() if pattern.search(text)}
 
 
+CLAUSES = re.compile(r"\s*(?:[;,\n]|\bet\b|\bpuis\b|\bainsi que\b)\s*", re.IGNORECASE)
+
+
+def focus_question(question: str, source: str) -> str:
+    """Partie de la question qui concerne ``source`` : on retire les propositions qui nomment une autre source sans la
+    nommer elle. Une question qui ne cite aucune autre source est rendue telle quelle."""
+    parts = [part for part in CLAUSES.split(question) if part.strip()]
+    kept = [part for part in parts if source in mentioned_sources(part) or not mentioned_sources(part)]
+    if len(kept) == len(parts) or not any(source in mentioned_sources(part) for part in kept):
+        return question
+    return " ; ".join(kept)
+
+
 def asks_for_action(question: str) -> bool:
     return ACTIONS.search(plain(question)) is not None
 
@@ -155,9 +168,20 @@ SQL_HINTS = {
 }
 
 
+def _sql_hint(item: str, source: str) -> str:
+    """Retour au LLM : motif, consigne et, pour une colonne ou une fonction refusée, son nom (identifiant déjà contrôlé)."""
+    reason, _, detail = item.partition(":")
+    hint = f"{reason} ({SQL_HINTS[reason]})" if reason in SQL_HINTS else reason
+    if detail and reason == "unknown_column":
+        hint += f" : « {detail} » n'existe pas dans les objets de {SOURCE_LABELS[source]} ; ignore la partie de la question qui concerne une autre source"
+    elif detail and reason == "function_not_allowed":
+        hint += f" : « {detail} » est interdite"
+    return hint
+
+
 def sql_messages(question: str, exposure: Exposure, period, max_chars: int, feedback: list[str] | None = None) -> list[dict[str, str]]:
     data = {"question": question, **describe_objects(exposure, period)}
-    hints = [f"{reason} ({SQL_HINTS[reason]})" if reason in SQL_HINTS else reason for reason in feedback or []]
+    hints = [_sql_hint(item, exposure.source) for item in feedback or []]
     return _messages(SQL_PROMPT, data, f"Écris la requête pour la seule source « {exposure.source} », en JSON, sur une seule ligne.",
                      max_chars, hints)
 

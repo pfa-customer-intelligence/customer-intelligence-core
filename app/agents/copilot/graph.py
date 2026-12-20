@@ -16,7 +16,7 @@ from app.agents.copilot.exposure import SOURCE_LABELS, Exposure
 from app.agents.copilot.results import chart, context_block
 from app.agents.copilot.sqlcheck import CheckedSql, SqlRejected, check_sql
 from app.agents.copilot.text import (COMMENT_SCHEMA, FRAME_SCHEMA, SQL_SCHEMA, Frame, asks_for_action, comment_messages,
-                                     frame_messages, mentioned_sources, parse_frame, parse_sql, sql_messages,
+                                     focus_question, frame_messages, mentioned_sources, parse_frame, parse_sql, sql_messages,
                                      validate_comment)
 from app.agents.retention.llm import LLMClient, LLMUnavailable
 from app.agents.retention.text import ContextLimitExceeded
@@ -160,7 +160,9 @@ def build_graph(deps: Dependencies) -> StateGraph:
     def generer(state: CopilotState) -> dict[str, Any]:
         attempts = state.get("attempts", 0) + 1
         try:
-            messages = sql_messages(state["question"], state["exposure"], state.get("period"), settings.agent_max_context_chars,
+            # Chaque branche ne voit que la partie de la question qui concerne sa source.
+            question = focus_question(state["question"], state["pending"][0])
+            messages = sql_messages(question, state["exposure"], state.get("period"), settings.agent_max_context_chars,
                                     state.get("feedback"))
         except ContextLimitExceeded:
             raise AgentStop("context_limit") from None
@@ -181,7 +183,7 @@ def build_graph(deps: Dependencies) -> StateGraph:
             try:
                 return {"checked": check_sql(state["candidate"], state["exposure"])}
             except SqlRejected as exc:
-                reasons = [exc.reason]
+                reasons = [f"{exc.reason}:{exc.detail}" if exc.detail else exc.reason]
                 # Motif interne (journal et retour au LLM) ; jamais renvoyé à l'utilisateur.
                 logger.info("Copilot run %s: SQL refused for %s (%s, attempt %s)", state["run_id"], source, exc.reason, state["attempts"])
                 logger.debug("Copilot run %s: refused SQL %s", state["run_id"], state["candidate"])
@@ -212,7 +214,7 @@ def build_graph(deps: Dependencies) -> StateGraph:
         comment, status, feedback = None, "unverifiable", []
         for _ in range(attempts_max):
             try:
-                messages = comment_messages(state["question"], source, result.columns, result.rows, truncated,
+                messages = comment_messages(focus_question(state["question"], source), source, result.columns, result.rows, truncated,
                                             settings.agent_max_context_chars, feedback)
             except ContextLimitExceeded:
                 status = "context_limit"

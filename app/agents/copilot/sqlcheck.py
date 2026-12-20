@@ -8,6 +8,7 @@ reçoit qu'un message générique, sans nom d'objet.
 """
 
 import logging
+import re
 from dataclasses import dataclass, field
 
 import sqlglot
@@ -48,12 +49,17 @@ CAST_TYPES = {
 ROOTS = (exp.Select, exp.Union, exp.Intersect, exp.Except)
 
 
+IDENTIFIER = re.compile(r"[a-z_][a-z0-9_]{0,62}")
+
+
 class SqlRejected(Exception):
     """Requête refusée avant exécution ; ``reason`` est interne (journaux, retour au LLM), jamais affiché."""
 
-    def __init__(self, reason: str):
+    def __init__(self, reason: str, detail: str | None = None):
         super().__init__(reason)
         self.reason = reason
+        # Identifiant fautif (colonne, fonction), renvoyé au LLM seulement s'il a la forme d'un identifiant simple.
+        self.detail = detail if detail and IDENTIFIER.fullmatch(detail) else None
 
 
 @dataclass
@@ -75,7 +81,9 @@ def _name(node: exp.Expression) -> str:
 def _check_nodes(tree: exp.Expression) -> None:
     for node in tree.walk():
         if not isinstance(node, ALLOWED_NODES):
-            raise SqlRejected("function_not_allowed" if isinstance(node, exp.Func) else "construct_not_allowed")
+            if isinstance(node, exp.Func):
+                raise SqlRejected("function_not_allowed", node.sql_name().lower())
+            raise SqlRejected("construct_not_allowed")
         if isinstance(node, exp.DataType) and node.this not in CAST_TYPES:
             raise SqlRejected("type_not_allowed")
         if isinstance(node, exp.Coalesce) and any(
@@ -153,7 +161,7 @@ def check_sql(sql: str, exposure: Exposure) -> CheckedSql:
         owner = owners.get(qualifier) if qualifier else None
         known = exposure.column_names(owner) if owner else columns
         if name not in known and (owner or name not in aliases):
-            raise SqlRejected("unknown_column")
+            raise SqlRejected("unknown_column", name)
 
     filters = [condition.this.sql(dialect="postgres") for condition in tree.find_all(exp.Where, exp.Having)]
     return CheckedSql(tree=tree, objects=objects, filters=filters)
