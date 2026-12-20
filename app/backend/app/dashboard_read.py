@@ -7,11 +7,11 @@ from app.model_metrics import TABLE
 
 EVENTS = {
     "kkbox": ("gold_kkbox_transactions", "transaction_date", "Transactions"),
-    "amex": ("gold_amex_statements", '"S_2"', "Relevés"),
+    "amex": ("gold_amex_statements", "s_2", "Relevés"),
     "bank": ("gold_bank_transactions", "transaction_date", "Opérations"),
 }
-SERVICE_COLUMNS = ("Phone Service", "Multiple Lines", "Internet Service", "Online Security", "Online Backup",
-    "Device Protection Plan", "Premium Tech Support", "Streaming TV", "Streaming Movies", "Streaming Music", "Unlimited Data")
+SERVICE_COLUMNS = ("phone_service", "multiple_lines", "internet_service", "online_security", "online_backup",
+    "device_protection_plan", "premium_tech_support", "streaming_tv", "streaming_movies", "streaming_music", "unlimited_data")
 
 
 def period_clause(column, period):
@@ -61,9 +61,9 @@ def metric_result(value, denominator, basis, start=None, end=None, horizon=None,
 
 def snapshot_metrics(db, source, info, period):
     if source == "telco":
-        expressions = {"telco_churn_rate": '"Churn"', "telco_average_monthly_charges": '"Monthly Charge"',
-            "telco_senior_share": '"Senior Citizen"', "telco_tenure_months": '"Tenure in Months"',
-            "telco_service_count": " + ".join(f'"{c}"' for c in SERVICE_COLUMNS)}
+        expressions = {"telco_churn_rate": "churn", "telco_average_monthly_charges": "monthly_charge",
+            "telco_senior_share": "senior_citizen", "telco_tenure_months": "tenure_in_months",
+            "telco_service_count": " + ".join(SERVICE_COLUMNS)}
         table = CUSTOMER_TABLES[source]
     elif source == "kkbox":
         expressions, table = {"kkbox_churn_rate": "is_churn"}, "gold_kkbox_train"
@@ -126,7 +126,7 @@ def indicator_values(db, source, info, period):
     if source == "kkbox":
         values.update(kkbox_metrics(db, source, info, period))
     elif source == "amex":
-        values["amex_statement_count"] = dated_average(db, source, info, "gold_amex_statements", '"S_2"', period, "count(*)")
+        values["amex_statement_count"] = dated_average(db, source, info, "gold_amex_statements", "s_2", period, "count(*)")
         values["amex_late_payment_share"] = metric_result(None, None, "observation", reason="payment_code_not_documented")
     elif source == "bank":
         values.update(bank_metrics(db, source, info, period))

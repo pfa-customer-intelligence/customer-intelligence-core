@@ -1,4 +1,9 @@
+import inspect
+import io
+import tokenize
+
 from tests.conftest import auth_header
+from app import dashboard_read
 import duckdb
 
 
@@ -27,7 +32,7 @@ def test_reference_gold_totals_and_missing_values(client, token_factory, gold_fi
     assert response.status_code == 200, response.text
     sources = {source["source"]: source for source in response.json()["sources"]}
     with duckdb.connect(str(gold_fixture), read_only=True) as db:
-        average, denominator = db.execute('SELECT avg("Monthly Charge"), count("Monthly Charge") FROM gold.gold_telco_customers').fetchone()
+        average, denominator = db.execute('SELECT avg(monthly_charge), count(monthly_charge) FROM gold.gold_telco_customers').fetchone()
         assert indicators(sources["telco"])["telco_average_monthly_charges"]["value"] == average == 25
         assert indicators(sources["telco"])["telco_average_monthly_charges"]["denominator"] == denominator == 2
         for source, table in [("kkbox", "gold_kkbox_transactions"), ("amex", "gold_amex_statements"), ("bank", "gold_bank_transactions")]:
@@ -71,3 +76,18 @@ def test_empty_period_and_stale_batch(client, token_factory):
     assert indicators(source)["bank_recency_days"]["value"] is None
     telco = client.get("/api/v1/dashboard?source=telco", headers=auth(token_factory, "*" )).json()["sources"][0]
     assert all(metric["kind"] != "survival_3m" for metric in telco["models"])
+
+
+def test_dashboard_queries_use_t06_snake_case_columns():
+    """L'import T06 renomme les colonnes avec snake() : un identifiant entre guillemets échouerait sur PostgreSQL,
+    alors que DuckDB ignore la casse et ne le détecterait pas."""
+    source = inspect.getsource(dashboard_read)
+    literals = []
+    for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        if token.type == tokenize.FSTRING_MIDDLE:
+            literals.append(token.string)
+        elif token.type == tokenize.STRING:
+            body = token.string.lstrip("rRbBuUfF")
+            quotes = 3 if body[:3] in ('"""', "'''") else 1
+            literals.append(body[quotes:-quotes])
+    assert not [literal for literal in literals if '"' in literal]
