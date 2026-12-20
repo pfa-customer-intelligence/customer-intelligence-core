@@ -66,7 +66,7 @@ Mesures du 20/12/2026, machine Linux (WSL2), 16 cœurs, 7,6 Go de RAM, sans GPU.
 
 | Suite | Résultat |
 |---|---|
-| `app/backend` (`pytest -q`, LLM simulé) | 69 réussis, 2 ignorés (tests Ollama et PostgreSQL sur demande) |
+| `app/backend` (`pytest -q`, LLM simulé) | 71 réussis, 2 ignorés (tests Ollama et PostgreSQL sur demande) |
 | `RUN_OLLAMA=1 pytest -m ollama` (Ollama réel, `qwen2.5:1.5b-instruct`) | 1 réussi |
 | `TEST_APP_DATABASE_URL=… -k postgres` (PostgreSQL 16 local) | 1 réussi, stable sur 25 exécutions |
 | `models/offers` (T16, inchangé) | 33 réussis, 1 ignoré |
@@ -74,11 +74,15 @@ Mesures du 20/12/2026, machine Linux (WSL2), 16 cœurs, 7,6 Go de RAM, sans GPU.
 
 **Démonstration réelle (Ollama local, jeu synthétique T16, base applicative neuve)**
 
-- Run 1 : `succeeded` en 50 s ; 6 propositions `en_attente` (telco:0001, 0002, 0006, 0007, 0008,
-  0009), toutes `is_simulated = true`, textes validés au premier essai ; motifs d'inéligibilité des
+- Run 1 : `succeeded` en 42 s ; 6 propositions `en_attente` (telco:0001, 0002, 0006, 0007, 0008,
+  0009), toutes `is_simulated = true`, rédigées avec le prompt `retention_text_v2` et validées au
+  premier essai (aucun événement `text_rejected`). Exemple de justification : « Probabilité de churn
+  de 55 % et CLV de revenu de 120 (unité de la source) : l'offre « Bonus fidélité 5 » (coût 5, unité
+  de la source) est la mieux classée par les règles. Le gain de rétention est une hypothèse simulée,
+  non mesurée. » ; motifs d'inéligibilité des
   autres clients : `segment_not_allowed` 2, `churn_below_min` 1, `clv_below_min` 1,
   `clv_unavailable:horizon_beyond_follow_up` 1, `no_churn_score` 1, `proposal_in_progress` 1.
-- Run 2 (relance) : `no_eligible`, **aucun doublon** (`proposal_in_progress` 7, `recent_action` 6) ;
+- Run 2 (relance, 2 s) : `no_eligible`, **aucun doublon** (`proposal_in_progress` 7, `recent_action` 6) ;
   la base contient toujours 6 propositions pour 6 clients distincts.
 
 **Mode réel (API, Keycloak local, Gold reproduisant l'état publié)**
@@ -94,7 +98,9 @@ Mesures du 20/12/2026, machine Linux (WSL2), 16 cœurs, 7,6 Go de RAM, sans GPU.
 **Contrôle visuel** (build de production, 1440 et 1024 px), captures hors dépôt dans
 `~/code/pfa-ci/data/agents/screens/` : `proposals_list_1440.png`, `proposals_list_1024.png`,
 `proposal_detail_1440.png`, `proposal_detail_1024.png`, `proposals_empty_1440.png`,
-`proposal_not_found_1440.png`.
+`proposal_not_found_1440.png`. À 1024 px, le tableau de la liste ne défile pas horizontalement,
+les identifiants client ne sont jamais coupés et les codes techniques ne se coupent qu'après « _ »
+(vérification automatique de la mise en page en plus de la relecture des captures).
 
 ## Hypothèses et limites
 

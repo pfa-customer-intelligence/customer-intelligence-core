@@ -188,14 +188,25 @@ Toute limite atteinte arrête le run dans un état compréhensible (`failed` + `
 propositions concernées restent `preparee` avec ce motif, sans action commerciale.
 
 Appel : `POST /api/chat`, `format` = schéma JSON `{justification, texte_commercial}`,
-`temperature = 0`, `num_predict = 512`. Prompt versionné `prompts/retention_text_v1.md`
-(`prompt_version` enregistrée). Les données passent dans un bloc `<<<DONNEES>>> … <<<FIN_DONNEES>>>`
+`temperature = 0`, `num_predict = 512`. Prompt versionné `prompts/retention_text_v2.md`
+(`prompt_version = retention_text_v2` enregistrée sur chaque proposition) ; `retention_text_v1.md`
+reste dans le dépôt pour les propositions déjà rédigées avec lui.
+
+Format des nombres (v2) : les nombres sont transmis au LLM **en texte, déjà écrits à la française**
+(virgule décimale, sans « ,0 » inutile, sans séparateur de milliers, arrondis à 2 décimales) :
+`0.55` → probabilité « 55 » %, `55.5` → « 55,5 », `120.0` → « 120 », `5.0` → « 5 », `0.25` → « 0,25 ».
+Une valeur absente reste absente (`null`), jamais « 0 ». Gabarit de la justification :
+« Probabilité de churn de {probabilite_churn_pourcent} % et CLV de revenu de {clv_revenu} (unité de
+la source) : l'offre « {libelle} » (coût {cout}, unité de la source) est la mieux classée par les
+règles. Le gain de rétention est une hypothèse simulée, non mesurée. » Le gabarit du texte
+commercial est inchangé. Les données passent dans un bloc `<<<DONNEES>>> … <<<FIN_DONNEES>>>`
 marqué comme contenu ; les balises sont neutralisées dans les valeurs (AI-02). Aucun identifiant
 client n'est transmis au LLM.
 
 Validation de la sortie (rejet → nouvelle tentative avec les motifs) : schéma strict (aucun autre
 champ : un statut ou une offre proposés par le LLM sont ignorés et rejetés), tout nombre doit figurer
-dans les preuves, aucune promesse d'effet (`garanti`, taux de rétention, certitude…), aucune annonce
+dans les preuves (les deux écritures d'une même valeur sont acceptées : « 55 », « 55,0 », « 55.0 » ;
+tout autre nombre, dates et versions comprises, est refusé), aucune promesse d'effet (`garanti`, taux de rétention, certitude…), aucune annonce
 de décision, aucune devise, pas de vocabulaire interne dans le texte client (churn, score, segment,
 coût, rétention, hypothèse…), le lift n'apparaît pas dans le texte client, et la justification
 présente le gain comme une **hypothèse simulée**.
