@@ -22,6 +22,10 @@ from app.core import security  # noqa: E402
 from app.main import app  # noqa: E402
 
 
+def pytest_configure(config):
+    config.addinivalue_line("markers", "ollama: test réel contre Ollama local, ignoré sauf RUN_OLLAMA=1")
+
+
 @pytest.fixture(scope="session")
 def rsa_keys():
     private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
