@@ -396,7 +396,7 @@ def test_cop02_rows_are_capped_and_truncation_is_never_a_total(settings):
     assert "non vérifiable" in item["comment_message"]
     assert llm.kinds().count("commentaire") == settings.agent_max_llm_attempts
     assert data_of(llm.calls[-1][1])["tronque"] is True
-    assert validate_comment(json.dumps({"commentaire": "Les clients telco:0001 et telco:0002 paient 50 et 70."}),
+    assert validate_comment(json.dumps({"commentaire": "Le client telco:0001 paie 50, le client telco:0002 paie 70."}),
                             item["rows"], "telco", True)[1] == []
 
 
@@ -515,24 +515,251 @@ def test_t16_numbers_must_come_from_cells():
     rows = [["Month-to-Month", 2, 60.0], ["Two Year", 1, 0.6512], ["2017-02", 3, None]]
     def check(text, source="telco", truncated=False):
         return validate_comment(json.dumps({"commentaire": text}, ensure_ascii=False), rows, source, truncated)[1]
-    assert check("Deux contrats : 2 et 1 clients, charge moyenne 60 ; ratio 0,65 soit 65,12 %, mois 2017-02.") == []
-    assert check("La charge moyenne atteint 61.") == ["unknown_number"]
+    assert check("Month-to-Month regroupe 2 clients pour une charge moyenne de 60 ; Two Year regroupe 1 client au ratio "
+                 "0,65 soit 65,12 % ; le mois 2017-02 compte 3 lignes.") == []
+    assert check("La charge moyenne Month-to-Month atteint 61.") == ["unknown_number"]
     # Un ratio de 0,6512 s'écrit 65,12 % (ou 65 %), jamais « 0,65 % ».
-    assert check("Le ratio vaut 0,65 %.") == ["unknown_percent"]
-    assert check("Le ratio vaut 65 %, la charge 60.") == []
-    assert check("Résultat partiel au total de 3 lignes.", truncated=True) == ["total_on_truncated_result"]
-    assert check("Le churn concerne 1 client.", source="amex") == ["amex_is_default_not_churn"]
-    assert check("Le défaut de paiement à 120 jours concerne 1 client.", source="amex") == []
-    assert check("Nous recommandons d'approuver l'offre pour 2 clients.") == ["decision_claim"]
-    assert check("La charge moyenne atteint 60 euros.") == ["currency"]
+    assert check("Le ratio de Two Year vaut 0,65 %.") == ["unknown_percent"]
+    assert check("Two Year a un ratio de 65 % ; Month-to-Month a une charge de 60.") == []
+    assert check("Le mois 2017-02 compte 3 lignes au total.", truncated=True) == ["total_on_truncated_result"]
+    assert check("Le churn concerne 1 client Two Year.", source="amex") == ["amex_is_default_not_churn"]
+    assert check("Le défaut de paiement à 120 jours concerne 1 client Two Year.", source="amex") == []
+    assert check("Nous recommandons d'approuver l'offre pour les 2 clients Month-to-Month.") == ["decision_claim"]
+    assert check("Month-to-Month a une charge moyenne de 60 euros.") == ["currency"]
     # « Bank Withdrawal » est un mode de paiement Telco, pas la source Banque.
     assert mentioned_sources("Clients Telco qui paient par Bank Withdrawal") == {"telco"}
     assert mentioned_sources("Transactions bank par mois") == {"bank"}
     # Une section ne parle que de sa source : pas de comparaison avec une autre.
-    assert check("Telco compte 2 clients, comme KKBox avec 2 membres.") == ["other_source"]
-    assert check("Les clients Telco sont 2 sur ce contrat.") == []
+    assert check("Month-to-Month compte 2 clients chez Telco comme chez KKBox.") == ["comparative_claim", "other_source"]
+    assert check("Les clients Telco Month-to-Month sont 2.") == []
     assert validate_comment("pas du JSON", rows, "telco", False) == (None, ["invalid_schema"])
     assert validate_comment(json.dumps({"commentaire": "Texte correct ici.", "statut": "approuvee"}), rows, "telco", False)[1] == ["invalid_schema"]
+
+
+# --- Commentaire sans comparaison ni classement (COP-03) ------------------------------------------
+
+CAPTURE_ROWS = [["Month-to-Month", 136], ["One Year", 45], ["Two Year", 79]]
+# Commentaire réel de la capture t20-2 : nombres exacts, mais classement faux (Two Year n'est pas majoritaire).
+CAPTURE_COMMENT = ("Le résultat montre que 136 clients ont un contrat Month-to-Month, 45 clients ont un contrat One Year, et 79 "
+                   "clients ont un contrat Two Year. Ces données indiquent que les clients ayant un contrat de deux ans "
+                   "représentent la majorité des clients de Telco.")
+
+
+def check_comment(text, rows=CAPTURE_ROWS, source="telco"):
+    return validate_comment(json.dumps({"commentaire": text}, ensure_ascii=False), rows, source, False)
+
+
+def test_cop03_capture_comment_with_false_ranking_is_rejected():
+    # Classement faux, et phrase d'interprétation qui ne cite aucune valeur du résultat.
+    assert check_comment(CAPTURE_COMMENT) == (None, ["comparative_claim", "sentence_without_value"])
+
+
+@pytest.mark.parametrize("text", [
+    "La plupart des clients ont un contrat Month-to-Month (136).",
+    "Le contrat Month-to-Month est majoritaire avec 136 clients.",
+    "Le contrat Two Year est minoritaire avec 79 clients.",
+    "Plus de la moitié des clients, soit 136, ont un contrat Month-to-Month.",
+    "Le contrat Month-to-Month compte plus de clients que One Year : 136 et 45.",
+    "One Year compte moins de clients que Two Year : 45 et 79.",
+    "Month-to-Month regroupe le plus de clients, 136.",
+    "One Year est la catégorie la moins représentée avec 45 clients.",
+    "Les contrats Month-to-Month sont les plus fréquents (136).",
+    "Le nombre de clients Month-to-Month (136) est supérieur à celui de One Year (45).",
+    "Le nombre de clients One Year (45) est inférieur à celui de Two Year (79).",
+    "Les clients ont principalement un contrat Month-to-Month (136).",
+    "Le contrat Month-to-Month est le contrat principal avec 136 clients.",
+    "Month-to-Month domine avec 136 clients.",
+    "Le contrat dominant est Month-to-Month (136).",
+    "L'essentiel des clients a un contrat Month-to-Month (136).",
+    "La tendance est aux contrats Month-to-Month (136).",
+    "Les contrats Two Year augmentent : 79 clients.",
+    "Les contrats One Year diminuent : 45 clients.",
+    "Hausse des contrats Two Year : 79 clients.",
+    "Baisse des contrats One Year : 45 clients.",
+    "Month-to-Month double presque Two Year : 136 et 79.",
+    "Month-to-Month triple One Year : 136 et 45.",
+    "Les contrats Month-to-Month, 136, sont beaucoup plus élevés que les One Year, 45.",
+    # Formulations relevées en relecture : classement, opposition, proportion, évolution.
+    "Le contrat Month-to-Month compte 136 clients, suivi du contrat Two Year avec 79 clients et du contrat One Year avec 45 clients.",
+    "Le contrat Month-to-Month compte 136 clients contre 45 clients pour le contrat One Year.",
+    "Le contrat Month-to-Month devance avec 136 clients le contrat Two Year avec 79 clients.",
+    "Seuls 45 clients ont un contrat One Year.",
+    "Une forte proportion des clients est en Month-to-Month avec 136.",
+    "Le contrat Month-to-Month représente une large part des clients avec 136.",
+    "Month-to-Month avec 136 clients dépasse One Year avec 45 clients.",
+    "Month-to-Month avec 136 clients surpasse les autres contrats.",
+    "Month-to-Month l'emporte avec 136 clients.",
+    "Two Year avec 79 clients reste marginal.",
+    "Month-to-Month est populaire avec 136 clients.",
+    "Les clients préfèrent Month-to-Month avec 136 clients.",
+    "Month-to-Month avec 136 clients est le contrat de référence.",
+    "Le contrat Month-to-Month compte 136 clients, trois fois les One Year.",
+    "Les clients sont généralement en Month-to-Month (136).",
+    "Le nombre de clients passe de 45 en One Year à 136 en Month-to-Month.",
+    "Les contrats évoluent de 45 en One Year à 79 en Two Year.",
+    "Le contrat Month-to-Month marque un pic avec 136 clients et One Year un creux avec 45 clients.",
+    "Two Year avec 79 clients est intermédiaire.",
+    "Month-to-Month avec 136 clients sort du lot.",
+    "Month-to-Month avec 136 clients pèse lourd.",
+    "Month-to-Month avec 136 clients : les clients évitent l'engagement.",
+    "Le contrat Month-to-Month compte 136 clients, ce qui reflète une préférence.",
+    # Seconde relecture : restriction, variation, rang, fréquence, rapprochement, niveau.
+    "Le contrat One Year ne compte que 45 clients.",
+    "Le contrat One Year n'a que 45 clients.",
+    "Le contrat Two Year compte 79 clients, en deuxième position.",
+    "Le contrat Two Year arrive au deuxième rang avec 79 clients.",
+    "Les contrats sont ordonnés : Month-to-Month avec 136 clients, Two Year avec 79 clients.",
+    "Le contrat Month-to-Month est courant avec 136 clients.",
+    "Le contrat Month-to-Month est fréquent avec 136 clients.",
+    "Le contrat Month-to-Month est très répandu avec 136 clients.",
+    "Le contrat Month-to-Month attire 136 clients.",
+    "Le contrat Two Year compte 79 clients, autant que jamais.",
+    "Le contrat Two Year compte 79 clients, un niveau proche du contrat One Year avec 45 clients.",
+    "Le contrat Month-to-Month compte 136 clients mais le contrat One Year compte 45 clients.",
+    "Le contrat Month-to-Month compte 136 clients, loin du contrat One Year avec 45 clients.",
+    "Le contrat One Year compte 45 clients, un niveau modeste.",
+    "Le contrat One Year compte 45 clients, en repli.",
+    "Le contrat Two Year grimpe à 79 clients.",
+    "Le contrat One Year tombe à 45 clients.",
+    "Le contrat Two Year culmine à 79 clients.",
+    # Troisième relecture.
+    "Le contrat Two Year compte 79 clients, un nombre plus bas.",
+    "Le contrat One Year a un nombre moins élevé de clients, 45.",
+    "Le nombre de clients One Year est passé à 45.",
+    "Le contrat One Year redescend à 45 clients.",
+    "Le contrat One Year plonge à 45 clients.",
+    "Le contrat Month-to-Month est fréquemment choisi par 136 clients.",
+    "Le contrat Month-to-Month est très choisi avec 136 clients.",
+    "Le contrat One Year est rarement choisi avec 45 clients.",
+    "Le contrat Month-to-Month compte un grand nombre de clients, 136.",
+    "Le contrat Month-to-Month est le contrat favori avec 136 clients.",
+    "Le contrat Month-to-Month compte 136 clients, cependant le contrat One Year compte 45 clients.",
+    "Le contrat Month-to-Month compte 136 clients, en revanche le contrat One Year compte 45 clients.",
+    "Les contrats One Year et Two Year ont des effectifs équivalents, 45 et 79.",
+    "Les effectifs sont légèrement différents, 45 pour One Year et 79 pour Two Year.",
+    "Le contrat Month-to-Month compte environ 136 clients.",
+    "Les effectifs vont de 136 pour Month-to-Month à 45 pour One Year.",
+    "Le contrat Month-to-Month compte 136 clients, puis le contrat One Year 45 clients.",
+    # Quatrième relecture : jugement, ordre.
+    "Le contrat Month-to-Month compte 136 clients, un niveau préoccupant.",
+    "Les clients Month-to-Month sont à risque, 136 clients.",
+    "Le contrat Month-to-Month compte 136 clients, ce qui mérite une attention particulière.",
+    "Le contrat Month-to-Month avec 136 clients est bien au-delà du contrat One Year avec 45 clients.",
+    "Le contrat One Year compte 45 clients après 136 clients pour Month-to-Month.",
+    "Le contrat Two Year vient ensuite avec 79 clients.",
+    "Le contrat One Year compte 45 clients, le contrat suivant 79 clients.",
+    "Les contrats Two Year se contractent à 79 clients.",
+    # Cinquième relecture : superlatif et jugement de qualité.
+    "Le contrat Month-to-Month est le meilleur contrat avec 136 clients.",
+    "Le contrat Two Year compte 79 clients, un bon résultat.",
+    "Le contrat One Year compte 45 clients, un résultat satisfaisant.",
+    "Le contrat One Year compte 45 clients, un mauvais résultat.",
+    "Le contrat One Year compte 45 clients, un niveau anormal.",
+    "Le contrat Month-to-Month compte 136 clients, un succès.",
+])
+def test_cop03_comparison_ranking_or_generalization_is_rejected(text):
+    assert "comparative_claim" in check_comment(text)[1], text
+
+
+@pytest.mark.parametrize("text", [
+    "136 clients ont un contrat Month-to-Month.",
+    "136 clients ont un contrat Month-to-Month, 45 un contrat One Year et 79 un contrat Two Year.",
+    "Le résultat montre que 136 clients ont un contrat Month-to-Month.",
+])
+def test_cop03_descriptive_comment_is_accepted(text):
+    assert check_comment(text) == (text, [])
+
+
+@pytest.mark.parametrize("text", [
+    "Contrat Month-to-Month : 136 clients.",
+    "Month-to-Month : 136 clients ; One Year : 45 clients ; Two Year : 79 clients.",
+    "Pour le contrat Month-to-Month, on compte 136 clients.",
+    "Les clients du contrat Two Year sont 79, ceux du contrat One Year sont 45.",
+    "Month-to-Month (136), One Year (45), Two Year (79).",
+])
+def test_cop03_natural_descriptive_layouts_are_accepted(text):
+    assert check_comment(text) == (text, [])
+
+
+def test_cop03_result_values_are_not_read_as_comparison_words():
+    # Une catégorie du résultat (« Plus », « Haut débit ») n'est pas un terme de comparaison.
+    rows = [["Plus", 10], ["Haut débit", 5]]
+    text = "Le forfait Plus compte 10 clients ; le forfait Haut débit compte 5 clients."
+    assert check_comment(text, rows=rows) == (text, [])
+    assert check_comment("Le forfait Plus compte le plus de clients, 10.", rows=rows)[1] == ["comparative_claim"]
+    # En tête de phrase, « Plus » reste lu ; une valeur courte (« No ») n'efface pas un mot qui la contient.
+    assert check_comment("Plus de clients ont le forfait Haut débit : 5.", rows=rows)[1] == ["comparative_claim"]
+    partner = [["No", 100], ["Yes", 42]]
+    assert check_comment("Notamment, 100 clients ont Partner No.", rows=partner)[1] == ["comparative_claim"]
+    assert check_comment("Les clients Partner No sont 100 et les clients Partner Yes sont 42.", rows=partner)[1] == []
+
+
+def test_cop03_column_names_are_not_comparison_words():
+    # Le nom de colonne « total_revenue » ne se lit pas comme le verbe « revenir ».
+    rows = [["Month-to-Month", 9000.5], ["One Year", 4000.25]]
+    text = "Le total_revenue du contrat Month-to-Month est de 9000,5."
+    assert check_comment(text, rows=rows) == (text, [])
+    assert check_comment("Le contrat One Year est revenu à 4000,25.", rows=rows)[1] == ["comparative_claim"]
+
+
+def test_cop03_result_value_naming_a_source_is_not_another_source():
+    # « Bank transfer (automatic) » est un mode de paiement Telco, pas la source Bank.
+    rows = [["Electronic check", 0.45], ["Mailed check", 0.19], ["Bank transfer (automatic)", 0.17]]
+    text = ("Le taux de churn d'Electronic check est de 45 %, celui de Mailed check de 19 % "
+            "et celui de Bank transfer (automatic) de 17 %.")
+    assert check_comment(text, rows=rows) == (text, [])
+    assert "other_source" in check_comment("Le taux de churn d'Electronic check est de 45 %, comme chez Bank.", rows=rows)[1]
+
+
+def test_cop03_every_sentence_cites_a_value_of_the_result():
+    # Une phrase sans valeur du résultat est une interprétation, quel que soit son vocabulaire.
+    text = "136 clients ont un contrat Month-to-Month. Les clients évitent manifestement l'engagement."
+    assert check_comment(text) == (None, ["comparative_claim", "sentence_without_value"])
+    text = "136 clients ont un contrat Month-to-Month. Cela traduit un choix de souplesse."
+    assert "sentence_without_value" in check_comment(text)[1]
+    assert check_comment("Les clients aiment la souplesse. 136 clients ont un contrat Month-to-Month.")[1] == ["sentence_without_value"]
+
+
+def test_cop03_comparative_comment_is_retried_with_hint_then_table_only(settings):
+    llm = FakeLLM(frame=frame(sources=["telco"]), sql=TELCO_BY_CONTRACT,
+                  comment="Les contrats Month-to-Month représentent la majorité des clients.")
+    run = ask(settings, "Clients Telco par contrat", llm)
+    item = section(run, "telco")
+    assert llm.kinds().count("commentaire") == settings.agent_max_llm_attempts
+    assert item["status"] == "answered" and item["rows"] and item["comment"] is None
+    assert item["comment_status"] == "unverifiable" and item["comment_message"].startswith("Commentaire non vérifiable")
+    feedback = llm.calls[-1][1][1]["content"]
+    assert "comparative_claim (décris seulement les valeurs de chaque ligne" in feedback
+    # Une seconde tentative descriptive est retenue.
+    llm = FakeLLM(frame=frame(sources=["telco"]), sql=TELCO_BY_CONTRACT,
+                  comment=["Month-to-Month domine.", "Le contrat Month-to-Month regroupe 2 clients."])
+    item = section(ask(settings, "Clients Telco par contrat", llm), "telco")
+    assert item["comment"] == "Le contrat Month-to-Month regroupe 2 clients." and item["comment_status"] == "verified"
+
+
+KKBOX_ROWS = [[9, 57], [4, 58], [3, 60], [7, 65]]
+
+
+def test_cop03_number_must_be_cited_with_its_row():
+    # Commentaire réel (sonde Ollama) : le code de canal 9 lu comme un nombre de membres, libellés inventés.
+    real = "9 membres via ligne de vente, 57 via site web, 58 via téléphone, 60 via application mobile, 65 via autres canaux."
+    assert check_comment(real, rows=KKBOX_ROWS, source="kkbox") == (None, ["number_without_row"])
+    assert check_comment("57 membres sont inscrits via le canal 4.", rows=KKBOX_ROWS, source="kkbox")[1] == ["number_without_row"]
+    good = "Le canal 9 compte 57 membres, le canal 4 compte 58 membres."
+    assert check_comment(good, rows=KKBOX_ROWS, source="kkbox") == (good, [])
+    # Nombres intervertis entre deux propositions : chacune est jugée seule dès qu'elle cite deux valeurs.
+    swapped = "Le canal 9 compte 58 membres, le canal 4 compte 57 membres."
+    assert check_comment(swapped, rows=KKBOX_ROWS, source="kkbox")[1] == ["number_without_row"]
+    assert check_comment("Les canaux 9 et 4 comptent 58 et 57 membres.", rows=KKBOX_ROWS, source="kkbox")[1] == ["number_without_row"]
+    # Valeur de ligne dans la proposition voisine quand la proposition du nombre n'en cite qu'une.
+    months = [["2017-01", 69.93], ["2017-02", 70.1]]
+    assert check_comment("En 2017-01, 69,93 de charge moyenne.", rows=months)[1] == []
+    assert check_comment("En 2017-01, 70,1 de charge moyenne.", rows=months)[1] == ["number_without_row"]
+    # Long identifiant (avec « : ») et ligne unique : rien à confondre.
+    rows = [["kkbox:glX3l7pVvIOBQz1eaMPBiOeg8ZCr9ulmF4CCj3uTz+Z=", 1225.0], ["kkbox:eTIYYDQizCUtK7JM6nQCeOEWPIRkY9SyXSWNi1tAnF5=", 1204.0]]
+    text = "Le membre kkbox:glX3l7pVvIOBQz1eaMPBiOeg8ZCr9ulmF4CCj3uTz+Z= a payé 1225."
+    assert check_comment(text, rows=rows, source="kkbox") == (text, [])
+    assert check_comment("Le taux de défaut de paiement à 120 jours vaut 0,25.", rows=[[0.25, 4]], source="amex")[1] == []
 
 
 # --- Injection (T17, AI-02) -----------------------------------------------------------------------

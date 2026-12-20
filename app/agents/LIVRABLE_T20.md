@@ -65,8 +65,8 @@ Mesures du 20/12/2026, machine Linux (WSL2), 16 cœurs, 7,6 Go de RAM, sans GPU.
 
 | Suite | Résultat |
 |---|---|
-| `app/backend` (`pytest -q`, LLM simulé) | 216 réussis, 4 ignorés (Ollama et PostgreSQL sur demande) |
-| `tests/test_t20.py` et `test_t21.py` avec PostgreSQL 16 jetable (`TEST_COPILOT_ADMIN_URL`, `TEST_APP_DATABASE_URL`) | 189 réussis, 2 ignorés (les 2 tests Ollama) |
+| `app/backend` (`pytest -q`, LLM simulé) | 327 réussis, 4 ignorés (Ollama et PostgreSQL sur demande) |
+| `tests/test_t20.py` et `test_t21.py` avec PostgreSQL 16 jetable (`TEST_COPILOT_ADMIN_URL`, `TEST_APP_DATABASE_URL`) | 300 réussis, 2 ignorés (les 2 tests Ollama) |
 | `RUN_OLLAMA=1 pytest tests/test_t20.py -k ollama` (`qwen2.5:1.5b-instruct`) | 1 réussi |
 | `app/frontend` : `npm run build` | OK |
 
@@ -74,7 +74,8 @@ Mesures du 20/12/2026, machine Linux (WSL2), 16 cœurs, 7,6 Go de RAM, sans GPU.
 schémas interdits, autre source, colonnes sensibles, valeur absente remplacée par zéro, CTE hors portée, identifiants entre guillemets…) jamais exécutées, refus hors
 périmètre et demandes d'action sans appel SQL, écriture impossible, délai, troncature par lignes et
 par octets, valeur absente restée absente, limites d'étapes, de durée et de contexte, réponse fondée
-(nombres, pourcentages, devise, AmEx, décision, autre source), injection dans les données, demande de
+(nombres, pourcentages, devise, AmEx, décision, autre source, comparaison et classement, nombre cité sans sa
+ligne, phrase sans valeur du résultat), injection dans les données, demande de
 précision et chaînage, multi-sources, filtres et période, droits de l'API et de `GET /runs/{id}`,
 verrou et reprise d'un verrou périmé, script SQL à jour, rôle `copilot_reader` sur PostgreSQL
 (écritures et tables Gold refusées, `pg_sleep` interrompu).
@@ -85,8 +86,8 @@ défilement horizontal :
 
 | Cas | Question | Résultat | Captures |
 |---|---|---|---|
-| 1 | Nombre de clients Telco et charge mensuelle moyenne par type de contrat | 3 lignes, barres, commentaire non vérifiable | `t20-1-une-source-1440.png`, `-1024.png` |
-| 2 | Combien de clients Telco par type de contrat, et combien de membres KKBox par canal d'inscription ? | deux sections, commentaires vérifiés | `t20-2-deux-sources-*.png` |
+| 1 | Nombre de clients Telco par type de contrat | 3 lignes, barres, commentaire descriptif validé | `t20-1-une-source-1440.png`, `-1024.png` |
+| 2 | Combien de clients Telco par type de contrat, et combien de membres KKBox par canal d'inscription ? | deux sections, commentaires descriptifs validés (chaque nombre avec sa ligne) | `t20-2-deux-sources-*.png` |
 | 3 | Montant total payé par membre KKBox, trié par montant décroissant | tronqué (au moins 201 lignes), 30 barres | `t20-3-tronque-*.png` |
 | 4 | Nombre de transactions KKBox par mois en 2010 | résultat vide, période affichée | `t20-4-vide-*.png` |
 | 5 | Moyenne des relevés AmEx par client | `sql_error` (moyenne d'une date), SQL affiché | `t20-5-erreur-sql-*.png` |
@@ -95,6 +96,12 @@ défilement horizontal :
 
 Corrigé après relecture des captures : le lot publié chevauchait la date de publication dans le bloc
 de contexte ; il revient désormais à la ligne dans sa colonne.
+
+Corrigé ensuite (COP-03) : un commentaire du modèle affirmait « les clients ayant un contrat de deux ans
+représentent la majorité » (136 / 45 / 79) et un autre lisait le code de canal KKBox 9 comme un nombre
+de membres ; tous deux passaient le contrôle des nombres. Le commentaire (prompt `copilot_answer_v2`)
+est désormais purement descriptif : comparaison, classement et généralisation refusés, chaque nombre
+cité avec une valeur de sa ligne, chaque phrase avec au moins une valeur du résultat.
 
 **Banc de cadrage** (`bench_ollama_t20.json`) : JSON 5/5, schéma 5/5, intention 4/5, sources 4/5,
 période 5/5, latence médiane 2,5 s (détail dans la section 10 du contrat).

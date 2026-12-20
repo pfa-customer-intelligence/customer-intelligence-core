@@ -47,7 +47,9 @@ AGENT_MAX_STEPS`. Cadrage : `Frame` pydantic `extra=forbid` (`intention` ∈ `an
 `question_precision` ≤ 300 caractères). Une question de précision du LLM qui cite une source hors
 périmètre est remplacée par un message fixe.
 
-Prompts versionnés : `prompts/copilot_frame_v1.md`, `copilot_sql_v1.md`, `copilot_answer_v1.md`.
+Prompts versionnés : `prompts/copilot_frame_v1.md`, `copilot_sql_v1.md`, `copilot_answer_v2.md`
+(`copilot_answer_v1.md` reste dans le dépôt : v2 interdit comparaison, classement et généralisation,
+et demande de citer chaque nombre avec sa ligne).
 Données transmises dans le bloc `<<<DONNEES>>> … <<<FIN_DONNEES>>>` de T21, balises neutralisées
 dans les valeurs (AI-02).
 
@@ -125,10 +127,42 @@ lignes et troncature, note de la source.
 Graphique, calculé depuis les lignes (première paire de colonnes adaptée) : barres (texte + nombre)
 ou courbe (date + nombre) ; les valeurs absentes ne sont pas tracées et sont comptées à part.
 
-Commentaire LLM (une à trois phrases), accepté seulement si : schéma strict, tout nombre présent dans les
-cellules (un pourcentage = ratio × 100 ; 120 accepté pour AmEx), aucun total sur un résultat tronqué,
-aucun churn AmEx, aucune décision ni approbation, aucune devise, aucune autre source citée. Sinon
-nouvelle tentative avec le motif, puis tableau seul et « Commentaire non vérifiable ». Les messages
+Commentaire LLM (une à trois phrases), purement descriptif (COP-03), accepté seulement si :
+
+- schéma strict ;
+- tout nombre présent dans les cellules (un pourcentage = ratio × 100 ; 120 accepté pour AmEx) ;
+- chaque nombre tiré du résultat cité avec une autre valeur de sa ligne (catégorie, date, code,
+  identifiant ou autre nombre), dans sa proposition, ou dans une proposition voisine de la même
+  phrase quand la sienne ne cite qu'une valeur du résultat : « 136 clients ont un contrat
+  Month-to-Month », « Pour le contrat Month-to-Month, on compte 136 clients », et non « 9 membres
+  via le site web » quand 9 est un code de canal, ni « le canal 9 compte 58 membres, le canal 4
+  compte 57 membres » quand les nombres sont intervertis (`number_without_row`) ; un résultat
+  d'une seule ligne n'est pas concerné ;
+- chaque phrase cite au moins une valeur du résultat : une phrase sans valeur est une
+  interprétation, quel que soit son vocabulaire (`sentence_without_value`) ;
+- aucune comparaison, aucun classement ni aucune généralisation ou interprétation
+  (`comparative_claim`, comparaison sans accents comme `FORBIDDEN` de T21) : « majorité », « la
+  plupart », « minoritaire », « moitié », « plus/moins … que », « plus de », « le/la/les plus »,
+  « le/la/les moins », « supérieur », « inférieur », « principal(ement) », « dominant », « domine »,
+  « essentiel(lement) », « tendance », « augmente », « diminue », « hausse », « baisse », « double »,
+  « triple », et les termes du même ordre : classement et opposition (« en tête », « devance »,
+  « suivi de », « contre », « dépasse », « seul », « ne … que », « deuxième », « rang »),
+  rapprochement (« mais », « autant », « comme », « proche », « loin »), proportion (« proportion »,
+  « part », « fois », « quasi »), évolution (« passe de », « évolue », « monte », « tombe », « repli »,
+  « stable », « pic », « creux »), intensité et fréquence (« élevé », « faible », « fort », « modeste »,
+  « marginal », « populaire », « courant », « fréquent », « très », « souvent »), opposition et
+  similarité (« cependant », « en revanche », « équivalent », « légèrement »), approximation
+  (« environ », « jusqu'à »), ordre (« après », « ensuite », « suivant »), jugement (« préoccupant »,
+  « à risque », « attention », « au-delà », « bon », « meilleur », « satisfaisant », « anormal »,
+  « succès »), « plus » et « moins » seuls, et interprétation
+  (« indique », « reflète », « traduit », « préfèrent », « donc ») ; une valeur du résultat écrite
+  telle quelle (« le forfait Plus »), hors tête de phrase, n'est pas lue comme un terme de comparaison ;
+- aucun total sur un résultat tronqué, aucun churn AmEx, aucune décision ni approbation, aucune
+  devise, aucune autre source citée (une valeur du résultat comme « Bank transfer (automatic) » chez
+  Telco n'est pas la source Bank).
+
+Sinon nouvelle tentative avec le motif et sa consigne de correction, puis, après
+`AGENT_MAX_LLM_ATTEMPTS`, tableau seul et « Commentaire non vérifiable ». Les messages
 d'erreur sont fixes et sans chiffre.
 
 ## 7. Tables et états
@@ -191,9 +225,11 @@ précision (aucune source citée, plusieurs devinées).
   `sql_rejected` après les tentatives, ou en `sql_error` (moyenne d'une date, par exemple) ; le
   modèle ajoute parfois un filtre ou une période non demandés, visibles dans « Filtres de la requête ».
   `qwen2.5:7b-instruct` est conseillé à partir de 16 Go.
-- Le contrôle du commentaire est numérique et lexical : un commentaire dont les nombres viennent des
-  cellules peut contenir une interprétation fausse (« majorité », tendance) ; il reste marqué comme
-  commentaire, sous le tableau et le contexte produits par le code.
+- Les contrôles du commentaire sont lexicaux : ils peuvent écarter un commentaire juste (tableau seul,
+  « Commentaire non vérifiable »), et une comparaison formulée hors de la liste de mots, dans une
+  phrase qui cite une valeur du résultat (« entre X et Y », « un total de … » sur un résultat
+  complet), peut encore passer ; une ligne de résultat d'une seule
+  valeur, ou un résultat d'une seule ligne, n'est pas contrôlé sur l'association nombre-ligne.
 - Le découpage de la question par source est lexical (propositions séparées par « , », « ; », « et »,
   « puis ») : une proposition qui ne cite aucune source est envoyée à chaque branche.
 - Aucune reprise d'un run interrompu : la question se repose (verrou repris après `AGENT_MAX_SECONDS`).
