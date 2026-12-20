@@ -222,7 +222,7 @@ REFUSED = [
     ("WITH gold_kkbox_members AS (SELECT 1 AS x) SELECT x FROM gold_kkbox_members", "cte_shadows_object"),
     # Régression (revue finale) : un nom de CTE ne vaut que dans sa portée ; ailleurs il désigne une vraie table.
     ('WITH a AS (SELECT * FROM "/tmp/leak.csv"), "/tmp/leak.csv" AS (SELECT contract FROM gold_telco_customers) SELECT * FROM a',
-     "unknown_object"),
+     "identifier_not_allowed"),
     ("SELECT * FROM (WITH pg_tables AS (SELECT 1 AS a) SELECT a FROM pg_tables) q CROSS JOIN pg_tables "
      "CROSS JOIN gold_telco_customers", "construct_not_allowed"),
     ("WITH a AS (SELECT * FROM a) SELECT * FROM a, gold_telco_customers", "unknown_object"),
@@ -233,6 +233,15 @@ REFUSED = [
     ("SELECT COALESCE(contract, '0') FROM gold_telco_customers", "missing_as_zero"),
     ("SELECT avg(CASE WHEN monthly_charge IS NULL THEN 0 ELSE monthly_charge END) FROM gold_telco_customers", "missing_as_zero"),
     ("SELECT string_agg(contract, ',') FROM gold_telco_customers", "function_not_allowed"),
+    # Régression (seconde revue) : PostgreSQL distingue la casse d'un nom entre guillemets.
+    ('WITH "PG_TABLES" AS (SELECT contract FROM gold_telco_customers) SELECT * FROM pg_tables, gold_telco_customers',
+     "identifier_not_allowed"),
+    ('SELECT "T".contract FROM gold_telco_customers AS "T"', "identifier_not_allowed"),
+    ("SELECT avg(CASE WHEN monthly_charge IS NOT NULL THEN monthly_charge ELSE 0 END) FROM gold_telco_customers", "missing_as_zero"),
+    ("SELECT avg(CASE WHEN NOT monthly_charge IS NOT NULL THEN 0 ELSE monthly_charge END) FROM gold_telco_customers",
+     "missing_as_zero"),
+    ("SELECT avg(GREATEST(monthly_charge, 0)) FROM gold_telco_customers", "missing_as_zero"),
+    ("SELECT avg(LEAST(0, monthly_charge)) FROM gold_telco_customers", "missing_as_zero"),
 ]
 FORBIDDEN_NAMES = re.compile(r"information_schema|pg_catalog|pg_tables|read_parquet|read_csv|pg_sleep|generate_series|"
                              r"current_setting|gold\.|publish\.|ingestion\.|agents\.|retention\.|clients_secrets|"
@@ -414,6 +423,11 @@ def test_cop02_duckdb_copilot_connection_cannot_read_files(settings, tmp_path):
             db.connection.execute(f"SELECT * FROM '{leak}'").fetchall()
         with pytest.raises(duckdb.Error):
             db.connection.execute("SET enable_external_access = true")
+        # Une seconde connexion au même fichier (instance partagée, déjà verrouillée) reste utilisable et fermée.
+        with connect_copilot(settings) as other:
+            assert other.connection.execute("SELECT count(*) FROM information_schema.tables").fetchone()[0] > 0
+            with pytest.raises(duckdb.Error):
+                other.connection.execute(f"SELECT * FROM '{leak}'").fetchall()
 
 
 def test_cop02_null_stays_null_and_old_batch_is_invisible(settings):

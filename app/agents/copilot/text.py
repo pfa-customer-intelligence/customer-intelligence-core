@@ -165,6 +165,7 @@ SQL_HINTS = {
     "missing_as_zero": "ne remplace pas une valeur absente par zéro",
     "too_many_tables": "lis moins d'objets",
     "cte_shadows_object": "ne nomme pas un WITH comme un objet listé",
+    "identifier_not_allowed": "noms d'objets, de WITH et d'alias en minuscules, sans guillemets",
 }
 
 

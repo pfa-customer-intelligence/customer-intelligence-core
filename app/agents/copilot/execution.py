@@ -52,14 +52,26 @@ def connect_copilot(settings: Settings):
     if not settings.copilot_database_url:
         with connect_gold(settings) as db:
             if not db.postgres:
-                # Défense en profondeur : aucun fichier ni URL lisible depuis le SQL, réglage verrouillé.
-                db.connection.execute("SET enable_external_access = false")
-                db.connection.execute("SET lock_configuration = true")
+                _lock_duckdb(db)
             yield db
         return
     with psycopg.connect(settings.copilot_database_url, row_factory=dict_row, connect_timeout=5) as connection:
         connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         yield Database(connection, True)
+
+
+def _lock_duckdb(db: Database) -> None:
+    """Défense en profondeur : aucun fichier ni URL lisible depuis le SQL, réglage verrouillé. Les connexions à un
+    même fichier partagent une instance DuckDB : si une autre l'a déjà verrouillée sans accès externe, rien à faire ;
+    verrouillée avec accès externe, la connexion est refusée."""
+    locked, external = db.connection.execute(
+        "SELECT current_setting('lock_configuration'), current_setting('enable_external_access')").fetchone()
+    if locked:
+        if external:
+            raise QueryFailed("gold_unavailable")
+        return
+    db.connection.execute("SET enable_external_access = false")
+    db.connection.execute("SET lock_configuration = true")
 
 
 def load_exposure(settings: Settings, source: str) -> Exposure | None:

@@ -80,7 +80,8 @@ vide ou > 4000 caractères, plus d'une instruction, racine autre que `SELECT`/`U
 `EXCEPT`, nœud hors liste blanche (structure et fonctions d'agrégat, de date, de texte, de fenêtre
 listées dans `sqlcheck.py` ; paramètres, verrous, `INTO`, fonctions de table interdits), conversion
 vers un type non listé, valeur absente remplacée par zéro (`COALESCE(x, 0)`, `-0`, `'0'`, `1 - 1`,
-`CASE WHEN x IS NULL THEN 0`), `WITH` ailleurs qu'en tête ou récursif, référence à une CTE hors de
+`GREATEST(x, 0)`, `CASE`/`IF` qui teste une valeur absente et peut rendre 0), nom de table, de
+CTE ou d'alias de table autre qu'un identifiant simple en minuscules, `WITH` ailleurs qu'en tête ou récursif, référence à une CTE hors de
 sa portée (une CTE ne voit que les précédentes), CTE qui masque un objet exposé, plus de 6 références de table, préfixe de schéma ou de catalogue, objet inconnu ou d'une
 autre source (`cross_source`), aucune lecture d'un objet exposé, colonne inconnue (une colonne
 qualifiée est contrôlée contre **son** objet ; les alias de colonnes sont acceptés).
@@ -203,6 +204,8 @@ précision (aucune source citée, plusieurs devinées).
 - `COPILOT_DATABASE_URL` est comparée à `APP_DATABASE_URL`, pas à l'URL Gold ; l'isolation repose sur
   les droits du rôle. Le script retire les droits du seul `copilot_reader` : les droits déjà accordés à
   `PUBLIC` sur d'autres schémas relèvent de l'administration de la base.
+- DuckDB (dev/test) : les connexions au même fichier partagent une instance ; une fois une connexion
+  Copilot ouverte, l'accès aux fichiers reste coupé pour tout le processus.
 - Des colonnes de résultat de même nom sont renommées `x`, `x_2`… avant affichage.
 - Le graphique ne trace que la première paire de colonnes adaptée (30 barres au plus) ; un identifiant
   numérique (`registered_via`) n'est pas tracé en barres.

@@ -110,15 +110,39 @@ def _is_zero(node: exp.Expression | None) -> bool:
 
 
 def _replaces_missing_by_zero(node: exp.Expression) -> bool:
-    """``COALESCE(x, 0)`` sous toutes ses écritures, ou ``CASE WHEN x IS NULL THEN 0``."""
+    """``COALESCE(x, 0)`` sous toutes ses écritures, ``GREATEST``/``LEAST`` avec zéro, ou un ``CASE``/``IF`` qui teste
+    une valeur absente et peut rendre zéro."""
     if isinstance(node, exp.Coalesce):
         return any(_is_zero(argument) for argument in node.expressions)
+    if isinstance(node, (exp.Greatest, exp.Least)):
+        # GREATEST/LEAST ignorent l'argument absent : GREATEST(x, 0) vaut 0 quand x manque.
+        return any(_is_zero(argument) for argument in [node.this, *node.expressions])
     if isinstance(node, exp.Case):
-        return any(isinstance(branch.this, exp.Is) and isinstance(branch.this.expression, exp.Null) and _is_zero(branch.args.get("true"))
-                   for branch in node.args.get("ifs") or [])
+        branches = node.args.get("ifs") or []
+        tests_null = any(_tests_null(branch.this) for branch in branches)
+        results = [branch.args.get("true") for branch in branches] + [node.args.get("default")]
+        return tests_null and any(_is_zero(result) for result in results)
     if isinstance(node, exp.If):
-        return isinstance(node.this, exp.Is) and isinstance(node.this.expression, exp.Null) and _is_zero(node.args.get("true"))
+        return _tests_null(node.this) and (_is_zero(node.args.get("true")) or _is_zero(node.args.get("false")))
     return False
+
+
+def _tests_null(condition: exp.Expression | None) -> bool:
+    """La condition teste une valeur absente (``IS NULL``, ``IS NOT NULL``, sous toute négation)."""
+    return condition is not None and any(isinstance(item.expression, exp.Null) for item in condition.find_all(exp.Is))
+
+
+def _check_identifiers(tree: exp.Expression) -> None:
+    """Noms de tables, de CTE et d'alias de table : identifiants simples en minuscules. PostgreSQL distingue la casse
+    d'un nom entre guillemets ; sans cette règle, ``WITH "PG_TABLES" …`` ferait passer ``pg_tables`` pour une CTE."""
+    names = [table.this for table in tree.find_all(exp.Table)]
+    names += [alias.this for alias in tree.find_all(exp.TableAlias)]
+    for identifier in names:
+        if not isinstance(identifier, exp.Identifier):
+            continue
+        raw = identifier.this if identifier.args.get("quoted") else identifier.this.lower()
+        if not IDENTIFIER.fullmatch(raw):
+            raise SqlRejected("identifier_not_allowed")
 
 
 def _root_ctes(tree: exp.Expression) -> list[str]:
@@ -176,6 +200,7 @@ def check_sql(sql: str, exposure: Exposure) -> CheckedSql:
     tables = list(tree.find_all(exp.Table))
     if len(tables) > MAX_TABLE_REFERENCES:
         raise SqlRejected("too_many_tables")
+    _check_identifiers(tree)
     for table in tables:
         if table.args.get("db") or table.args.get("catalog") or not isinstance(table.this, exp.Identifier):
             raise SqlRejected("schema_or_table_function")
