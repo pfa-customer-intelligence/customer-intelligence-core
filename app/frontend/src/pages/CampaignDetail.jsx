@@ -2,14 +2,8 @@ import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { attachProposalToCampaign, fetchCampaign, fetchCampaignProposals, fetchCampaignTargeting, simulateCampaign, updateCampaign } from '../api/client'
 import { SOURCES, formatDate } from '../components/DataDisplay'
+import { CAMPAIGN_STATUS as STATUS_LABELS, OfferChoices, describeCampaignEvent, fromLocalInput, toLocalInput } from '../components/CampaignDisplay'
 import { Code, Ident, SimulatedBadge, StatusBadge, amount, errorMessage } from '../components/ProposalDisplay'
-
-const STATUS_LABELS = { brouillon: 'Brouillon', active: 'Active', cloturee: 'Clôturée' }
-const EVENT_LABELS = {
-  campaign_created: 'Campagne créée',
-  campaign_updated: 'Campagne mise à jour',
-  proposal_attached: 'Proposition associée',
-}
 
 export default function CampaignDetail() {
   const { campaignId } = useParams()
@@ -24,9 +18,20 @@ export default function CampaignDetail() {
   const [startsAt, setStartsAt] = useState('')
   const [endsAt, setEndsAt] = useState('')
   const [owner, setOwner] = useState('')
-  const [offers, setOffers] = useState('')
+  const [offers, setOffers] = useState([])
+  const [initialDates, setInitialDates] = useState({ startsAt: '', endsAt: '' })
 
-  function load() {
+  function syncForm(campaign) {
+    const dates = { startsAt: toLocalInput(campaign.starts_at), endsAt: toLocalInput(campaign.ends_at) }
+    setInitialDates(dates)
+    setStartsAt(dates.startsAt)
+    setEndsAt(dates.endsAt)
+    setBudget(String(campaign.budget_amount))
+    setOwner(campaign.owner || campaign.created_by)
+    setOffers(campaign.eligible_offers || [])
+  }
+
+  function load(resetForm = false) {
     const controller = new AbortController()
     setError(null)
     Promise.all([
@@ -39,34 +44,34 @@ export default function CampaignDetail() {
         setData(campaign)
         setTargeting(target)
         setProposals(proposalPage)
-        setBudget(current => current || String(campaign.budget_amount))
-        setStartsAt(current => current || (campaign.starts_at ? campaign.starts_at.slice(0, 16) : ''))
-        setEndsAt(current => current || (campaign.ends_at ? campaign.ends_at.slice(0, 16) : ''))
-        setOwner(current => current || campaign.owner || campaign.created_by)
-        setOffers(current => current || (campaign.eligible_offers || []).join(', '))
+        if (resetForm) syncForm(campaign)
       })
       .catch(err => { if (!controller.signal.aborted) setError(errorMessage(err)) })
     return () => controller.abort()
   }
 
-  useEffect(load, [campaignId])
+  useEffect(() => load(true), [campaignId])
 
   async function save(e) {
     e.preventDefault()
     setBusy(true); setError(null); setNotice(null)
     try {
+      const draft = data.status === 'brouillon'
+      const currentOffers = data.eligible_offers || []
+      const offersChanged = offers.length !== currentOffers.length || offers.some(offer => !currentOffers.includes(offer))
+      // Seuls les champs modifiés sont envoyés : une date inchangée reste identique, quel que soit le fuseau ; un champ vidé l'efface.
       const updated = await updateCampaign(campaignId, {
         status: status || undefined,
-        budget_amount: budget === '' ? undefined : Number(budget),
-        starts_at: data.status === 'brouillon' ? (startsAt ? new Date(startsAt).toISOString() : null) : undefined,
-        ends_at: data.status === 'brouillon' ? (endsAt ? new Date(endsAt).toISOString() : null) : undefined,
-        owner: owner || undefined,
-        offers: data.status === 'brouillon' ? offers.split(',').map(value => value.trim()).filter(Boolean) : undefined,
+        budget_amount: budget === '' || Number(budget) === Number(data.budget_amount) ? undefined : Number(budget),
+        starts_at: draft && startsAt !== initialDates.startsAt ? fromLocalInput(startsAt) : undefined,
+        ends_at: draft && endsAt !== initialDates.endsAt ? fromLocalInput(endsAt) : undefined,
+        owner: owner && owner !== (data.owner || data.created_by) ? owner : undefined,
+        offers: draft && offersChanged ? offers : undefined,
       })
       setData(updated)
       setStatus('')
       setNotice('Campagne mise à jour.')
-      load()
+      load(true)
     } catch (err) {
       setError(errorMessage(err))
     } finally {
@@ -138,7 +143,7 @@ export default function CampaignDetail() {
           <label>Début<input type="datetime-local" value={startsAt} disabled={data.status !== 'brouillon'} onChange={e => setStartsAt(e.target.value)} /></label>
           <label>Fin<input type="datetime-local" value={endsAt} disabled={data.status !== 'brouillon'} onChange={e => setEndsAt(e.target.value)} /></label>
           <label>Responsable<input value={owner} onChange={e => setOwner(e.target.value)} maxLength={200} /></label>
-          <label>Offres admises<input value={offers} disabled={data.status !== 'brouillon'} onChange={e => setOffers(e.target.value)} placeholder="offre_1, offre_2" /></label>
+          <OfferChoices source={data.source} selected={offers} onChange={setOffers} disabled={data.status !== 'brouillon'} />
           <label>Budget (unité de la source)
             <input type="number" min="0" step="0.01" value={budget} onChange={e => setBudget(e.target.value)} />
           </label>
@@ -149,7 +154,7 @@ export default function CampaignDetail() {
 
       {metrics.contact_results && <section className="panel detail-section">
         <h2>Résultats de contact simulés</h2>
-        <p>Du {metrics.contact_results.from} au {metrics.contact_results.through}. Source : CRM interne.</p>
+        <p>Du {formatDate(metrics.contact_results.from)} au {formatDate(metrics.contact_results.through)}. Source : CRM interne.</p>
         <ul>{metrics.by_offer.map(item => <li key={`${item.offer_id}:${item.offer_version}:${item.segment}`}>
           {item.offer_id} ({item.offer_version}), segment {item.segment} : {item.tickets_with_simulated_result} sur {item.tickets} tickets
         </li>)}</ul>
@@ -191,12 +196,11 @@ export default function CampaignDetail() {
 
       <section className="panel detail-section"><h2>Historique</h2>
         <div className="table-wrap"><table className="data-table">
-          <thead><tr><th>Date</th><th>Événement</th><th>Acteur</th><th>Détail</th></tr></thead>
+          <thead><tr><th>Date</th><th>Événement</th><th>Acteur</th></tr></thead>
           <tbody>{data.events.map((event, index) => <tr key={index}>
             <td>{formatDate(event.created_at)}</td>
-            <td>{EVENT_LABELS[event.event_type] || event.event_type}</td>
+            <td>{describeCampaignEvent(event)}</td>
             <td>{event.actor}</td>
-            <td><Code value={JSON.stringify(event.detail)} /></td>
           </tr>)}</tbody>
         </table></div>
       </section>

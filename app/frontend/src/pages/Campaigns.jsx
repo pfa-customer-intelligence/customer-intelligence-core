@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom'
 import { createCampaign, fetchCampaigns } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { SOURCES, scopedSources, formatDate } from '../components/DataDisplay'
-import { amount, errorMessage } from '../components/ProposalDisplay'
+import { CAMPAIGN_STATUS, OfferChoices, fromLocalInput } from '../components/CampaignDisplay'
+import { Code, amount, errorMessage, label } from '../components/ProposalDisplay'
 
 const SEGMENTS = ['high_risk_high_value', 'high_risk_low_value', 'low_risk_high_value', 'low_risk_low_value', 'unscored']
 
@@ -39,8 +40,7 @@ export default function Campaigns() {
     setBusy(true); setError(null); setNotice(null)
     try {
       await createCampaign({ name, source, segment, budget_amount: Number(budget),
-        starts_at: startsAt ? new Date(startsAt).toISOString() : null,
-        ends_at: endsAt ? new Date(endsAt).toISOString() : null, owner: owner || null, offers })
+        starts_at: fromLocalInput(startsAt), ends_at: fromLocalInput(endsAt), owner: owner || null, offers })
       setNotice(`Campagne « ${name} » créée.`)
       setName(''); setBudget('')
       refresh()
@@ -60,7 +60,7 @@ export default function Campaigns() {
       <form className="filters" onSubmit={create}>
         <label>Nom<input value={name} onChange={e => setName(e.target.value)} required maxLength={200} /></label>
         <label>Source
-          <select value={source} onChange={e => setSource(e.target.value)}>
+          <select value={source} onChange={e => { setSource(e.target.value); setOffers([]) }}>
             {allowed.map(key => <option key={key} value={key}>{SOURCES[key]}</option>)}
           </select>
         </label>
@@ -72,9 +72,7 @@ export default function Campaigns() {
         <label>Début<input type="datetime-local" value={startsAt} onChange={e => setStartsAt(e.target.value)} /></label>
         <label>Fin<input type="datetime-local" value={endsAt} onChange={e => setEndsAt(e.target.value)} /></label>
         <label>Responsable<input value={owner} onChange={e => setOwner(e.target.value)} maxLength={200} /></label>
-        <label>Offres admises, identifiants séparés par des virgules
-          <input value={offers.join(', ')} onChange={e => setOffers(e.target.value.split(',').map(v => v.trim()).filter(Boolean))} />
-        </label>
+        <OfferChoices source={source} selected={offers} onChange={setOffers} />
         <label>Budget (unité de la source)
           <input type="number" min="0" step="0.01" value={budget} onChange={e => setBudget(e.target.value)} required />
         </label>
@@ -88,16 +86,16 @@ export default function Campaigns() {
     {campaigns && <div className="panel">
       <div className="panel-heading"><h2>Campagnes</h2><span>{campaigns.meta.total.toLocaleString('fr-FR')} campagne(s)</span></div>
       {campaigns.items.length === 0 ? <p className="muted">Aucune campagne.</p> : <div className="table-wrap">
-        <table className="data-table">
+        <table className="data-table campaigns-table">
           <thead><tr><th>Nom</th><th>Source</th><th>Segment</th><th>Budget</th><th>Engagé</th><th>Propositions</th><th>Statut</th><th>Créée le</th></tr></thead>
           <tbody>{campaigns.items.map(campaign => <tr key={campaign.campaign_id}>
             <td><Link className="data-link" to={`/campaigns/${encodeURIComponent(campaign.campaign_id)}`}>{campaign.name}</Link></td>
             <td>{SOURCES[campaign.source]}</td>
-            <td>{campaign.segment}</td>
+            <td><Code value={campaign.segment} /></td>
             <td>{amount(campaign.budget_amount, campaign.amount_unit)}</td>
             <td>{amount(campaign.metrics.engaged, campaign.amount_unit)}</td>
             <td>{campaign.metrics.proposals} ({campaign.metrics.approved} approuvée(s))</td>
-            <td>{campaign.status}</td>
+            <td>{label(CAMPAIGN_STATUS, campaign.status)}</td>
             <td>{formatDate(campaign.created_at)}</td>
           </tr>)}</tbody>
         </table>

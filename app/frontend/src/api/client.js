@@ -126,6 +126,10 @@ export function fetchCampaigns(params = {}, signal) {
   return request(`/campaigns${query(params)}`, { signal })
 }
 
+export function fetchCampaignOffers(source, signal) {
+  return request(`/campaigns/offers${query({ source })}`, { signal })
+}
+
 export function fetchCampaign(campaignId, signal) {
   return request(`/campaigns/${encodeURIComponent(campaignId)}`, { signal })
 }
