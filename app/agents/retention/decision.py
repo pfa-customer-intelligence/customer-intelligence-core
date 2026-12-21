@@ -316,6 +316,16 @@ def revise(db: AppDatabase, proposal_id: str, *, expected_version: int, actor: s
                 offer = next((item for item in load_catalog().offers if item.id == offer_id), None)
                 if offer is None or proposal["source"] not in offer.sources:
                     raise DecisionError(422, "offer_not_available", "Offre indisponible pour cette source.")
+                offer_reasons = recheck({
+                    "source": proposal["source"],
+                    "offer_id": offer.id,
+                    "offer_version": offer.version,
+                    "rules_fingerprint": proposal["rules_fingerprint"],
+                    "input_fingerprint": proposal["input_fingerprint"],
+                    "input_snapshot": proposal["input_snapshot"],
+                })
+                if offer_reasons:
+                    raise DecisionError(409, "offer_not_eligible", ",".join(offer_reasons))
                 assignments.extend(["offer_id=?", "offer_version=?", "offer_label=?", "cost=?"])
                 params.extend([offer.id, offer.version, offer.label, offer.cost_for(proposal["source"])])
                 detail["offer_id"] = offer.id

@@ -195,6 +195,110 @@ def test_revision_requires_new_approval(prepared):
         assert old["decision"] == "a_reexaminer"
 
 
+def test_revision_offer_change_refused_without_new_version(prepared):
+    from models.offers.rules import load_catalog
+
+    proposal = first_proposal(prepared)
+    other = next(offer for offer in load_catalog().offers
+                 if offer.id != proposal["offer_id"] and proposal["source"] in offer.sources)
+    with connect_app(prepared) as db:
+        decide_one(db, proposal, "a_reexaminer", reason="autre offre ?")
+        before = db.one("SELECT * FROM retention.proposals WHERE proposal_id=?", (proposal["proposal_id"],))
+        events_before = db.one("SELECT count(*) AS n FROM retention.proposal_events WHERE proposal_id=?",
+                               (proposal["proposal_id"],))["n"]
+        with pytest.raises(DecisionError) as error:
+            revise(db, proposal["proposal_id"], expected_version=proposal["proposal_version"],
+                   actor="manager-1", reason="changer d'offre", offer_id=other.id)
+        assert error.value.status_code == 409 and error.value.code == "offer_not_eligible"
+        assert error.value.message
+        after = db.one("SELECT * FROM retention.proposals WHERE proposal_id=?", (proposal["proposal_id"],))
+        assert after["proposal_version"] == before["proposal_version"]
+        assert after["offer_id"] == proposal["offer_id"] and after["status"] == "a_reexaminer"
+        assert db.one("SELECT count(*) AS n FROM retention.proposal_events WHERE proposal_id=?",
+                      (proposal["proposal_id"],))["n"] == events_before
+        with pytest.raises(DecisionError) as missing:
+            revise(db, proposal["proposal_id"], expected_version=proposal["proposal_version"],
+                   actor="manager-1", reason="offre inconnue", offer_id="offre_inexistante")
+        assert missing.value.code == "offer_not_available"
+        same = revise(db, proposal["proposal_id"], expected_version=proposal["proposal_version"],
+                      actor="manager-1", reason="meme offre", offer_id=proposal["offer_id"])
+        assert same["proposal_version"] == proposal["proposal_version"] + 1
+
+
+def test_revision_offer_change_api_returns_409(prepared, api, token_factory):
+    from models.offers.rules import load_catalog
+
+    proposal = first_proposal(prepared)
+    other = next(offer for offer in load_catalog().offers
+                 if offer.id != proposal["offer_id"] and proposal["source"] in offer.sources)
+    headers = manager(token_factory)
+    path = f"/api/v1/retention/proposals/{proposal['proposal_id']}"
+    assert api.post(f"{path}/decision", json={"decision": "a_reexaminer", "reason": "revoir",
+                                              "proposal_version": proposal["proposal_version"]},
+                    headers=headers).status_code == 200
+    response = api.post(f"{path}/revisions", json={"proposal_version": proposal["proposal_version"],
+                                                   "reason": "changer d'offre", "offer_id": other.id},
+                        headers=headers)
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "offer_not_eligible"
+    assert first_proposal(prepared)["proposal_version"] == proposal["proposal_version"]
+
+
+def test_text_revision_then_approval_through_api(prepared, api, token_factory):
+    proposal = first_proposal(prepared)
+    headers = manager(token_factory, sub="manager-api")
+    with connect_app(prepared) as db:
+        set_budget_cap(db, "telco", 1000.0, "manager-api")
+    path = f"/api/v1/retention/proposals/{proposal['proposal_id']}"
+    assert api.post(f"{path}/decision", json={"decision": "a_reexaminer", "reason": "texte a revoir",
+                                              "proposal_version": proposal["proposal_version"]},
+                    headers=headers).status_code == 200
+    assert api.post(f"{path}/revisions", json={"proposal_version": proposal["proposal_version"], "reason": "ok"},
+                    headers=headers).status_code == 422
+    rejected = api.post(f"{path}/revisions", json={
+        "proposal_version": proposal["proposal_version"], "reason": "texte ajuste",
+        "justification": proposal["justification"],
+        "texte_commercial": "Votre budget engage est approuve."}, headers=headers)
+    assert rejected.status_code == 422 and rejected.json()["error"]["code"] == "invalid_proposal_text"
+    new_text = proposal["texte_commercial"] + " Nous restons à votre disposition."
+    new_justification = proposal["justification"] + " Relu par le manager."
+    revised = api.post(f"{path}/revisions", json={
+        "proposal_version": proposal["proposal_version"], "reason": "texte ajuste",
+        "justification": new_justification, "texte_commercial": new_text}, headers=headers)
+    assert revised.status_code == 200
+    version = revised.json()["proposal_version"]
+    assert version == proposal["proposal_version"] + 1
+    detail = api.get(path, headers=headers).json()
+    assert detail["texte_commercial"] == new_text and detail["justification"] == new_justification
+    assert detail["status"] == "en_attente"
+    approved = api.post(f"{path}/decision", json={"decision": "approuvee", "proposal_version": version},
+                        headers=headers)
+    assert approved.status_code == 200 and approved.json()["ticket_id"]
+    latest = api.get(f"{path}/decision", headers=headers).json()
+    assert latest["proposal_version"] == version and latest["ticket_id"] == approved.json()["ticket_id"]
+
+
+@pytest.mark.parametrize("owner", ["", "   ", "\t"])
+def test_blank_owner_is_rejected(prepared, api, token_factory, owner):
+    proposal = first_proposal(prepared)
+    headers = manager(token_factory)
+    with connect_app(prepared) as db:
+        set_budget_cap(db, "telco", 1000.0, "manager-1")
+    path = f"/api/v1/retention/proposals/{proposal['proposal_id']}"
+    ticket_id = api.post(f"{path}/decision", json={"decision": "approuvee",
+                                                   "proposal_version": proposal["proposal_version"]},
+                         headers=headers).json()["ticket_id"]
+    patched = api.patch(f"/api/v1/crm/tickets/{ticket_id}", json={"owner": owner}, headers=headers)
+    assert patched.status_code == 422
+    recovered = api.post(f"{path}/ticket/recover", json={"owner": owner}, headers=headers)
+    assert recovered.status_code == 422
+    detail = api.get(f"/api/v1/crm/tickets/{ticket_id}", headers=headers).json()
+    assert detail["owner"].strip()
+    assert [event["event_type"] for event in detail["events"]] == ["ticket_created"]
+    assert api.patch(f"/api/v1/crm/tickets/{ticket_id}", json={"owner": "conseiller-2"},
+                     headers=headers).json()["owner"] == "conseiller-2"
+
+
 def test_crm_tracking_and_simulated_results(prepared):
     proposal = first_proposal(prepared)
     with connect_app(prepared) as db:

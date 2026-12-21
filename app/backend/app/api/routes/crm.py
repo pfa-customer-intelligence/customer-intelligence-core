@@ -43,7 +43,7 @@ class RevisionRequest(BaseModel):
 class TicketUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    owner: str | None = Field(default=None, max_length=200)
+    owner: str | None = Field(default=None, max_length=200, pattern=r"\S")
     due_at: datetime | None = None
     priority: Literal["basse", "moyenne", "haute"] | None = None
     status: Literal["ouvert", "en_cours", "clos"] | None = None
@@ -66,7 +66,7 @@ class BudgetCapRequest(BaseModel):
 class RecoverRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    owner: str | None = Field(default=None, max_length=200)
+    owner: str | None = Field(default=None, max_length=200, pattern=r"\S")
     due_at: datetime | None = None
     priority: Literal["basse", "moyenne", "haute"] | None = None
 
