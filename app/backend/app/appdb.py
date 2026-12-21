@@ -283,7 +283,7 @@ def _upgrade_proposals(db: AppDatabase) -> None:
 
 
 _schema_lock = threading.Lock()
-_duckdb_connection_lock = threading.Lock()
+_duckdb_connection_lock = threading.RLock()
 _schema_ready: set[str] = set()
 
 

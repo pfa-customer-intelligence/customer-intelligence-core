@@ -1,6 +1,6 @@
 # Livrable T22 - Validation manager et CRM
 
-Statut : **implémenté et testé** (DuckDB ; contrat PostgreSQL prêt).
+Statut : **implémenté et testé** (DuckDB et PostgreSQL 16).
 
 ## Périmètre
 
@@ -49,8 +49,8 @@ présent explicitement, même avec le scope `*`. Les accès sont limités par `s
 ## Vérifications
 
 - `tests/test_t22.py` : droits (admin/analyst/manager, scope), refus sans ticket,
-  plafond manquant/dépassé, idempotence, version périmée, ticket unique et reprise,
-  révision avec nouvel accord, CRM et résultats simulés, API, concurrence d'engagement.
+  plafond manquant/dépassé, idempotence, version périmée, offre et date incompatibles, ticket unique et reprise,
+  révision avec validation des textes, CRM et résultats simulés, API, concurrence d'engagement PostgreSQL.
 - `tests/test_t21.py` adapté : le schéma T22 existe, mais un run T21 ne crée ni décision,
   ni budget, ni ticket.
 - Commandes :
