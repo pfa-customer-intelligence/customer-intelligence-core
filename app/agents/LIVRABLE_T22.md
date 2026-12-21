@@ -18,7 +18,11 @@ présent explicitement, même avec le scope `*`. Les accès sont limités par `s
   tickets CRM et résultats simulés.
 - `app/agents/retention/decision.py` : décision idempotente, contrôles d'approbation
   (fraîcheur, offre, éligibilité T16), engagement concurrent, ticket unique avec reprise
-  durable, révision avec nouveau numéro de version et nouvel accord.
+  durable, révision avec nouveau numéro de version et nouvel accord. Un changement d'offre
+  en révision repasse le contrôle T16 (`recheck`) sur l'offre demandée avant toute écriture :
+  une offre qui ne pourrait pas être approuvée est refusée en `409 offer_not_eligible`
+  (motifs dans le message) et aucune nouvelle version n'est créée.
+- `owner` (mise à jour de ticket et reprise) refuse une valeur vide ou faite d'espaces (`422`).
 - `app/backend/app/appdb.py` : migration idempotente d'une base T21 (statuts étendus,
   propositions/événements préservés) et tables `proposal_decisions`, `budget_caps`,
   `tickets`, `ticket_events`, `ticket_results`.
@@ -40,24 +44,36 @@ présent explicitement, même avec le scope `*`. Les accès sont limités par `s
 
 ## Frontend
 
-- `/validation` : propositions à décider, budget de la source, tickets récents.
-- `/proposals/:id` : actions manager (approuver/refuser/réexaminer, réviser).
+- `/validation` : propositions à décider, avec un motif propre à chaque ligne (seul le motif
+  de la ligne décidée est envoyé puis vidé), budget de la source rechargé après chaque
+  décision, tickets récents.
+- `/proposals/:id` : actions manager (approuver/refuser/réexaminer). Une proposition
+  `a_reexaminer` affiche un formulaire de révision : motif obligatoire (3 caractères minimum),
+  justification et texte commercial préremplis et modifiables ; les rejets de la validation
+  du texte sont affichés en français. L'offre ne se change pas depuis l'interface. Une
+  proposition approuvée affiche l'accord enregistré et le lien vers son ticket, ou le bouton
+  « Relancer la création du ticket » si le ticket manque.
+- Libellés français des décisions, statuts, priorités et événements T22 (validation, CRM,
+  ticket, historique de la proposition).
 - `/crm` : liste filtrée (source, responsable, statut, retard).
-- `/crm/tickets/:id` : affectation, échéance, priorité, statut, résultats simulés, historique.
+- `/crm/tickets/:id` : affectation, échéance, priorité, statut, résultats simulés, historique ;
+  les commentaires du suivi et du résultat simulé sont saisis séparément.
 - Client API centralisé (`src/api/client.js`) et statuts T22 dans `ProposalDisplay`.
 
 ## Vérifications
 
 - `tests/test_t22.py` : droits (admin/analyst/manager, scope), refus sans ticket,
   plafond manquant/dépassé, idempotence, version périmée, offre et date incompatibles, ticket unique et reprise,
-  révision avec validation des textes, CRM et résultats simulés, API, concurrence d'engagement PostgreSQL.
+  révision avec validation des textes, changement d'offre inéligible refusé sans nouvelle version,
+  révision du texte puis approbation par l'API, responsable vide refusé, CRM et résultats simulés,
+  API, concurrence d'engagement PostgreSQL.
 - `tests/test_t21.py` adapté : le schéma T22 existe, mais un run T21 ne crée ni décision,
   ni budget, ni ticket.
 - Commandes :
 
 ```bash
 cd app/backend
-.venv/Scripts/python.exe -m pytest tests/test_t21.py tests/test_t22.py -q
+TEST_APP_DATABASE_URL=postgresql://… python -m pytest -q   # base PostgreSQL 16 jetable
 cd ../frontend
 npm run build
 ```
