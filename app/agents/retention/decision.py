@@ -196,14 +196,20 @@ def decide(db: AppDatabase, proposal_id: str, *, decision: str, expected_version
                     raise DecisionError(409, "budget_exceeded", "Plafond budgétaire de la source dépassé.")
                 campaign_id = proposal.get("campaign_id")
                 if campaign_id:
-                    query = "SELECT budget_amount FROM retention.campaigns WHERE campaign_id=? AND source=?"
+                    query = "SELECT budget_amount, status, starts_at, ends_at FROM retention.campaigns WHERE campaign_id=? AND source=?"
                     if db.postgres:
                         query += " FOR UPDATE"
                     campaign = db.one(query, (campaign_id, proposal["source"]))
+                    if campaign is None or campaign["status"] != "active":
+                        raise DecisionError(409, "campaign_inactive", "La campagne doit être active pour approuver.")
+                    if campaign["starts_at"] is not None and reference < campaign["starts_at"]:
+                        raise DecisionError(409, "campaign_not_started", "La campagne n'est pas encore ouverte.")
+                    if campaign["ends_at"] is not None and reference >= campaign["ends_at"]:
+                        raise DecisionError(409, "campaign_ended", "La campagne est terminée.")
                     committed = db.one("""SELECT COALESCE(SUM(d.budget_amount), 0) AS total
                         FROM retention.proposal_decisions d JOIN retention.proposals p USING (proposal_id)
                         WHERE p.campaign_id=? AND d.budget_engaged=true""", (campaign_id,))["total"]
-                    if campaign is None or committed + float(proposal["cost"]) > campaign["budget_amount"] + 1e-9:
+                    if committed + float(proposal["cost"]) > campaign["budget_amount"] + 1e-9:
                         raise DecisionError(409, "campaign_budget_exceeded", "Plafond de la campagne dépassé.")
                 budget_amount, budget_engaged, reason_value = float(proposal["cost"]), True, None
                 status, event_type = "approuvee", "decision_approved"

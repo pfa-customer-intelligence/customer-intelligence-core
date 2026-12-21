@@ -221,7 +221,12 @@ DDL = (
         created_at timestamptz NOT NULL,
         updated_at timestamptz NOT NULL
     )""",
+    "ALTER TABLE retention.campaigns ADD COLUMN IF NOT EXISTS starts_at timestamptz",
+    "ALTER TABLE retention.campaigns ADD COLUMN IF NOT EXISTS ends_at timestamptz",
+    "ALTER TABLE retention.campaigns ADD COLUMN IF NOT EXISTS owner varchar",
+    "ALTER TABLE retention.campaigns ADD COLUMN IF NOT EXISTS eligible_offers varchar DEFAULT '[]'",
     "CREATE INDEX IF NOT EXISTS campaigns_source_idx ON retention.campaigns (source, status, created_at)",
+    "UPDATE retention.campaigns SET eligible_offers='[]' WHERE eligible_offers IS NULL",
     """CREATE TABLE IF NOT EXISTS retention.campaign_events (
         campaign_event_id varchar PRIMARY KEY,
         campaign_id varchar NOT NULL,

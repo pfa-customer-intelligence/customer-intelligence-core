@@ -4,6 +4,7 @@ Les campagnes ne contactent aucun client : elles declenchent des propositions T2
 restent soumises aux controles individuels et a la decision manager T22.
 """
 
+from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -17,25 +18,34 @@ from app.core.security import ROLE_MANAGER, UserContext, get_current_user
 from app.gold import SOURCES, allowed_sources
 
 router = APIRouter(prefix="/campaigns", tags=["campaigns"])
+SEGMENTS = campaign_store.CAMPAIGN_SEGMENTS
 
 NOT_FOUND = {"code": "not_found", "message": "Ressource introuvable."}
 
 
 class CampaignCreate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     name: str = Field(min_length=1, max_length=200)
     source: Literal["telco", "kkbox", "amex", "bank"]
     segment: str = Field(min_length=1, max_length=120)
-    budget_amount: float = Field(ge=0)
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+    owner: str | None = Field(default=None, min_length=1, max_length=200)
+    offers: list[str] = Field(default_factory=list, max_length=50)
+    budget_amount: float = Field(ge=0, allow_inf_nan=False)
 
 
 class CampaignUpdate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     name: str | None = Field(default=None, min_length=1, max_length=200)
     segment: str | None = Field(default=None, min_length=1, max_length=120)
-    budget_amount: float | None = Field(default=None, ge=0)
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+    owner: str | None = Field(default=None, min_length=1, max_length=200)
+    offers: list[str] | None = Field(default=None, max_length=50)
+    budget_amount: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     status: Literal["brouillon", "active", "cloturee"] | None = None
 
 
@@ -79,7 +89,8 @@ def create_campaign(request: CampaignCreate,
     allowed_sources(user, request.source)
     with read_app(settings) as db:
         return call(campaign_store.create_campaign, db, name=request.name, source=request.source,
-                    segment=request.segment, budget_amount=request.budget_amount, actor=user.subject)
+                    segment=request.segment, budget_amount=request.budget_amount, actor=user.subject,
+                    starts_at=request.starts_at, ends_at=request.ends_at, owner=request.owner, offers=request.offers)
 
 
 @router.get("/{campaign_id}")
@@ -97,8 +108,9 @@ def update_campaign(campaign_id: str, request: CampaignUpdate,
     with read_app(settings) as db:
         scoped_campaign(db, campaign_id, user)
         return call(campaign_store.update_campaign, db, campaign_id, actor=user.subject,
-                    name=request.name, segment=request.segment,
-                    budget_amount=request.budget_amount, status=request.status)
+                    name=request.name, segment=request.segment, starts_at=request.starts_at, ends_at=request.ends_at,
+                    owner=request.owner, offers=request.offers, budget_amount=request.budget_amount,
+                    status=request.status)
 
 
 @router.get("/{campaign_id}/targeting")

@@ -107,9 +107,11 @@ Voir la [procédure de démo T22](../../app/agents/LIVRABLE_T22.md).
 
 `manager` explicite et périmètre de la source : `GET/POST /campaigns`, `GET/PATCH /campaigns/{id}`,
 `GET /campaigns/{id}/targeting`, `POST /campaigns/{id}/simulate`, `GET /campaigns/{id}/proposals` et
-`POST /campaigns/{id}/proposals/{proposal_id}`. Le ciblage actuel lit les propositions déjà
-préparées par T21. L'association vérifie la source et le segment ; une proposition déjà
-associée ne peut pas être transférée. L'approbation suit T22 et applique les deux plafonds.
+`POST /campaigns/{id}/proposals/{proposal_id}`. Une campagne accepte une période, un responsable,
+des offres admises et un segment valide pour la source. Le ciblage lit les propositions déjà
+préparées par T21. L'association vérifie la source, le segment, l'offre, la période, l'état et
+l'instantané d'activation ; une proposition déjà associée ne peut pas être transférée. L'approbation
+suit T22 et applique les plafonds source et campagne, cette dernière devant être active.
 La simulation projette le coût des propositions ciblables sans écriture. La première activation
 enregistre dans l'historique un instantané versionné des propositions ciblables. Les résultats
 CRM sont simulés et comptés par offre, version et segment, avec horizon et nombre de tickets.

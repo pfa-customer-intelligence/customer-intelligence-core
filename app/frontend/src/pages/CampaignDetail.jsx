@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { fetchCampaign, fetchCampaignProposals, fetchCampaignTargeting, simulateCampaign, updateCampaign } from '../api/client'
+import { attachProposalToCampaign, fetchCampaign, fetchCampaignProposals, fetchCampaignTargeting, simulateCampaign, updateCampaign } from '../api/client'
 import { SOURCES, formatDate } from '../components/DataDisplay'
 import { Code, Ident, SimulatedBadge, StatusBadge, amount, errorMessage } from '../components/ProposalDisplay'
 
@@ -21,6 +21,10 @@ export default function CampaignDetail() {
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
   const [budget, setBudget] = useState('')
+  const [startsAt, setStartsAt] = useState('')
+  const [endsAt, setEndsAt] = useState('')
+  const [owner, setOwner] = useState('')
+  const [offers, setOffers] = useState('')
 
   function load() {
     const controller = new AbortController()
@@ -36,6 +40,10 @@ export default function CampaignDetail() {
         setTargeting(target)
         setProposals(proposalPage)
         setBudget(current => current || String(campaign.budget_amount))
+        setStartsAt(current => current || (campaign.starts_at ? campaign.starts_at.slice(0, 16) : ''))
+        setEndsAt(current => current || (campaign.ends_at ? campaign.ends_at.slice(0, 16) : ''))
+        setOwner(current => current || campaign.owner || campaign.created_by)
+        setOffers(current => current || (campaign.eligible_offers || []).join(', '))
       })
       .catch(err => { if (!controller.signal.aborted) setError(errorMessage(err)) })
     return () => controller.abort()
@@ -50,10 +58,27 @@ export default function CampaignDetail() {
       const updated = await updateCampaign(campaignId, {
         status: status || undefined,
         budget_amount: budget === '' ? undefined : Number(budget),
+        starts_at: data.status === 'brouillon' ? (startsAt ? new Date(startsAt).toISOString() : null) : undefined,
+        ends_at: data.status === 'brouillon' ? (endsAt ? new Date(endsAt).toISOString() : null) : undefined,
+        owner: owner || undefined,
+        offers: data.status === 'brouillon' ? offers.split(',').map(value => value.trim()).filter(Boolean) : undefined,
       })
       setData(updated)
       setStatus('')
       setNotice('Campagne mise à jour.')
+      load()
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function attach(proposalId) {
+    setBusy(true); setError(null); setNotice(null)
+    try {
+      await attachProposalToCampaign(campaignId, proposalId)
+      setNotice('Proposition associée à la campagne.')
       load()
     } catch (err) {
       setError(errorMessage(err))
@@ -94,6 +119,9 @@ export default function CampaignDetail() {
           <div><dt>Restant</dt><dd>{amount(metrics.remaining, metrics.amount_unit)}</dd></div>
           <div><dt>Propositions</dt><dd>{metrics.proposals} ({metrics.approved} approuvée(s), {metrics.refused} refusée(s), {metrics.review} à réexaminer)</dd></div>
           <div><dt>Propositions ciblables</dt><dd>{targeting?.count ?? 0}</dd></div>
+          <div><dt>Responsable</dt><dd>{data.owner || data.created_by}</dd></div>
+          <div><dt>Période</dt><dd>{data.starts_at ? formatDate(data.starts_at) : 'Sans début'} – {data.ends_at ? formatDate(data.ends_at) : 'Sans fin'}</dd></div>
+          <div><dt>Offres admises</dt><dd>{(data.eligible_offers || []).join(', ') || 'Toutes les offres admissibles de la source'}</dd></div>
           {snapshot && <div><dt>Instantané v{snapshot.version}</dt>
             <dd>{snapshot.proposals.length} proposition(s), {formatDate(snapshot.captured_at)}</dd></div>}
         </dl>
@@ -101,9 +129,16 @@ export default function CampaignDetail() {
           <label>Statut
             <select value={status} onChange={e => setStatus(e.target.value)}>
               <option value="">Inchangé</option>
-              {Object.entries(STATUS_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              {Object.entries(STATUS_LABELS)
+                .filter(([value]) => value === data.status || (data.status === 'brouillon' && value === 'active') ||
+                  (data.status !== 'cloturee' && value === 'cloturee'))
+                .map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </label>
+          <label>Début<input type="datetime-local" value={startsAt} disabled={data.status !== 'brouillon'} onChange={e => setStartsAt(e.target.value)} /></label>
+          <label>Fin<input type="datetime-local" value={endsAt} disabled={data.status !== 'brouillon'} onChange={e => setEndsAt(e.target.value)} /></label>
+          <label>Responsable<input value={owner} onChange={e => setOwner(e.target.value)} maxLength={200} /></label>
+          <label>Offres admises<input value={offers} disabled={data.status !== 'brouillon'} onChange={e => setOffers(e.target.value)} placeholder="offre_1, offre_2" /></label>
           <label>Budget (unité de la source)
             <input type="number" min="0" step="0.01" value={budget} onChange={e => setBudget(e.target.value)} />
           </label>
@@ -122,13 +157,19 @@ export default function CampaignDetail() {
       <section className="panel detail-section"><h2>Clients ciblés</h2>
         {targeting && targeting.customers.length === 0 && <p className="muted">Aucun client de ce segment n’a de proposition préparée.</p>}
         {targeting && targeting.customers.length > 0 && <div className="table-wrap"><table className="data-table">
-          <thead><tr><th>Client</th><th>Offre proposée</th><th>Coût</th><th>Statut</th><th>Données</th></tr></thead>
-          <tbody>{targeting.customers.map(customer => <tr key={customer.customer_key}>
+          <thead><tr><th>Client</th><th>Offre proposée</th><th>Coût</th><th>Statut</th><th>Données</th><th>Association</th></tr></thead>
+          <tbody>{targeting.customers.map(customer => <tr key={customer.proposal_id}>
             <td><Ident value={customer.customer_key} /></td>
             <td>{customer.offer_label}</td>
             <td>{amount(customer.cost, customer.amount_unit)}</td>
             <td><StatusBadge status={customer.status} /></td>
             <td><SimulatedBadge simulated={customer.is_simulated} /></td>
+            <td>{customer.campaign_id === campaignId ? 'Associée' :
+              data.status !== 'cloturee' && (data.status === 'brouillon' ||
+                snapshot?.proposals.some(row => row.proposal_id === customer.proposal_id &&
+                  row.proposal_version === customer.proposal_version)) ?
+                <button className="btn-secondary" type="button" disabled={busy}
+                  onClick={() => attach(customer.proposal_id)}>Associer</button> : 'Indisponible'}</td>
           </tr>)}</tbody>
         </table></div>}
       </section>

@@ -5,12 +5,13 @@ contourne aucun controle individuel. Aucun contact client reel n'est effectue.
 """
 
 import json
+from datetime import timedelta
 
 import pytest
 
 from app.agents.retention import campaign as campaign_store
-from app.agents.retention.decision import decide, set_budget_cap
-from app.appdb import connect_app
+from app.agents.retention.decision import DecisionError, decide, set_budget_cap
+from app.appdb import connect_app, now
 from app.core.config import get_settings
 from tests.conftest import auth_header
 from tests.test_t21 import ScriptedLLM, run_demo
@@ -63,6 +64,22 @@ def test_campaign_creation_is_scoped_and_validated(prepared, api, token_factory)
         "name": "Campagne test", "source": "amex", "segment": "x", "budget_amount": 10},
         headers=manager(token_factory))
     assert response.status_code == 422
+    invalid_segment = api.post("/api/v1/campaigns", json={
+        "name": "Segment invalide", "source": "telco", "segment": "frequent", "budget_amount": 10},
+        headers=manager(token_factory))
+    assert invalid_segment.status_code == 422
+    assert invalid_segment.json()["error"]["code"] == "invalid_segment"
+    naive_period = api.post("/api/v1/campaigns", json={
+        "name": "Dates sans fuseau", "source": "telco", "segment": "high_risk_high_value",
+        "starts_at": "2026-12-01T09:00:00", "ends_at": "2026-12-10T09:00:00", "budget_amount": 10},
+        headers=manager(token_factory))
+    assert naive_period.status_code == 422
+    assert naive_period.json()["error"]["code"] == "invalid_period"
+    invalid_offer = api.post("/api/v1/campaigns", json={
+        "name": "Offre invalide", "source": "telco", "segment": "high_risk_high_value",
+        "offers": ["missing_offer"], "budget_amount": 10}, headers=manager(token_factory))
+    assert invalid_offer.status_code == 422
+    assert invalid_offer.json()["error"]["code"] == "invalid_offers"
     response = api.post("/api/v1/campaigns", json={
         "name": "Campagne test", "source": "telco", "segment": "high_risk_high_value",
         "budget_amount": 20}, headers=manager(token_factory))
@@ -96,7 +113,7 @@ def test_targeted_customers_by_source_and_segment(prepared):
 def test_attach_proposal_and_campaign_metrics(prepared):
     proposal = first_proposal(prepared)
     with connect_app(prepared) as db:
-        campaign = create_demo_campaign(db)
+        campaign = create_demo_campaign(db, offers=[proposal["offer_id"]])
         attached = campaign_store.attach_campaign(db, proposal["proposal_id"],
                                                   campaign["campaign_id"], "manager-1")
         assert attached["attached"] is True
@@ -111,20 +128,28 @@ def test_attach_proposal_and_campaign_metrics(prepared):
         events = campaign_store.get_campaign(db, campaign["campaign_id"])["events"]
         assert sum(event["event_type"] == "proposal_attached" for event in events) == 1
         competing = create_demo_campaign(db)
-        with pytest.raises(Exception) as conflict:
+        with pytest.raises(DecisionError) as conflict:
             campaign_store.attach_campaign(db, proposal["proposal_id"], competing["campaign_id"], "manager-1")
         assert conflict.value.code == "campaign_conflict"
-        # Mauvaise source ou segment refuse.
-        other = create_demo_campaign(db, source="kkbox", segment="high_risk_high_value")
-        with pytest.raises(Exception) as error:
-            campaign_store.attach_campaign(db, proposal["proposal_id"], other["campaign_id"], "manager-1")
-        assert getattr(error.value, "code", None) == "source_mismatch"
-        wrong_segment = create_demo_campaign(db, segment="low_risk_high_value")
-        with pytest.raises(Exception) as error:
-            campaign_store.attach_campaign(db, proposal["proposal_id"],
-                                           wrong_segment["campaign_id"], "manager-1")
-        assert getattr(error.value, "code", None) == "segment_mismatch"
+        competing_proposal = first_proposal(prepared, "telco:0002")
+        campaign_store.update_campaign(db, campaign["campaign_id"], actor="manager-1", offers=[])
+        campaign_store.update_campaign(db, campaign["campaign_id"], actor="manager-1", status="active")
+        snapshot = campaign_store.get_campaign(db, campaign["campaign_id"])["events"][-1]["detail"]["targeting_snapshot"]
+        assert any(row["proposal_id"] == competing_proposal["proposal_id"] for row in snapshot["proposals"])
+        with pytest.raises(DecisionError) as frozen:
+            campaign_store.update_campaign(db, campaign["campaign_id"], actor="manager-1", segment="low_risk_high_value")
+        assert frozen.value.code == "targeting_frozen"
 
+        # Une proposition distincte vérifie les refus source et segment.
+        unassigned = first_proposal(prepared, "telco:0002")
+        other_source = create_demo_campaign(db, source="kkbox", segment="high_risk_high_value")
+        with pytest.raises(DecisionError) as error:
+            campaign_store.attach_campaign(db, unassigned["proposal_id"], other_source["campaign_id"], "manager-1")
+        assert error.value.code == "source_mismatch"
+        wrong_segment = create_demo_campaign(db, segment="low_risk_high_value")
+        with pytest.raises(DecisionError) as error:
+            campaign_store.attach_campaign(db, unassigned["proposal_id"], wrong_segment["campaign_id"], "manager-1")
+        assert error.value.code == "segment_mismatch"
 
 def test_campaign_decision_updates_metrics_without_bypass(prepared):
     proposal = first_proposal(prepared)
@@ -132,6 +157,11 @@ def test_campaign_decision_updates_metrics_without_bypass(prepared):
         set_budget_cap(db, "telco", 1000.0, "manager-1")
         campaign = create_demo_campaign(db)
         campaign_store.attach_campaign(db, proposal["proposal_id"], campaign["campaign_id"], "manager-1")
+        with pytest.raises(DecisionError) as error:
+            decide(db, proposal["proposal_id"], decision="approuvee",
+                   expected_version=proposal["proposal_version"], actor="manager-1")
+        assert error.value.code == "campaign_inactive"
+        campaign_store.update_campaign(db, campaign["campaign_id"], actor="manager-1", status="active")
         # Decision T22 standard sur la proposition de la campagne.
         decide(db, proposal["proposal_id"], decision="approuvee",
                expected_version=proposal["proposal_version"], actor="manager-1")
@@ -156,6 +186,10 @@ def test_campaign_api_lifecycle_and_scope(prepared, api, token_factory):
         "budget_amount": 30}, headers=headers).json()
     campaign_id = created["campaign_id"]
     proposal = first_proposal(prepared)
+    campaign_response = api.patch(f"/api/v1/campaigns/{campaign_id}",
+        json={"offers": [proposal["offer_id"]], "starts_at": (now() - timedelta(days=1)).isoformat(),
+              "ends_at": (now() + timedelta(days=2)).isoformat(), "owner": "agent-1"}, headers=headers)
+    assert campaign_response.status_code == 200
     attached = api.post(f"/api/v1/campaigns/{campaign_id}/proposals/{proposal['proposal_id']}",
                         headers=headers)
     assert attached.status_code == 200 and attached.json()["attached"] is True
@@ -175,7 +209,7 @@ def test_campaign_api_lifecycle_and_scope(prepared, api, token_factory):
                         json={"status": "active", "budget_amount": 40}, headers=headers).json()
     assert updated["status"] == "active" and updated["budget_amount"] == 40.0
     assert [event["event_type"] for event in updated["events"]] == [
-        "campaign_created", "proposal_attached", "campaign_updated"]
+        "campaign_created", "campaign_updated", "proposal_attached", "campaign_updated"]
     snapshot = updated["events"][-1]["detail"]["targeting_snapshot"]
     assert snapshot["version"] == 1 and snapshot["proposals"]
     repeated = api.patch(f"/api/v1/campaigns/{campaign_id}", json={"status": "active"}, headers=headers).json()

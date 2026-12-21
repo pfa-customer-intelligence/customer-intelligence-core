@@ -18,6 +18,10 @@ export default function Campaigns() {
   const [source, setSource] = useState(allowed[0] || 'telco')
   const [segment, setSegment] = useState('high_risk_high_value')
   const [budget, setBudget] = useState('')
+  const [startsAt, setStartsAt] = useState('')
+  const [endsAt, setEndsAt] = useState('')
+  const [owner, setOwner] = useState('')
+  const [offers, setOffers] = useState([])
 
   function refresh() {
     const controller = new AbortController()
@@ -34,7 +38,9 @@ export default function Campaigns() {
     e.preventDefault()
     setBusy(true); setError(null); setNotice(null)
     try {
-      await createCampaign({ name, source, segment, budget_amount: Number(budget) })
+      await createCampaign({ name, source, segment, budget_amount: Number(budget),
+        starts_at: startsAt ? new Date(startsAt).toISOString() : null,
+        ends_at: endsAt ? new Date(endsAt).toISOString() : null, owner: owner || null, offers })
       setNotice(`Campagne « ${name} » créée.`)
       setName(''); setBudget('')
       refresh()
@@ -62,6 +68,12 @@ export default function Campaigns() {
           <select value={segment} onChange={e => setSegment(e.target.value)}>
             {SEGMENTS.map(value => <option key={value} value={value}>{value}</option>)}
           </select>
+        </label>
+        <label>Début<input type="datetime-local" value={startsAt} onChange={e => setStartsAt(e.target.value)} /></label>
+        <label>Fin<input type="datetime-local" value={endsAt} onChange={e => setEndsAt(e.target.value)} /></label>
+        <label>Responsable<input value={owner} onChange={e => setOwner(e.target.value)} maxLength={200} /></label>
+        <label>Offres admises, identifiants séparés par des virgules
+          <input value={offers.join(', ')} onChange={e => setOffers(e.target.value.split(',').map(v => v.trim()).filter(Boolean))} />
         </label>
         <label>Budget (unité de la source)
           <input type="number" min="0" step="0.01" value={budget} onChange={e => setBudget(e.target.value)} required />
