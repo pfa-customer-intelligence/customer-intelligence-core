@@ -103,14 +103,6 @@ def update_campaign(db: AppDatabase, campaign_id: str, *, actor: str, name: str 
         raise DecisionError(422, "invalid_budget", "Le budget doit être fini et positif ou nul.")
     if status is not None and status not in CAMPAIGN_STATUSES:
         raise DecisionError(422, "invalid_status", "Statut de campagne invalide.")
-    campaign_before_update = _row(db, campaign_id)
-    if campaign_before_update is None:
-        raise DecisionError(404, "not_found", "Campagne introuvable.")
-    if segment is not None:
-        if segment not in CAMPAIGN_SEGMENTS[campaign_before_update["source"]]:
-            raise DecisionError(422, "invalid_segment", "Segment hors contrat pour cette source.")
-    if offers is not None:
-        _validate_offers(campaign_before_update["source"], offers)
     assignments, params, changes = ["updated_at=?"], [now()], {}
     for field, value in (("name", name), ("segment", segment), ("budget_amount", budget_amount),
                          ("status", status), ("starts_at", starts_at), ("ends_at", ends_at), ("owner", owner)):
@@ -121,6 +113,10 @@ def update_campaign(db: AppDatabase, campaign_id: str, *, actor: str, name: str 
     try:
         with (nullcontext() if db.postgres else _duckdb_decision_lock), db.transaction():
             campaign = _locked_campaign(db, campaign_id)
+            if segment is not None and segment not in CAMPAIGN_SEGMENTS[campaign["source"]]:
+                raise DecisionError(422, "invalid_segment", "Segment hors contrat pour cette source.")
+            if offers is not None:
+                _validate_offers(campaign["source"], offers)
             transitions = {"brouillon": {"brouillon", "active", "cloturee"},
                            "active": {"active", "cloturee"}, "cloturee": {"cloturee"}}
             if status is not None and status not in transitions[campaign["status"]]:
