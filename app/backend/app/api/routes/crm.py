@@ -60,7 +60,7 @@ class ContactResult(BaseModel):
 class BudgetCapRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    cap_amount: float = Field(ge=0)
+    cap_amount: float = Field(ge=0, allow_inf_nan=False)
 
 
 class RecoverRequest(BaseModel):
@@ -154,8 +154,8 @@ def recover_ticket(proposal_id: str, request: RecoverRequest,
     """Reprise durable : reutilise l'accord enregistre apres une panne entre accord et ticket."""
     with read_app(settings) as db:
         scoped_proposal(db, proposal_id, user)
-        ticket = decision_store.ensure_ticket(db, proposal_id, owner=request.owner, due_at=request.due_at,
-                                              priority=request.priority, actor=user.subject)
+        ticket = call(decision_store.recover_ticket, db, proposal_id, owner=request.owner,
+                      due_at=request.due_at, priority=request.priority, actor=user.subject)
         return {"ticket_id": ticket["ticket_id"], "proposal_id": proposal_id, "recovered": True}
 
 

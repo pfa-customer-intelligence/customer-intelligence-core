@@ -12,7 +12,8 @@ from datetime import timedelta
 import pytest
 
 from app.agents.retention import runner, store
-from app.agents.retention.decision import (add_contact_result, budget_state, decide, ensure_ticket,
+from app.agents.retention.decision import (
+    DecisionError,add_contact_result, budget_state, decide, ensure_ticket,
                                            list_tickets, recover_ticket, revise, set_budget_cap,
                                            ticket_detail, update_ticket)
 from app.appdb import connect_app, now
@@ -171,6 +172,11 @@ def test_revision_requires_new_approval(prepared):
     with connect_app(prepared) as db:
         set_budget_cap(db, "telco", 1000.0, "manager-1")
         decide_one(db, proposal, "a_reexaminer", reason="a retravailler")
+        with pytest.raises(DecisionError) as error:
+            revise(db, proposal["proposal_id"], expected_version=proposal["proposal_version"],
+                   actor="manager-1", reason="texte ajusté",
+                   texte_commercial="Nous garantissons une amélioration certaine de 99 %.")
+        assert error.value.code == "invalid_proposal_text"
         revised = revise(db, proposal["proposal_id"], expected_version=proposal["proposal_version"],
                          actor="manager-1", reason="texte ajuste",
                          texte_commercial=proposal["texte_commercial"] + " Nous restons à votre disposition.")
@@ -301,6 +307,7 @@ def test_retry_after_ticket_creation_failure(api, settings, token_factory, monke
     assert agreement["budget_amount"] == 5.0 and agreement["ticket_id"] is None
     recovered = api.post(f"{path}/ticket/recover", json={}, headers=headers)
     assert recovered.status_code == 200 and recovered.json()["ticket_id"]
+    assert api.get(f"{path}/decision", headers=headers).json()["error_code"] is None
     with connect_app(settings) as db:
         assert budget_state(db, "telco")["engaged"] == 5.0
         assert db.one("SELECT count(*) AS n FROM retention.tickets")["n"] == 1

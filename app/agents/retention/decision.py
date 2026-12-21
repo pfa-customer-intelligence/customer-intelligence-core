@@ -7,6 +7,7 @@ complète sans doublon.
 """
 
 import json
+import math
 import threading
 import uuid
 from contextlib import nullcontext
@@ -15,6 +16,7 @@ from typing import Any
 
 from app.agents.retention import store
 from app.agents.retention.selection import recheck
+from app.agents.retention.text import validate_text
 from app.appdb import CONFLICT_ERRORS, FINAL_DECISION_STATUSES, AppDatabase, now
 
 DECISION_RESULT = {"approuvee": "approved", "refusee": "refused", "a_reexaminer": "review_requested"}
@@ -60,7 +62,9 @@ def _freshness_reasons(proposal: dict[str, Any], reference: datetime, max_age_da
         except ValueError:
             reasons.append(f"invalid_{field}")
             continue
-        if (reference - day).days > max_age_days:
+        if day.date() > reference.date():
+            reasons.append(f"future_{field}")
+        elif (reference - day).days > max_age_days:
             reasons.append(f"stale_{field}")
     return reasons
 
@@ -74,6 +78,8 @@ def _offer_reasons(proposal: dict[str, Any], reference: datetime) -> list[str]:
     reasons = []
     if offer.version != proposal["offer_version"]:
         reasons.append("offer_version_changed")
+    if offer.cost_for(proposal["source"]) != proposal["cost"]:
+        reasons.append("offer_cost_changed")
     day = reference.date()
     if offer.valid_from > day:
         reasons.append("offer_not_yet_valid")
@@ -264,10 +270,11 @@ def record_ticket_failure(db: AppDatabase, proposal_id: str, code: str, *, actor
                             {"code": code, "decision_id": decision["decision_id"]}, actor=actor)
 
 
-def recover_ticket(db: AppDatabase, proposal_id: str, *, actor: str) -> dict[str, Any]:
+def recover_ticket(db: AppDatabase, proposal_id: str, *, actor: str, owner: str | None = None,
+                   due_at: datetime | None = None, priority: str | None = None) -> dict[str, Any]:
     """Reprise durable après panne entre l'accord et le ticket : même proposition, même accord."""
     try:
-        ticket = ensure_ticket(db, proposal_id, actor=actor)
+        ticket = ensure_ticket(db, proposal_id, actor=actor, owner=owner, due_at=due_at, priority=priority)
     except DecisionError:
         raise
     except Exception as exc:
@@ -312,6 +319,17 @@ def revise(db: AppDatabase, proposal_id: str, *, expected_version: int, actor: s
                 assignments.extend(["offer_id=?", "offer_version=?", "offer_label=?", "cost=?"])
                 params.extend([offer.id, offer.version, offer.label, offer.cost_for(proposal["source"])])
                 detail["offer_id"] = offer.id
+            if justification is not None or texte_commercial is not None or "offer_id" in detail:
+                revised_proposal = dict(proposal)
+                if "offer_id" in detail:
+                    revised_proposal.update(offer_label=offer.label, cost=offer.cost_for(proposal["source"]),
+                                            hypothetical_retention_lift=offer.hypothetical_retention_lift)
+                    assignments.extend(["assumption=?", "hypothetical_retention_lift=?"])
+                    params.extend([offer.assumption, offer.hypothetical_retention_lift])
+                _, issues = validate_text(store.dumps({"justification": params[0],
+                                                      "texte_commercial": params[1]}), revised_proposal)
+                if issues:
+                    raise DecisionError(422, "invalid_proposal_text", ",".join(issues))
             version = int(proposal["proposal_version"]) + 1
             assignments.append("proposal_version=?")
             params.append(version)
@@ -414,7 +432,7 @@ def add_contact_result(db: AppDatabase, ticket_id: str, *, outcome: str, comment
 
 
 def set_budget_cap(db: AppDatabase, source: str, cap_amount: float, actor: str) -> dict[str, Any]:
-    if cap_amount < 0:
+    if not math.isfinite(cap_amount) or cap_amount < 0:
         raise DecisionError(422, "invalid_cap", "Le plafond doit être positif ou nul.")
     with (nullcontext() if db.postgres else _duckdb_decision_lock), db.transaction():
         db.execute("""INSERT INTO retention.budget_caps (source, cap_amount, amount_unit, updated_by, updated_at)

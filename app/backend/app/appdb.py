@@ -283,6 +283,7 @@ def _upgrade_proposals(db: AppDatabase) -> None:
 
 
 _schema_lock = threading.Lock()
+_duckdb_connection_lock = threading.Lock()
 _schema_ready: set[str] = set()
 
 
@@ -316,13 +317,18 @@ def connect_app(settings: Settings):
             yield db
     elif settings.app_duckdb_path:
         try:
-            connection = duckdb.connect(settings.app_duckdb_path)
+            # Opening and closing a local file may race on Windows.
+            with _duckdb_connection_lock:
+                connection = duckdb.connect(settings.app_duckdb_path)
         except duckdb.Error as exc:
             raise AppUnavailable("app_unavailable") from exc
-        with connection:
+        try:
             db = AppDatabase(connection, False)
             ensure_schema(db, settings.app_duckdb_path)
             yield db
+        finally:
+            with _duckdb_connection_lock:
+                connection.close()
     else:
         raise AppUnavailable("app_not_configured")
 
