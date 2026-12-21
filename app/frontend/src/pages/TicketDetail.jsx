@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { addContactResult, fetchTicket, updateTicket } from '../api/client'
 import { SOURCES, formatDate } from '../components/DataDisplay'
-import { Code, Ident, SimulatedBadge, amount, errorMessage } from '../components/ProposalDisplay'
+import { Code, DECISION_LABELS, Ident, PRIORITY_LABELS, PROPOSAL_STATUS, SimulatedBadge, TICKET_STATUS, amount, errorMessage, label } from '../components/ProposalDisplay'
 
 const EVENT_LABELS = {
   ticket_created: 'Ticket créé après approbation',
@@ -22,7 +22,8 @@ export default function TicketDetail() {
   const [dueAt, setDueAt] = useState('')
   const [priority, setPriority] = useState('')
   const [status, setStatus] = useState('')
-  const [comment, setComment] = useState('')
+  const [updateComment, setUpdateComment] = useState('')
+  const [resultComment, setResultComment] = useState('')
   const [outcome, setOutcome] = useState('')
 
   function load() {
@@ -45,10 +46,10 @@ export default function TicketDetail() {
         due_at: dueAt ? new Date(dueAt).toISOString() : undefined,
         priority: priority || undefined,
         status: status || undefined,
-        comment: comment || undefined,
+        comment: updateComment || undefined,
       })
       setData(updated)
-      setComment('')
+      setUpdateComment('')
       setNotice('Ticket mis à jour.')
     } catch (err) {
       setError(errorMessage(err))
@@ -62,8 +63,8 @@ export default function TicketDetail() {
     if (!outcome) return
     setBusy(true); setError(null); setNotice(null)
     try {
-      await addContactResult(ticketId, { outcome, comment: comment || undefined })
-      setOutcome(''); setComment('')
+      await addContactResult(ticketId, { outcome, comment: resultComment || undefined })
+      setOutcome(''); setResultComment('')
       setNotice('Résultat de contact simulé enregistré.')
       load()
     } catch (err) {
@@ -88,10 +89,10 @@ export default function TicketDetail() {
           <div><dt>Coût engagé</dt><dd>{amount(data.budget_amount, data.amount_unit)}</dd></div>
           <div><dt>Responsable</dt><dd>{data.owner}</dd></div>
           <div><dt>Échéance</dt><dd>{formatDate(data.due_at)}</dd></div>
-          <div><dt>Priorité</dt><dd>{data.priority}</dd></div>
-          <div><dt>Statut</dt><dd>{data.status}</dd></div>
-          <div><dt>Décision</dt><dd>{data.decision} par {data.decided_by} le {formatDate(data.decided_at)}</dd></div>
-          <div><dt>Proposition</dt><dd><Link className="data-link" to={`/proposals/${encodeURIComponent(data.proposal_id)}`}>{data.proposal_status}</Link></dd></div>
+          <div><dt>Priorité</dt><dd>{label(PRIORITY_LABELS, data.priority)}</dd></div>
+          <div><dt>Statut</dt><dd>{label(TICKET_STATUS, data.status)}</dd></div>
+          <div><dt>Décision</dt><dd>{label(DECISION_LABELS, data.decision)} par {data.decided_by} le {formatDate(data.decided_at)}</dd></div>
+          <div><dt>Proposition</dt><dd><Link className="data-link" to={`/proposals/${encodeURIComponent(data.proposal_id)}`}>{label(PROPOSAL_STATUS, data.proposal_status)}</Link></dd></div>
         </dl>
         {data.error_code && <div className="alert warning">Dernière reprise : {data.error_code}. Utilisez la reprise depuis la proposition si le ticket reste absent.</div>}
       </section>
@@ -108,16 +109,16 @@ export default function TicketDetail() {
           <label>Priorité
             <select value={priority} onChange={e => setPriority(e.target.value)}>
               <option value="">Inchangée</option>
-              {['basse', 'moyenne', 'haute'].map(value => <option key={value} value={value}>{value}</option>)}
+              {Object.entries(PRIORITY_LABELS).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
             </select>
           </label>
           <label>Statut
             <select value={status} onChange={e => setStatus(e.target.value)}>
               <option value="">Inchangé</option>
-              {['ouvert', 'en_cours', 'clos'].map(value => <option key={value} value={value}>{value}</option>)}
+              {Object.entries(TICKET_STATUS).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
             </select>
           </label>
-          <label>Commentaire<input value={comment} onChange={e => setComment(e.target.value)} /></label>
+          <label>Commentaire<input value={updateComment} onChange={e => setUpdateComment(e.target.value)} /></label>
           <button className="btn-primary" type="submit" disabled={busy}>Enregistrer</button>
         </form>
       </section>
@@ -132,7 +133,7 @@ export default function TicketDetail() {
         </ul>}
         <form className="filters" onSubmit={addResult}>
           <label>Résultat<input value={outcome} onChange={e => setOutcome(e.target.value)} placeholder="contact_simule" /></label>
-          <label>Commentaire<input value={comment} onChange={e => setComment(e.target.value)} /></label>
+          <label>Commentaire<input value={resultComment} onChange={e => setResultComment(e.target.value)} /></label>
           <button className="btn-secondary" type="submit" disabled={busy || !outcome}>Ajouter un résultat simulé</button>
         </form>
       </section>

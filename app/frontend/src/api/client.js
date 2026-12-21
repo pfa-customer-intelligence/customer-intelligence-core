@@ -65,6 +65,10 @@ export function decideProposal(proposalId, body) {
   })
 }
 
+export function fetchDecision(proposalId, signal) {
+  return request(`/retention/proposals/${encodeURIComponent(proposalId)}/decision`, { signal })
+}
+
 export function reviseProposal(proposalId, body) {
   return request(`/retention/proposals/${encodeURIComponent(proposalId)}/revisions`, {
     method: 'POST', body: JSON.stringify(body),

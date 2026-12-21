@@ -1,15 +1,20 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
-import { decideProposal, fetchProposal, reviseProposal } from '../api/client'
+import { decideProposal, fetchDecision, fetchProposal, recoverTicket, reviseProposal } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { SOURCES, formatDate, formatValue } from '../components/DataDisplay'
-import { Code, Codes, Ident, REASON_LABELS, SimulatedBadge, StatusBadge, amount, errorMessage, ratio } from '../components/ProposalDisplay'
+import { Code, Codes, DECISION_LABELS, Ident, REASON_LABELS, SimulatedBadge, StatusBadge, amount, errorMessage, label, ratio } from '../components/ProposalDisplay'
 
 const EVENT_LABELS = {
   prepared: 'Préparée par l’agent', text_drafted: 'Texte rédigé et validé', text_rejected: 'Texte rejeté par la validation',
   llm_failed: 'Rédaction en échec', checks_passed: 'Contrôles métier réussis', checks_failed: 'Contrôles métier en échec',
   put_on_hold: 'Mise en attente de décision', run_stopped: 'Exécution arrêtée',
+  decision_approved: 'Approuvée par le manager', decision_refused: 'Refusée par le manager',
+  decision_review_requested: 'Réexamen demandé par le manager', proposal_revised: 'Révisée : nouvelle version à valider',
+  ticket_creation_failed: 'Échec de création du ticket CRM',
 }
+
+const MIN_REASON_LENGTH = 3
 
 function Field({ label, children }) {
   return <div><dt>{label}</dt><dd>{children}</dd></div>
@@ -32,15 +37,36 @@ export default function ProposalDetail() {
   const [error, setError] = useState(null)
   const [notice, setNotice] = useState(null)
   const [busy, setBusy] = useState(false)
+  const [revision, setRevision] = useState(null)
+  const [decisionRecord, setDecisionRecord] = useState(null)
+  const isManager = hasRole('manager')
 
   useEffect(() => {
     const controller = new AbortController()
-    setData(null); setError(null)
+    setData(null); setError(null); setRevision(null)
     fetchProposal(proposalId, controller.signal)
       .then(value => { if (!controller.signal.aborted) setData(value) })
       .catch(err => { if (!controller.signal.aborted) setError(errorMessage(err)) })
     return () => controller.abort()
   }, [proposalId])
+
+  useEffect(() => {
+    if (!data || data.status !== 'a_reexaminer') { setRevision(null); return }
+    setRevision(current => current?.version === data.proposal_version ? current : {
+      version: data.proposal_version, reason: '',
+      justification: data.justification || '', texte_commercial: data.texte_commercial || '',
+    })
+  }, [data])
+
+  useEffect(() => {
+    setDecisionRecord(null)
+    if (!isManager || data?.status !== 'approuvee') return
+    const controller = new AbortController()
+    fetchDecision(proposalId, controller.signal)
+      .then(value => { if (!controller.signal.aborted) setDecisionRecord(value) })
+      .catch(err => { if (!controller.signal.aborted) setError(errorMessage(err)) })
+    return () => controller.abort()
+  }, [proposalId, data?.status, data?.proposal_version, isManager])
 
   async function decide(decision) {
     if (!data) return
@@ -49,7 +75,7 @@ export default function ProposalDetail() {
       const result = await decideProposal(proposalId, { decision, proposal_version: data.proposal_version })
       setNotice(decision === 'approuvee'
         ? `Proposition approuvée — ticket ${result.ticket_id || 'en cours de création'}.`
-        : `Décision enregistrée : ${result.decision}.`)
+        : `Décision enregistrée : ${label(DECISION_LABELS, result.decision)}.`)
       const refreshed = await fetchProposal(proposalId)
       setData(refreshed)
     } catch (err) {
@@ -59,13 +85,24 @@ export default function ProposalDetail() {
     }
   }
 
-  async function revise() {
-    if (!data) return
-    const reason = window.prompt('Motif de la révision (nouvelle version, nouvel accord requis)')
-    if (!reason) return
+  function editRevision(field, value) {
+    setRevision(current => ({ ...current, [field]: value }))
+  }
+
+  async function revise(e) {
+    e.preventDefault()
+    if (!data || !revision) return
+    const reason = revision.reason.trim()
+    if (reason.length < MIN_REASON_LENGTH) {
+      setError(`Le motif de la révision est obligatoire (${MIN_REASON_LENGTH} caractères minimum).`)
+      return
+    }
     setBusy(true); setError(null); setNotice(null)
     try {
-      await reviseProposal(proposalId, { proposal_version: data.proposal_version, reason })
+      await reviseProposal(proposalId, {
+        proposal_version: data.proposal_version, reason,
+        justification: revision.justification, texte_commercial: revision.texte_commercial,
+      })
       setNotice('Proposition révisée : nouvelle version en attente d’un nouvel accord.')
       const refreshed = await fetchProposal(proposalId)
       setData(refreshed)
@@ -76,7 +113,21 @@ export default function ProposalDetail() {
     }
   }
 
+  async function recover() {
+    setBusy(true); setError(null); setNotice(null)
+    try {
+      const result = await recoverTicket(proposalId, {})
+      setNotice('Ticket CRM créé à partir de l’accord enregistré.')
+      setDecisionRecord(current => ({ ...current, ticket_id: result.ticket_id, error_code: null }))
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const scores = data?.scores || {}
+  const reasonTooShort = revision && revision.reason.trim().length < MIN_REASON_LENGTH
   return <div className="page">
     <Link className="data-link" to={`/proposals${location.state?.from || ''}`}>← Retour aux propositions</Link>
     <h1>Proposition de rétention</h1>
@@ -98,13 +149,37 @@ export default function ProposalDetail() {
           {data.campaign_id && <Field label="Campagne"><Link className="data-link" to={`/campaigns/${encodeURIComponent(data.campaign_id)}`}>{data.campaign_id.slice(0, 8)}</Link></Field>}
         </dl>
         <p className="card-meta">Provenance : {data.provenance}</p>
-        {hasRole('manager') && data.status === 'en_attente' && <div className="decision-actions">
+        {isManager && data.status === 'en_attente' && <div className="decision-actions">
           <button className="btn-primary" disabled={busy} onClick={() => decide('approuvee')}>Approuver</button>
           <button className="btn-secondary" disabled={busy} onClick={() => decide('refusee')}>Refuser</button>
           <button className="btn-secondary" disabled={busy} onClick={() => decide('a_reexaminer')}>Demander un réexamen</button>
         </div>}
-        {hasRole('manager') && data.status === 'a_reexaminer' && <button className="btn-secondary" disabled={busy} onClick={revise}>Réviser (nouvelle version)</button>}
-        {!hasRole('manager') && <p className="card-meta">La décision (approbation, refus, ticket CRM) relève du manager ; cette page est en consultation seule.</p>}
+        {isManager && data.status === 'approuvee' && decisionRecord && <div className="decision-record">
+          <p className="card-meta">Approuvée par {decisionRecord.decided_by} le {formatDate(decisionRecord.decided_at)} · budget engagé : {amount(decisionRecord.budget_amount, decisionRecord.amount_unit)}</p>
+          {decisionRecord.ticket_id
+            ? <Link className="data-link" to={`/crm/tickets/${encodeURIComponent(decisionRecord.ticket_id)}`}>Voir le ticket CRM</Link>
+            : <>
+              <div className="alert warning">L’accord est enregistré mais le ticket CRM n’a pas été créé.</div>
+              <button className="btn-primary" disabled={busy} onClick={recover}>Relancer la création du ticket</button>
+            </>}
+        </div>}
+        {isManager && data.status === 'a_reexaminer' && revision && <form className="revision-form" onSubmit={revise} noValidate>
+          <h3 className="sub-heading">Réviser la proposition</h3>
+          <p className="card-meta">La révision crée une nouvelle version, remise en attente d’un nouvel accord. L’offre reste inchangée.</p>
+          <label>Motif de la révision (obligatoire)
+            <input value={revision.reason} required minLength={MIN_REASON_LENGTH} maxLength={1000}
+              aria-invalid={reasonTooShort || undefined} onChange={e => editRevision('reason', e.target.value)} />
+            {reasonTooShort && <small className="field-hint">{MIN_REASON_LENGTH} caractères minimum.</small>}
+          </label>
+          <label>Justification (analyste)
+            <textarea rows={5} maxLength={3000} value={revision.justification} onChange={e => editRevision('justification', e.target.value)} />
+          </label>
+          <label>Texte commercial (client)
+            <textarea rows={4} maxLength={2000} value={revision.texte_commercial} onChange={e => editRevision('texte_commercial', e.target.value)} />
+          </label>
+          <button className="btn-primary" type="submit" disabled={busy || reasonTooShort}>Enregistrer la nouvelle version</button>
+        </form>}
+        {!isManager && <p className="card-meta">La décision (approbation, refus, ticket CRM) relève du manager ; cette page est en consultation seule.</p>}
       </section>
 
       <section className="panel detail-section"><h2>Scores et versions</h2>

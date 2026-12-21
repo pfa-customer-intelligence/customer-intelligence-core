@@ -200,3 +200,36 @@ button, select { font: inherit; }
   background: #fdebec;
   color: #8c1d18;
 }
+/* T22 : formulaire de révision et accord enregistré. */
+.revision-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 16px;
+  max-width: 760px;
+}
+.revision-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+.revision-form input,
+.revision-form textarea {
+  font: inherit;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #c8d7ce;
+  border-radius: 10px;
+}
+.revision-form textarea { resize: vertical; }
+.revision-form button { align-self: flex-start; }
+.field-hint { color: #8a5a00; font-weight: 400; }
+.decision-record {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+  margin-top: 12px;
+}

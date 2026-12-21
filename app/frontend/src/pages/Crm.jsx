@@ -3,10 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { fetchTickets } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { SOURCES, scopedSources, formatDate } from '../components/DataDisplay'
-import { Code, Ident, SimulatedBadge, amount, errorMessage } from '../components/ProposalDisplay'
-
-const PRIORITIES = ['basse', 'moyenne', 'haute']
-const STATUSES = ['ouvert', 'en_cours', 'clos']
+import { Code, Ident, PRIORITY_LABELS, SimulatedBadge, TICKET_STATUS, errorMessage, label } from '../components/ProposalDisplay'
 
 export default function Crm() {
   const { profile } = useAuth()
@@ -64,7 +61,7 @@ export default function Crm() {
       <label>Statut
         <select value={status} onChange={e => setStatus(e.target.value)}>
           <option value="">Tous</option>
-          {STATUSES.map(value => <option key={value} value={value}>{value}</option>)}
+          {Object.entries(TICKET_STATUS).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
         </select>
       </label>
       <label className="checkbox-label">
@@ -88,8 +85,8 @@ export default function Crm() {
             <td>{ticket.offer_label}</td>
             <td>{ticket.owner}</td>
             <td>{formatDate(ticket.due_at)}{ticket.late && <small className="cell-note">En retard</small>}</td>
-            <td>{ticket.priority}</td>
-            <td>{ticket.status}</td>
+            <td>{label(PRIORITY_LABELS, ticket.priority)}</td>
+            <td>{label(TICKET_STATUS, ticket.status)}</td>
             <td><SimulatedBadge simulated={ticket.is_simulated} /></td>
           </tr>)}</tbody>
         </table>

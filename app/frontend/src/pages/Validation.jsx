@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { decideProposal, fetchBudget, fetchProposals, fetchTickets, setBudget } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { SOURCES, scopedSources, formatDate } from '../components/DataDisplay'
-import { Code, Ident, SimulatedBadge, StatusBadge, amount, errorMessage } from '../components/ProposalDisplay'
+import { Code, DECISION_LABELS, Ident, PRIORITY_LABELS, SimulatedBadge, StatusBadge, TICKET_STATUS, amount, errorMessage, label } from '../components/ProposalDisplay'
 
 const DECISIONS = [
   { value: 'approuvee', label: 'Approuver' },
@@ -21,7 +21,7 @@ export default function Validation() {
   const [tickets, setTickets] = useState(null)
   const [budget, setBudgetState] = useState(null)
   const [cap, setCap] = useState('')
-  const [reason, setReason] = useState('')
+  const [reasons, setReasons] = useState({})
   const [error, setError] = useState(null)
   const [notice, setNotice] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -50,14 +50,22 @@ export default function Validation() {
     return () => controller.abort()
   }, [current, source, status])
 
+  function loadBudget(budgetSource, signal) {
+    if (!budgetSource) { setBudgetState(null); return }
+    fetchBudget(budgetSource, signal)
+      .then(data => { if (!signal?.aborted) { setBudgetState(data); setCap(data.cap_amount ?? '') } })
+      .catch(() => { if (!signal?.aborted) setBudgetState(null) })
+  }
+
   useEffect(() => {
-    if (!source) { setBudgetState(null); return }
     const controller = new AbortController()
-    fetchBudget(source, controller.signal)
-      .then(data => { if (!controller.signal.aborted) { setBudgetState(data); setCap(data.cap_amount ?? '') } })
-      .catch(() => { if (!controller.signal.aborted) setBudgetState(null) })
+    loadBudget(source, controller.signal)
     return () => controller.abort()
   }, [source])
+
+  function setReasonFor(proposalId, value) {
+    setReasons(current => ({ ...current, [proposalId]: value }))
+  }
 
   function apply(e) {
     e.preventDefault()
@@ -68,13 +76,17 @@ export default function Validation() {
     setBusy(true); setError(null); setNotice(null)
     try {
       const result = await decideProposal(proposal.proposal_id, {
-        decision, proposal_version: proposal.proposal_version, reason: reason || null,
+        decision, proposal_version: proposal.proposal_version, reason: reasons[proposal.proposal_id] || null,
       })
       setNotice(decision === 'approuvee'
         ? `Proposition approuvée. Ticket ${result.ticket_id || 'en cours de création'} — budget engagé : ${amount(result.budget_amount, result.amount_unit)}.`
-        : `Décision enregistrée : ${result.decision}. Aucun ticket ni engagement budgétaire.`)
-      setReason('')
+        : `Décision enregistrée : ${label(DECISION_LABELS, result.decision)}. Aucun ticket ni engagement budgétaire.`)
+      setReasons(current => {
+        const { [proposal.proposal_id]: _done, ...others } = current
+        return others
+      })
       refresh()
+      loadBudget(source)
     } catch (err) {
       setError(errorMessage(err))
     } finally {
@@ -153,8 +165,8 @@ export default function Validation() {
           <td><SimulatedBadge simulated={item.is_simulated} /></td>
           <td>{item.proposal_version}</td>
           <td>{item.status === 'en_attente' ? <div className="decision-actions">
-            <input aria-label={`Motif ${item.customer_key}`} placeholder="Motif (optionnel)" value={reason}
-              onChange={e => setReason(e.target.value)} />
+            <input aria-label={`Motif ${item.customer_key}`} placeholder="Motif (optionnel)" value={reasons[item.proposal_id] || ''}
+              onChange={e => setReasonFor(item.proposal_id, e.target.value)} />
             {DECISIONS.map(decision => <button key={decision.value} className="btn-secondary"
               disabled={busy} onClick={() => decide(item, decision.value)}>{decision.label}</button>)}
           </div> : <span className="muted">Décision enregistrée</span>}</td>
@@ -173,8 +185,8 @@ export default function Validation() {
           <td>{ticket.offer_label}</td>
           <td>{ticket.owner}</td>
           <td>{formatDate(ticket.due_at)}{ticket.late && <small className="cell-note">En retard</small>}</td>
-          <td>{ticket.priority}</td>
-          <td>{ticket.status}</td>
+          <td>{label(PRIORITY_LABELS, ticket.priority)}</td>
+          <td>{label(TICKET_STATUS, ticket.status)}</td>
         </tr>)}</tbody>
       </table></div>}
     </section>
