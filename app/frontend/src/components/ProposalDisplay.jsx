@@ -1,6 +1,12 @@
 import { Fragment } from 'react'
 
-export const PROPOSAL_STATUS = { preparee: 'Préparée', en_attente: 'En attente' }
+export const PROPOSAL_STATUS = {
+  preparee: 'Préparée',
+  en_attente: 'En attente',
+  approuvee: 'Approuvée',
+  refusee: 'Refusée',
+  a_reexaminer: 'À réexaminer',
+}
 
 export const REASON_LABELS = {
   llm_unavailable: 'Service LLM local injoignable',
@@ -58,7 +64,8 @@ export function SimulatedBadge({ simulated }) {
 
 export function errorMessage(err) {
   if (err.status === 403) return "Accès refusé : votre rôle ou votre périmètre de données ne permet pas cette consultation."
-  if (err.status === 404) return 'Proposition introuvable ou hors de votre périmètre.'
+  if (err.status === 404) return 'Ressource introuvable ou hors de votre périmètre.'
+  if (err.status === 409) return err.message || 'Conflit : rechargez la ressource avant de réessayer.'
   if (err.status === 503) return 'Base applicative indisponible. Réessayez plus tard.'
   return err.message || 'Erreur lors du chargement.'
 }

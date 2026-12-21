@@ -103,7 +103,7 @@ def list_proposals(
     page: int = Query(1, ge=1, le=1_000_000),
     page_size: int = Query(25, ge=1, le=200),
     source: Literal["telco", "kkbox", "amex", "bank"] | None = None,
-    status_filter: Literal["preparee", "en_attente"] | None = Query(None, alias="status"),
+    status_filter: Literal["preparee", "en_attente", "approuvee", "refusee", "a_reexaminer"] | None = Query(None, alias="status"),
     user: UserContext = Depends(require_roles(ROLE_ANALYST, ROLE_MANAGER, ROLE_ADMIN)),
     settings: Settings = Depends(get_settings),
 ):

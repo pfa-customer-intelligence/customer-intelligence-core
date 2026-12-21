@@ -159,3 +159,44 @@ button, select { font: inherit; }
 .chart-warning { color: #79500b; font-weight: 600; }
 .alert.info { background: #eef4fb; color: #234b8c; border: 1px solid #d3e0f3; }
 .data-status.error { background: var(--danger-bg); color: var(--danger); }
+/* T22/T23 : actions manager, alertes de succès et formulaires. */
+.alert.success {
+  border-color: #2f9e6e;
+  background: #edf9f3;
+  color: #17613f;
+}
+.decision-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.decision-actions input {
+  min-width: 180px;
+}
+.checkbox-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.checkbox-label input {
+  width: auto;
+}
+.badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.proposal-a_reexaminer {
+  background: #fff4d6;
+  color: #8a5a00;
+}
+.proposal-approuvee {
+  background: #e7f7ee;
+  color: #17613f;
+}
+.proposal-refusee {
+  background: #fdebec;
+  color: #8c1d18;
+}

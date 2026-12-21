@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
-import { fetchProposal } from '../api/client'
+import { decideProposal, fetchProposal, reviseProposal } from '../api/client'
+import { useAuth } from '../auth/AuthContext'
 import { SOURCES, formatDate, formatValue } from '../components/DataDisplay'
 import { Code, Codes, Ident, REASON_LABELS, SimulatedBadge, StatusBadge, amount, errorMessage, ratio } from '../components/ProposalDisplay'
 
@@ -26,8 +27,11 @@ function OfferReasons({ title, items, empty }) {
 export default function ProposalDetail() {
   const { proposalId } = useParams()
   const location = useLocation()
+  const { hasRole } = useAuth()
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
+  const [notice, setNotice] = useState(null)
+  const [busy, setBusy] = useState(false)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -37,6 +41,40 @@ export default function ProposalDetail() {
       .catch(err => { if (!controller.signal.aborted) setError(errorMessage(err)) })
     return () => controller.abort()
   }, [proposalId])
+
+  async function decide(decision) {
+    if (!data) return
+    setBusy(true); setError(null); setNotice(null)
+    try {
+      const result = await decideProposal(proposalId, { decision, proposal_version: data.proposal_version })
+      setNotice(decision === 'approuvee'
+        ? `Proposition approuvée — ticket ${result.ticket_id || 'en cours de création'}.`
+        : `Décision enregistrée : ${result.decision}.`)
+      const refreshed = await fetchProposal(proposalId)
+      setData(refreshed)
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function revise() {
+    if (!data) return
+    const reason = window.prompt('Motif de la révision (nouvelle version, nouvel accord requis)')
+    if (!reason) return
+    setBusy(true); setError(null); setNotice(null)
+    try {
+      await reviseProposal(proposalId, { proposal_version: data.proposal_version, reason })
+      setNotice('Proposition révisée : nouvelle version en attente d’un nouvel accord.')
+      const refreshed = await fetchProposal(proposalId)
+      setData(refreshed)
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
 
   const scores = data?.scores || {}
   return <div className="page">
@@ -48,17 +86,25 @@ export default function ProposalDetail() {
       <p className="muted"><Ident value={data.customer_key} /> · {SOURCES[data.source]} · version {data.proposal_version}</p>
       <section className="panel detail-section">
         <div className="panel-heading"><h2>{data.offer_label}</h2><span className="badge-row"><SimulatedBadge simulated={data.is_simulated} /><StatusBadge status={data.status} /></span></div>
+        {notice && <div role="status" className="alert success">{notice}</div>}
         {data.status_reason && <div className="alert warning">Proposition restée « préparée » : {REASON_LABELS[data.status_reason] || <Code value={data.status_reason} />}.</div>}
         <dl className="detail-grid">
           <Field label="Offre"><Code value={data.offer_id} /> (<Code value={data.offer_version} />)</Field>
           <Field label="Coût simulé">{amount(data.cost, data.amount_unit)}</Field>
           <Field label="Score de classement">{formatValue(data.rank_score)}</Field>
-          <Field label="Budget engagé">Non (aucun engagement avant décision)</Field>
+          <Field label="Budget engagé">{data.budget_engaged ? 'Oui' : 'Non (aucun engagement avant décision)'}</Field>
           <Field label="Préparée le">{formatDate(data.created_at)}</Field>
           <Field label="Préparée par">{data.prepared_by}</Field>
+          {data.campaign_id && <Field label="Campagne"><Link className="data-link" to={`/campaigns/${encodeURIComponent(data.campaign_id)}`}>{data.campaign_id.slice(0, 8)}</Link></Field>}
         </dl>
         <p className="card-meta">Provenance : {data.provenance}</p>
-        <p className="card-meta">La décision (approbation, refus, ticket CRM) relève du manager ; aucune action n’est possible depuis cette page.</p>
+        {hasRole('manager') && data.status === 'en_attente' && <div className="decision-actions">
+          <button className="btn-primary" disabled={busy} onClick={() => decide('approuvee')}>Approuver</button>
+          <button className="btn-secondary" disabled={busy} onClick={() => decide('refusee')}>Refuser</button>
+          <button className="btn-secondary" disabled={busy} onClick={() => decide('a_reexaminer')}>Demander un réexamen</button>
+        </div>}
+        {hasRole('manager') && data.status === 'a_reexaminer' && <button className="btn-secondary" disabled={busy} onClick={revise}>Réviser (nouvelle version)</button>}
+        {!hasRole('manager') && <p className="card-meta">La décision (approbation, refus, ticket CRM) relève du manager ; cette page est en consultation seule.</p>}
       </section>
 
       <section className="panel detail-section"><h2>Scores et versions</h2>
