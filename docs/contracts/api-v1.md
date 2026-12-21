@@ -103,6 +103,26 @@ périmètre renvoie `404` ; une source explicitement demandée et interdite renv
 
 Voir la [procédure de démo T22](../../app/agents/LIVRABLE_T22.md).
 
+### T23 — Campagnes
+
+`manager` explicite et périmètre de la source : `GET/POST /campaigns`, `GET/PATCH /campaigns/{id}`,
+`GET /campaigns/{id}/targeting`, `POST /campaigns/{id}/simulate`, `GET /campaigns/{id}/proposals` et
+`POST /campaigns/{id}/proposals/{proposal_id}`. `GET /campaigns/offers?source=…` liste les offres
+du catalogue T16 disponibles pour la source (`offer_id`, `label`, `version`, `cost`, `amount_unit`) ;
+une source hors périmètre renvoie `403`. En brouillon, `starts_at` ou `ends_at` à `null` explicite
+dans `PATCH /campaigns/{id}` efface la date, un champ absent la laisse inchangée. Une campagne accepte une période, un responsable,
+des offres admises et un segment valide pour la source. Le ciblage lit les propositions déjà
+préparées par T21. L'association vérifie la source, le segment, l'offre, la période, l'état et
+l'instantané d'activation ; une proposition déjà associée ne peut pas être transférée. L'approbation
+suit T22 et applique les plafonds source et campagne, cette dernière devant être active.
+La simulation projette le coût des propositions ciblables sans écriture. La première activation
+enregistre dans l'historique un instantané versionné des propositions ciblables. Les résultats
+CRM sont simulés et comptés par offre, version et segment, avec horizon et nombre de tickets.
+Limites connues : pas de lancement automatique de T21, pas de comparaison de scénarios, et une
+proposition ne peut être associée qu'après la date de début de la campagne.
+
+Voir la [procédure de démo T23](../../app/agents/LIVRABLE_T23.md).
+
 - Pagination : `page` (>=1), `page_size` (1..200) ; réponse `{ items, meta }`.
 - Filtres explicites dans la query string ; pas de valeurs implicites.
 - Toute ressource métier inclut la source/périmètre pour contrôle backend.

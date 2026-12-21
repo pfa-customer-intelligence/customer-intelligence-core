@@ -206,6 +206,36 @@ DDL = (
         created_at timestamptz NOT NULL
     )""",
     "CREATE INDEX IF NOT EXISTS ticket_results_idx ON retention.ticket_results (ticket_id, created_at)",
+    # T23 : campagnes (une source, un segment, un budget) et leur historique.
+    "ALTER TABLE retention.proposals ADD COLUMN IF NOT EXISTS campaign_id varchar",
+    "CREATE INDEX IF NOT EXISTS proposals_campaign_idx ON retention.proposals (campaign_id)",
+    """CREATE TABLE IF NOT EXISTS retention.campaigns (
+        campaign_id varchar PRIMARY KEY,
+        name varchar NOT NULL,
+        source varchar NOT NULL,
+        segment varchar NOT NULL,
+        budget_amount double precision NOT NULL CHECK (budget_amount >= 0),
+        amount_unit varchar NOT NULL DEFAULT 'source',
+        status varchar NOT NULL CHECK (status IN ('brouillon', 'active', 'cloturee')),
+        created_by varchar NOT NULL,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL
+    )""",
+    "ALTER TABLE retention.campaigns ADD COLUMN IF NOT EXISTS starts_at timestamptz",
+    "ALTER TABLE retention.campaigns ADD COLUMN IF NOT EXISTS ends_at timestamptz",
+    "ALTER TABLE retention.campaigns ADD COLUMN IF NOT EXISTS owner varchar",
+    "ALTER TABLE retention.campaigns ADD COLUMN IF NOT EXISTS eligible_offers varchar DEFAULT '[]'",
+    "CREATE INDEX IF NOT EXISTS campaigns_source_idx ON retention.campaigns (source, status, created_at)",
+    "UPDATE retention.campaigns SET eligible_offers='[]' WHERE eligible_offers IS NULL",
+    """CREATE TABLE IF NOT EXISTS retention.campaign_events (
+        campaign_event_id varchar PRIMARY KEY,
+        campaign_id varchar NOT NULL,
+        event_type varchar NOT NULL,
+        actor varchar NOT NULL,
+        detail varchar NOT NULL,
+        created_at timestamptz NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS campaign_events_idx ON retention.campaign_events (campaign_id, created_at)",
 )
 
 #: Exceptions levées par une violation de clé (insertion ou validation concurrente).

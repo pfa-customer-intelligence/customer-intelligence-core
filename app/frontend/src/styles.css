@@ -233,3 +233,20 @@ button, select { font: inherit; }
   align-items: flex-start;
   margin-top: 12px;
 }
+/* T23 : offres cochables et nom de campagne coupé seulement entre les mots. */
+.offer-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 260px;
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid #c8d7ce;
+  border-radius: 10px;
+  font-size: 0.9rem;
+}
+.offer-choices legend { font-weight: 500; padding: 0 4px; }
+.offer-choices .checkbox-label { flex-direction: row; font-weight: 400; }
+.offer-choices input[type=checkbox] { min-width: 0; padding: 0; }
+.campaigns-table th, .campaigns-table td { padding: 12px 6px; }
+.campaigns-table td:first-child { overflow-wrap: break-word; }
