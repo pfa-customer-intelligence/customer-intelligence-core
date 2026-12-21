@@ -238,6 +238,68 @@ def test_campaign_api_lifecycle_and_scope(prepared, api, token_factory):
     assert metrics["by_offer"][0]["tickets"] == metrics["by_offer"][0]["tickets_with_simulated_result"] == 1
 
 
+def test_campaign_dates_cleared_by_null_and_kept_when_absent(prepared, api, token_factory):
+    from datetime import datetime
+
+    headers = manager(token_factory)
+    starts, ends = "2027-01-04T08:30:00+00:00", "2027-01-31T17:45:00+00:00"
+    created = api.post("/api/v1/campaigns", json={
+        "name": "Campagne dates", "source": "telco", "segment": "high_risk_high_value",
+        "starts_at": starts, "ends_at": ends, "budget_amount": 10}, headers=headers)
+    assert created.status_code == 201
+    campaign_id = created.json()["campaign_id"]
+    path = f"/api/v1/campaigns/{campaign_id}"
+
+    def dates():
+        body = api.get(path, headers=headers).json()
+        return [None if body[field] is None else datetime.fromisoformat(body[field]) for field in ("starts_at", "ends_at")]
+
+    assert dates() == [datetime.fromisoformat(starts), datetime.fromisoformat(ends)]
+    kept = api.patch(path, json={"owner": "conseiller-1", "budget_amount": 12}, headers=headers)
+    assert kept.status_code == 200
+    assert dates() == [datetime.fromisoformat(starts), datetime.fromisoformat(ends)]
+    cleared_end = api.patch(path, json={"ends_at": None}, headers=headers)
+    assert cleared_end.status_code == 200
+    assert dates() == [datetime.fromisoformat(starts), None]
+    assert cleared_end.json()["events"][-1]["detail"] == {"ends_at": None}
+    cleared_start = api.patch(path, json={"starts_at": None, "owner": "conseiller-2"}, headers=headers)
+    assert cleared_start.status_code == 200 and dates() == [None, None]
+    assert api.patch(path, json={"starts_at": starts}, headers=headers).status_code == 200
+    assert dates() == [datetime.fromisoformat(starts), None]
+    with connect_app(prepared) as db:
+        with pytest.raises(DecisionError) as error:
+            campaign_store.update_campaign(db, campaign_id, actor="manager-1", cleared_dates=frozenset({"name"}))
+        assert error.value.code == "invalid_period"
+    assert api.patch(path, json={"status": "active"}, headers=headers).status_code == 200
+    frozen = api.patch(path, json={"starts_at": None}, headers=headers)
+    assert frozen.status_code == 409 and frozen.json()["error"]["code"] == "targeting_frozen"
+    assert dates() == [datetime.fromisoformat(starts), None]
+    assert api.patch(path, json={"budget_amount": 15}, headers=headers).status_code == 200
+    assert dates() == [datetime.fromisoformat(starts), None]
+
+
+def test_campaign_offers_route_rights_scope_and_source(prepared, api, token_factory):
+    from models.offers.rules import load_catalog
+
+    expected = {offer.id for offer in load_catalog().offers if "telco" in offer.sources}
+    telco = api.get("/api/v1/campaigns/offers", params={"source": "telco"}, headers=manager(token_factory))
+    assert telco.status_code == 200
+    body = telco.json()
+    assert body["source"] == "telco" and {item["offer_id"] for item in body["items"]} == expected
+    assert all(item["label"] and item["amount_unit"] == "source" for item in body["items"])
+    scoped = auth_header(token_factory(roles=["manager"], scopes=["source:kkbox"]))
+    assert api.get("/api/v1/campaigns/offers", params={"source": "kkbox"}, headers=scoped).status_code == 200
+    assert api.get("/api/v1/campaigns/offers", params={"source": "telco"}, headers=scoped).status_code == 403
+    assert api.get("/api/v1/campaigns/offers", params={"source": "telco"},
+                   headers=analyst(token_factory)).status_code == 403
+    assert api.get("/api/v1/campaigns/offers", params={"source": "inconnue"},
+                   headers=manager(token_factory)).status_code == 422
+    assert api.get("/api/v1/campaigns/offers", headers=manager(token_factory)).status_code == 422
+    amex = api.get("/api/v1/campaigns/offers", params={"source": "amex"}, headers=manager(token_factory))
+    assert amex.status_code == 200 and amex.json()["items"] == []
+    assert api.get("/api/v1/campaigns/offers", params={"source": "telco"}).status_code == 401
+
+
 def test_t21_does_not_create_campaigns(prepared):
     with connect_app(prepared) as db:
         assert db.one("SELECT count(*) AS n FROM retention.campaigns")["n"] == 0

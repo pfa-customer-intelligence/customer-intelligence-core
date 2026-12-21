@@ -93,6 +93,24 @@ def create_campaign(request: CampaignCreate,
                     starts_at=request.starts_at, ends_at=request.ends_at, owner=request.owner, offers=request.offers)
 
 
+@router.get("/offers")
+def offers(source: Literal["telco", "kkbox", "amex", "bank"],
+           user: UserContext = Depends(require_manager),
+           settings: Settings = Depends(get_settings)):
+    """Offres du catalogue T16 disponibles pour une source autorisée (cases à cocher des campagnes).
+
+    Réservé au manager ; une source hors périmètre renvoie `403`. Une source sans offre de
+    rétention (amex, bank) renvoie une liste vide.
+    """
+    from models.offers.rules import load_catalog
+
+    allowed_sources(user, source)
+    items = [{"offer_id": offer.id, "label": offer.label, "version": offer.version,
+              "cost": offer.cost_for(source), "amount_unit": "source"}
+             for offer in load_catalog().offers if source in offer.sources]
+    return {"source": source, "items": items}
+
+
 @router.get("/{campaign_id}")
 def get_campaign(campaign_id: str,
                  user: UserContext = Depends(require_manager),
@@ -107,10 +125,12 @@ def update_campaign(campaign_id: str, request: CampaignUpdate,
                     settings: Settings = Depends(get_settings)):
     with read_app(settings) as db:
         scoped_campaign(db, campaign_id, user)
+        cleared = frozenset(field for field in ("starts_at", "ends_at")
+                            if field in request.model_fields_set and getattr(request, field) is None)
         return call(campaign_store.update_campaign, db, campaign_id, actor=user.subject,
                     name=request.name, segment=request.segment, starts_at=request.starts_at, ends_at=request.ends_at,
                     owner=request.owner, offers=request.offers, budget_amount=request.budget_amount,
-                    status=request.status)
+                    status=request.status, cleared_dates=cleared)
 
 
 @router.get("/{campaign_id}/targeting")

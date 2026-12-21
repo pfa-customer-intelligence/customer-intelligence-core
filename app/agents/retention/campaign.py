@@ -98,7 +98,13 @@ def list_campaigns(db: AppDatabase, sources: list[str], *, status: str | None,
 
 def update_campaign(db: AppDatabase, campaign_id: str, *, actor: str, name: str | None = None,
                     segment: str | None = None, budget_amount: float | None = None,
-                    status: str | None = None, starts_at=None, ends_at=None, owner=None, offers=None) -> dict[str, Any]:
+                    status: str | None = None, starts_at=None, ends_at=None, owner=None, offers=None,
+                    cleared_dates: frozenset[str] = frozenset()) -> dict[str, Any]:
+    """Met à jour une campagne ; ``cleared_dates`` (starts_at, ends_at) efface ces dates en brouillon."""
+    if cleared_dates - {"starts_at", "ends_at"}:
+        raise DecisionError(422, "invalid_period", "Seules les dates de début et de fin peuvent être effacées.")
+    starts_at = None if "starts_at" in cleared_dates else starts_at
+    ends_at = None if "ends_at" in cleared_dates else ends_at
     if budget_amount is not None and (not math.isfinite(budget_amount) or budget_amount < 0):
         raise DecisionError(422, "invalid_budget", "Le budget doit être fini et positif ou nul.")
     if status is not None and status not in CAMPAIGN_STATUSES:
@@ -110,6 +116,9 @@ def update_campaign(db: AppDatabase, campaign_id: str, *, actor: str, name: str 
             assignments.append(f"{field}=?")
             params.append(value)
             changes[field] = value.isoformat() if hasattr(value, "isoformat") else value
+    for field in sorted(cleared_dates):
+        assignments.append(f"{field}=NULL")
+        changes[field] = None
     try:
         with (nullcontext() if db.postgres else _duckdb_decision_lock), db.transaction():
             campaign = _locked_campaign(db, campaign_id)
@@ -121,10 +130,11 @@ def update_campaign(db: AppDatabase, campaign_id: str, *, actor: str, name: str 
                            "active": {"active", "cloturee"}, "cloturee": {"cloturee"}}
             if status is not None and status not in transitions[campaign["status"]]:
                 raise DecisionError(409, "invalid_campaign_transition", "Transition de campagne impossible.")
-            effective_starts = starts_at if starts_at is not None else campaign["starts_at"]
-            effective_ends = ends_at if ends_at is not None else campaign["ends_at"]
+            effective_starts = starts_at if starts_at is not None or "starts_at" in cleared_dates else campaign["starts_at"]
+            effective_ends = ends_at if ends_at is not None or "ends_at" in cleared_dates else campaign["ends_at"]
             _validate_period(effective_starts, effective_ends)
-            if any(value is not None for value in (segment, starts_at, ends_at, offers)) and campaign["status"] != "brouillon":
+            if (any(value is not None for value in (segment, starts_at, ends_at, offers)) or cleared_dates) \
+                    and campaign["status"] != "brouillon":
                 raise DecisionError(409, "targeting_frozen", "Le ciblage est figé après activation.")
             if offers is not None:
                 assignments.append("eligible_offers=?")
@@ -137,8 +147,8 @@ def update_campaign(db: AppDatabase, campaign_id: str, *, actor: str, name: str 
             if status == "active" and campaign["status"] == "brouillon":
                 changes["targeting_snapshot"] = {"version": 1, "captured_at": now().isoformat(),
                     "source": campaign["source"], "segment": segment or campaign["segment"],
-                    "starts_at": (starts_at or campaign["starts_at"]).isoformat() if (starts_at or campaign["starts_at"]) else None,
-                    "ends_at": (ends_at or campaign["ends_at"]).isoformat() if (ends_at or campaign["ends_at"]) else None,
+                    "starts_at": effective_starts.isoformat() if effective_starts else None,
+                    "ends_at": effective_ends.isoformat() if effective_ends else None,
                     "owner": owner or campaign["owner"] or campaign["created_by"],
                     "eligible_offers": list(offers) if offers is not None else json.loads(campaign["eligible_offers"] or "[]"),
                     "proposals": [{field: row[field] for field in ("proposal_id", "proposal_version",
