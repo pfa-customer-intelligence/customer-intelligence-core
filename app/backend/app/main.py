@@ -3,7 +3,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api.routes import admin, auth, copilot, crm, customers, dashboard, health, retention, runs
+from app.api.routes import admin, auth, campaigns, copilot, crm, customers, dashboard, health, retention, runs
 from app.core.config import get_settings
 
 settings = get_settings()
@@ -65,6 +65,7 @@ app.include_router(customers.router, prefix=settings.api_v1_prefix)
 app.include_router(dashboard.router, prefix=settings.api_v1_prefix)
 app.include_router(retention.router, prefix=settings.api_v1_prefix)
 app.include_router(crm.router, prefix=settings.api_v1_prefix)
+app.include_router(campaigns.router, prefix=settings.api_v1_prefix)
 app.include_router(copilot.router, prefix=settings.api_v1_prefix)
 app.include_router(runs.router, prefix=settings.api_v1_prefix)
 app.include_router(admin.router, prefix=settings.api_v1_prefix)

@@ -103,6 +103,19 @@ périmètre renvoie `404` ; une source explicitement demandée et interdite renv
 
 Voir la [procédure de démo T22](../../app/agents/LIVRABLE_T22.md).
 
+### T23 — Campagnes
+
+`manager` explicite et périmètre de la source : `GET/POST /campaigns`, `GET/PATCH /campaigns/{id}`,
+`GET /campaigns/{id}/targeting`, `POST /campaigns/{id}/simulate`, `GET /campaigns/{id}/proposals` et
+`POST /campaigns/{id}/proposals/{proposal_id}`. Le ciblage actuel lit les propositions déjà
+préparées par T21. L'association vérifie la source et le segment ; une proposition déjà
+associée ne peut pas être transférée. L'approbation suit T22 et applique les deux plafonds.
+La simulation projette le coût des propositions ciblables sans écriture. La première activation
+enregistre dans l'historique un instantané versionné des propositions ciblables. Les résultats
+CRM sont simulés et comptés par offre, version et segment, avec horizon et nombre de tickets.
+
+Voir la [procédure de démo T23](../../app/agents/LIVRABLE_T23.md).
+
 - Pagination : `page` (>=1), `page_size` (1..200) ; réponse `{ items, meta }`.
 - Filtres explicites dans la query string ; pas de valeurs implicites.
 - Toute ressource métier inclut la source/périmètre pour contrôle backend.

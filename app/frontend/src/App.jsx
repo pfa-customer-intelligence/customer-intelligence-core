@@ -11,6 +11,8 @@ import Copilot from './pages/Copilot'
 import Validation from './pages/Validation'
 import Crm from './pages/Crm'
 import TicketDetail from './pages/TicketDetail'
+import Campaigns from './pages/Campaigns'
+import CampaignDetail from './pages/CampaignDetail'
 import Admin from './pages/Admin'
 import AccessDenied from './pages/AccessDenied'
 import LoginError from './pages/LoginError'
@@ -36,6 +38,8 @@ export default function App() {
         <Route path="validation" element={<ProtectedRoute roles={['manager']}><Validation /></ProtectedRoute>} />
         <Route path="crm" element={<ProtectedRoute roles={['manager']}><Crm /></ProtectedRoute>} />
         <Route path="crm/tickets/:ticketId" element={<ProtectedRoute roles={['manager']}><TicketDetail /></ProtectedRoute>} />
+        <Route path="campaigns" element={<ProtectedRoute roles={['manager']}><Campaigns /></ProtectedRoute>} />
+        <Route path="campaigns/:campaignId" element={<ProtectedRoute roles={['manager']}><CampaignDetail /></ProtectedRoute>} />
         <Route path="admin" element={<ProtectedRoute roles={['admin']}><Admin /></ProtectedRoute>} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

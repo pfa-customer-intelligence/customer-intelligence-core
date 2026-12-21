@@ -121,3 +121,39 @@ export function startCopilotRun(question, previousRunId) {
 export function fetchRun(runId, signal) {
   return request(`/runs/${encodeURIComponent(runId)}`, { signal })
 }
+
+export function fetchCampaigns(params = {}, signal) {
+  return request(`/campaigns${query(params)}`, { signal })
+}
+
+export function fetchCampaign(campaignId, signal) {
+  return request(`/campaigns/${encodeURIComponent(campaignId)}`, { signal })
+}
+
+export function createCampaign(body) {
+  return request('/campaigns', { method: 'POST', body: JSON.stringify(body) })
+}
+
+export function updateCampaign(campaignId, body) {
+  return request(`/campaigns/${encodeURIComponent(campaignId)}`, {
+    method: 'PATCH', body: JSON.stringify(body),
+  })
+}
+
+export function fetchCampaignTargeting(campaignId, signal) {
+  return request(`/campaigns/${encodeURIComponent(campaignId)}/targeting`, { signal })
+}
+
+export function simulateCampaign(campaignId) {
+  return request(`/campaigns/${encodeURIComponent(campaignId)}/simulate`, { method: 'POST' })
+}
+
+export function fetchCampaignProposals(campaignId, params = {}, signal) {
+  return request(`/campaigns/${encodeURIComponent(campaignId)}/proposals${query(params)}`, { signal })
+}
+
+export function attachProposalToCampaign(campaignId, proposalId) {
+  return request(`/campaigns/${encodeURIComponent(campaignId)}/proposals/${encodeURIComponent(proposalId)}`, {
+    method: 'POST',
+  })
+}
