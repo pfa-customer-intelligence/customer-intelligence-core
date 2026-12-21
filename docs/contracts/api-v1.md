@@ -79,6 +79,30 @@ Contrat détaillé T20 : [Copilot d'analyse SQL contrôlé](copilot-v1.md).
 
 Contrat détaillé T21 : [Retention Agent et propositions persistées](retention-v1.md).
 
+### T22 — Validation et CRM
+
+Le rôle `manager` explicite est requis, avec le périmètre de la source. Une ressource hors
+périmètre renvoie `404` ; une source explicitement demandée et interdite renvoie `403`.
+
+- `POST /retention/proposals/{id}/decision` : `proposal_version`, `decision` (`approuvee`,
+  `refusee`, `a_reexaminer`), `reason` facultatif. Conflits et préconditions d'approbation : `409`.
+- `GET /retention/proposals/{id}/decision` : dernier accord ou décision, avec `ticket_id`
+  (`null` si le ticket reste à créer).
+- `POST /retention/proposals/{id}/revisions` : `proposal_version`, `reason` (3 caractères
+  minimum), `justification`, `texte_commercial` et `offer_id` facultatifs ; crée une nouvelle
+  version en attente d'un nouvel accord. Texte invalide : `422 invalid_proposal_text` (codes
+  de rejet séparés par des virgules). Offre absente du catalogue ou de la source :
+  `422 offer_not_available` ; offre qui ne passerait pas les contrôles d'approbation T16 :
+  `409 offer_not_eligible` (motifs dans le message), sans nouvelle version.
+- `POST /retention/proposals/{id}/ticket/recover` : reprend l'accord déjà enregistré.
+  `owner` facultatif, jamais vide ni fait d'espaces (`422`).
+- `GET /retention/budget?source=…`, `PUT /retention/budget/{source}` (`cap_amount`).
+- `GET /crm/tickets` (filtres `source`, `owner`, `status`, `late`), `GET/PATCH /crm/tickets/{id}`
+  (`owner` jamais vide ni fait d'espaces : `422`), `POST /crm/tickets/{id}/results` (`outcome`,
+  `comment` facultatif). Tout résultat est simulé.
+
+Voir la [procédure de démo T22](../../app/agents/LIVRABLE_T22.md).
+
 - Pagination : `page` (>=1), `page_size` (1..200) ; réponse `{ items, meta }`.
 - Filtres explicites dans la query string ; pas de valeurs implicites.
 - Toute ressource métier inclut la source/périmètre pour contrôle backend.

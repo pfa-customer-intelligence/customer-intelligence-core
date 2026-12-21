@@ -450,15 +450,18 @@ def test_no_ticket_no_budget_no_t22_state(settings):
     with connect_app(settings) as db:
         tables = {(row["table_schema"], row["table_name"]) for row in db.rows(
             "SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema IN ('agents', 'retention')")}
-        # Les deux tables agents.copilot_* viennent de T20 ; aucune table de décision, de budget ou de ticket (T22).
-        assert tables == {("agents", "runs"), ("agents", "copilot_requests"), ("agents", "copilot_active"),
-                          ("retention", "proposals"), ("retention", "active_proposals"), ("retention", "proposal_events")}
+        # Le schéma applicatif inclut les tables T22 (décisions, budget, tickets) ; un run T21 ne les alimente pas.
+        assert {("agents", "runs"), ("agents", "copilot_requests"), ("agents", "copilot_active"),
+                ("retention", "proposals"), ("retention", "active_proposals"), ("retention", "proposal_events")} <= tables
         assert {row["status"] for row in db.rows("SELECT DISTINCT status FROM retention.proposals")} == {"en_attente"}
         assert db.one("SELECT bool_or(budget_engaged) AS engaged FROM retention.proposals")["engaged"] is False
         events = {row["event_type"] for row in db.rows("SELECT DISTINCT event_type FROM retention.proposal_events")}
         assert events == {"prepared", "text_drafted", "checks_passed", "put_on_hold"}
+        for table in ("retention.proposal_decisions", "retention.budget_caps", "retention.tickets",
+                      "retention.ticket_events", "retention.ticket_results"):
+            assert db.one(f"SELECT count(*) AS n FROM {table}")["n"] == 0
         with pytest.raises(duckdb.ConstraintException):
-            db.execute("UPDATE retention.proposals SET status='approuvee'")
+            db.execute("UPDATE retention.proposals SET status='inconnu'")
 
 
 def test_app_connection_never_touches_gold(settings):
@@ -580,7 +583,9 @@ def test_proposals_read_scope_and_filters(api, token_factory):
     assert page["meta"] == {"page": 1, "page_size": 4, "total": 6} and len(page["items"]) == 4
     assert all(item["is_simulated"] and item["cost"] == 5.0 for item in page["items"])
     assert api.get("/api/v1/retention/proposals", params={"status": "preparee"}, headers=analyst).json()["meta"]["total"] == 0
-    assert api.get("/api/v1/retention/proposals", params={"status": "approuvee"}, headers=analyst).status_code == 422
+    # T22 étend les statuts : le filtre accepte les nouveaux états, sans proposition de cette nature dans T21.
+    assert api.get("/api/v1/retention/proposals", params={"status": "approuvee"}, headers=analyst).json()["meta"]["total"] == 0
+    assert api.get("/api/v1/retention/proposals", params={"status": "inconnu"}, headers=analyst).status_code == 422
     detail = api.get(f"/api/v1/retention/proposals/{page['items'][0]['proposal_id']}", headers=analyst).json()
     assert detail["scores"]["clv_version"] == "clv_v1" and detail["rejected_offers"] is not None
     assert [event["event_type"] for event in detail["events"]] == ["prepared", "text_drafted", "checks_passed", "put_on_hold"]

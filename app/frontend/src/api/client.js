@@ -22,6 +22,11 @@ async function request(path, options = {}) {
   return body
 }
 
+function query(params) {
+  const search = new URLSearchParams(Object.entries(params).filter(([, value]) => value !== undefined && value !== null && value !== ''))
+  return search.size ? `?${search}` : ''
+}
+
 export function fetchMe() {
   return request('/auth/me')
 }
@@ -31,12 +36,7 @@ export function fetchHealth() {
 }
 
 export function fetchCustomers(params = {}, signal) {
-  const q = new URLSearchParams()
-  Object.entries(params).forEach(([k, v]) => {
-    if (v !== undefined && v !== null && v !== '') q.set(k, v)
-  })
-  const suffix = q.toString() ? `?${q.toString()}` : ''
-  return request(`/customers${suffix}`, { signal })
+  return request(`/customers${query(params)}`, { signal })
 }
 
 export function fetchCustomer(customerId, signal) {
@@ -44,8 +44,7 @@ export function fetchCustomer(customerId, signal) {
 }
 
 export function fetchDashboard(params = {}, signal) {
-  const query = new URLSearchParams(Object.entries(params).filter(([, value]) => value))
-  return request(`/dashboard${query.size ? `?${query}` : ''}`, { signal })
+  return request(`/dashboard${query(params)}`, { signal })
 }
 
 export function fetchAdminConfig() {
@@ -53,12 +52,63 @@ export function fetchAdminConfig() {
 }
 
 export function fetchProposals(params = {}, signal) {
-  const query = new URLSearchParams(Object.entries(params).filter(([, value]) => value !== undefined && value !== null && value !== ''))
-  return request(`/retention/proposals${query.size ? `?${query}` : ''}`, { signal })
+  return request(`/retention/proposals${query(params)}`, { signal })
 }
 
 export function fetchProposal(proposalId, signal) {
   return request(`/retention/proposals/${encodeURIComponent(proposalId)}`, { signal })
+}
+
+export function decideProposal(proposalId, body) {
+  return request(`/retention/proposals/${encodeURIComponent(proposalId)}/decision`, {
+    method: 'POST', body: JSON.stringify(body),
+  })
+}
+
+export function fetchDecision(proposalId, signal) {
+  return request(`/retention/proposals/${encodeURIComponent(proposalId)}/decision`, { signal })
+}
+
+export function reviseProposal(proposalId, body) {
+  return request(`/retention/proposals/${encodeURIComponent(proposalId)}/revisions`, {
+    method: 'POST', body: JSON.stringify(body),
+  })
+}
+
+export function recoverTicket(proposalId, body) {
+  return request(`/retention/proposals/${encodeURIComponent(proposalId)}/ticket/recover`, {
+    method: 'POST', body: JSON.stringify(body),
+  })
+}
+
+export function fetchBudget(source, signal) {
+  return request(`/retention/budget${query({ source })}`, { signal })
+}
+
+export function setBudget(source, capAmount) {
+  return request(`/retention/budget/${encodeURIComponent(source)}`, {
+    method: 'PUT', body: JSON.stringify({ cap_amount: capAmount }),
+  })
+}
+
+export function fetchTickets(params = {}, signal) {
+  return request(`/crm/tickets${query(params)}`, { signal })
+}
+
+export function fetchTicket(ticketId, signal) {
+  return request(`/crm/tickets/${encodeURIComponent(ticketId)}`, { signal })
+}
+
+export function updateTicket(ticketId, body) {
+  return request(`/crm/tickets/${encodeURIComponent(ticketId)}`, {
+    method: 'PATCH', body: JSON.stringify(body),
+  })
+}
+
+export function addContactResult(ticketId, body) {
+  return request(`/crm/tickets/${encodeURIComponent(ticketId)}/results`, {
+    method: 'POST', body: JSON.stringify(body),
+  })
 }
 
 export function startCopilotRun(question, previousRunId) {

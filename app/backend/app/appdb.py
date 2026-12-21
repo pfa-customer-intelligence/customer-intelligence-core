@@ -1,9 +1,13 @@
-"""Base applicative en écriture (T21, réutilisée par T20) : schémas ``agents`` et ``retention``.
+"""Base applicative en écriture (T21, étendue T22) : schémas ``agents`` et ``retention``.
 
 La connexion suit le modèle de ``gold.connect`` : PostgreSQL (``APP_DATABASE_URL``,
 compte d'écriture limité au schéma applicatif) ou DuckDB local (``APP_DUCKDB_PATH``,
 développement et tests seulement). Elle est distincte de la connexion Gold, qui
 reste en lecture seule ; aucune requête de cette connexion ne vise un schéma Gold.
+
+T22 ajoute la migration d'une base T21 existante : les propositions, versions et
+événements sont préservés, la contrainte de statut est étendue aux décisions du
+manager, et les tables de décision, d'engagement et de CRM sont créées.
 """
 
 import re
@@ -24,13 +28,67 @@ GOLD_SCHEMAS = re.compile(r"\b(gold|publish|ingestion|app_read)\s*\.", re.IGNORE
 
 RUN_KINDS = ("retention", "copilot")
 RUN_STATUSES = ("queued", "running", "succeeded", "failed", "no_eligible")
-# T21 ne produit que ces deux états ; T22 étendra la contrainte pour ses décisions.
-PROPOSAL_STATUSES = ("preparee", "en_attente")
+# T22 ajoute les décisions du manager ; T21 ne produit toujours que preparee/en_attente.
+PROPOSAL_STATUSES = ("preparee", "en_attente", "approuvee", "refusee", "a_reexaminer")
+DECISION_STATUSES = ("approuvee", "refusee", "a_reexaminer")
+FINAL_DECISION_STATUSES = ("approuvee", "refusee")
+RUN_MODES = ("real", "demo")
+TICKET_STATUSES = ("ouvert", "en_cours", "clos")
+TICKET_PRIORITIES = ("basse", "moyenne", "haute")
+
+#: Colonnes T21 copiées telles quelles lors de la reconstruction DuckDB.
+PROPOSAL_BASE_COLUMNS = (
+    "proposal_id", "proposal_version", "status", "status_reason", "customer_key", "source", "usage",
+    "idempotency_key", "offer_id", "offer_version", "offer_label", "cost", "amount_unit", "rank_score",
+    "scores", "rejected_offers", "not_selected", "assumption", "hypothetical_retention_lift",
+    "lift_is_simulated", "rules_version", "catalog_version", "rules_fingerprint", "input_fingerprint",
+    "input_snapshot", "is_simulated", "provenance", "justification", "texte_commercial", "llm_model",
+    "prompt_version", "budget_engaged", "run_id", "prepared_by", "created_at", "updated_at",
+)
 
 
 def _values(items):
     return ",".join(f"'{item}'" for item in items)
 
+
+PROPOSAL_TABLE = f"""CREATE TABLE IF NOT EXISTS retention.proposals (
+    proposal_id varchar PRIMARY KEY,
+    proposal_version integer NOT NULL,
+    status varchar NOT NULL CONSTRAINT proposals_t22_status_check CHECK (status IN ({_values(PROPOSAL_STATUSES)})),
+    status_reason varchar,
+    customer_key varchar NOT NULL,
+    source varchar NOT NULL,
+    usage varchar NOT NULL CHECK (usage = 'retention'),
+    idempotency_key varchar NOT NULL UNIQUE,
+    offer_id varchar NOT NULL,
+    offer_version varchar NOT NULL,
+    offer_label varchar NOT NULL,
+    cost double precision NOT NULL,
+    amount_unit varchar NOT NULL,
+    rank_score double precision NOT NULL,
+    scores varchar NOT NULL,
+    rejected_offers varchar NOT NULL,
+    not_selected varchar NOT NULL,
+    assumption varchar NOT NULL,
+    hypothetical_retention_lift double precision NOT NULL,
+    lift_is_simulated boolean NOT NULL DEFAULT true,
+    rules_version varchar NOT NULL,
+    catalog_version varchar NOT NULL,
+    rules_fingerprint varchar NOT NULL,
+    input_fingerprint varchar NOT NULL,
+    input_snapshot varchar NOT NULL,
+    is_simulated boolean NOT NULL,
+    provenance varchar NOT NULL,
+    justification varchar,
+    texte_commercial varchar,
+    llm_model varchar,
+    prompt_version varchar,
+    budget_engaged boolean NOT NULL DEFAULT false,
+    run_id varchar NOT NULL,
+    prepared_by varchar NOT NULL,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL
+)"""
 
 DDL = (
     "CREATE SCHEMA IF NOT EXISTS agents",
@@ -40,7 +98,7 @@ DDL = (
         kind varchar NOT NULL CHECK (kind IN ({_values(RUN_KINDS)})),
         user_sub varchar NOT NULL,
         source varchar NOT NULL,
-        mode varchar NOT NULL CHECK (mode IN ('real', 'demo')),
+        mode varchar NOT NULL CHECK (mode IN ({_values(RUN_MODES)})),
         status varchar NOT NULL CHECK (status IN ({_values(RUN_STATUSES)})),
         error_code varchar,
         error_message varchar,
@@ -65,44 +123,7 @@ DDL = (
         run_id varchar NOT NULL,
         created_at timestamptz NOT NULL
     )""",
-    f"""CREATE TABLE IF NOT EXISTS retention.proposals (
-        proposal_id varchar PRIMARY KEY,
-        proposal_version integer NOT NULL,
-        status varchar NOT NULL CHECK (status IN ({_values(PROPOSAL_STATUSES)})),
-        status_reason varchar,
-        customer_key varchar NOT NULL,
-        source varchar NOT NULL,
-        usage varchar NOT NULL CHECK (usage = 'retention'),
-        idempotency_key varchar NOT NULL UNIQUE,
-        offer_id varchar NOT NULL,
-        offer_version varchar NOT NULL,
-        offer_label varchar NOT NULL,
-        cost double precision NOT NULL,
-        amount_unit varchar NOT NULL,
-        rank_score double precision NOT NULL,
-        scores varchar NOT NULL,
-        rejected_offers varchar NOT NULL,
-        not_selected varchar NOT NULL,
-        assumption varchar NOT NULL,
-        hypothetical_retention_lift double precision NOT NULL,
-        lift_is_simulated boolean NOT NULL DEFAULT true,
-        rules_version varchar NOT NULL,
-        catalog_version varchar NOT NULL,
-        rules_fingerprint varchar NOT NULL,
-        input_fingerprint varchar NOT NULL,
-        input_snapshot varchar NOT NULL,
-        is_simulated boolean NOT NULL,
-        provenance varchar NOT NULL,
-        justification varchar,
-        texte_commercial varchar,
-        llm_model varchar,
-        prompt_version varchar,
-        budget_engaged boolean NOT NULL DEFAULT false,
-        run_id varchar NOT NULL,
-        prepared_by varchar NOT NULL,
-        created_at timestamptz NOT NULL,
-        updated_at timestamptz NOT NULL
-    )""",
+    PROPOSAL_TABLE,
     "CREATE INDEX IF NOT EXISTS proposals_list_idx ON retention.proposals (source, status, created_at)",
     "CREATE INDEX IF NOT EXISTS proposals_customer_idx ON retention.proposals (customer_key, usage, created_at)",
     "CREATE INDEX IF NOT EXISTS proposals_run_idx ON retention.proposals (run_id)",
@@ -124,6 +145,67 @@ DDL = (
         created_at timestamptz NOT NULL
     )""",
     "CREATE INDEX IF NOT EXISTS proposal_events_idx ON retention.proposal_events (proposal_id, created_at)",
+    # T22 : décision (manager), engagement, ticket unique et suivi CRM.
+    """CREATE TABLE IF NOT EXISTS retention.proposal_decisions (
+        decision_id varchar PRIMARY KEY,
+        proposal_id varchar NOT NULL,
+        proposal_version integer NOT NULL,
+        decision varchar NOT NULL,
+        decided_by varchar NOT NULL,
+        decided_at timestamptz NOT NULL,
+        reason varchar,
+        budget_amount double precision NOT NULL DEFAULT 0,
+        amount_unit varchar NOT NULL,
+        budget_engaged boolean NOT NULL DEFAULT false,
+        idempotency_key varchar NOT NULL UNIQUE,
+        error_code varchar,
+        error_detail varchar,
+        created_at timestamptz NOT NULL,
+        UNIQUE (proposal_id, proposal_version)
+    )""",
+    "CREATE INDEX IF NOT EXISTS decisions_proposal_idx ON retention.proposal_decisions (proposal_id, created_at)",
+    """CREATE TABLE IF NOT EXISTS retention.tickets (
+        ticket_id varchar PRIMARY KEY,
+        proposal_id varchar NOT NULL UNIQUE,
+        decision_id varchar NOT NULL,
+        source varchar NOT NULL,
+        customer_key varchar NOT NULL,
+        owner varchar NOT NULL,
+        due_at timestamptz NOT NULL,
+        priority varchar NOT NULL,
+        status varchar NOT NULL,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS retention.ticket_events (
+        ticket_event_id varchar PRIMARY KEY,
+        ticket_id varchar NOT NULL,
+        event_type varchar NOT NULL,
+        actor varchar NOT NULL,
+        detail varchar NOT NULL,
+        created_at timestamptz NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS ticket_events_idx ON retention.ticket_events (ticket_id, created_at)",
+    # T22 : plafonds par source ; la campagne T23 ajoute son propre plafond.
+    """CREATE TABLE IF NOT EXISTS retention.budget_caps (
+        source varchar PRIMARY KEY,
+        cap_amount double precision NOT NULL CHECK (cap_amount >= 0),
+        amount_unit varchar NOT NULL DEFAULT 'source',
+        updated_by varchar,
+        updated_at timestamptz
+    )""",
+    # T22 : résultats de contact saisis dans le CRM (toujours simulés, aucun contact réel).
+    """CREATE TABLE IF NOT EXISTS retention.ticket_results (
+        result_id varchar PRIMARY KEY,
+        ticket_id varchar NOT NULL,
+        proposal_id varchar NOT NULL,
+        outcome varchar NOT NULL,
+        comment varchar,
+        is_simulated boolean NOT NULL DEFAULT true,
+        actor varchar NOT NULL,
+        created_at timestamptz NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS ticket_results_idx ON retention.ticket_results (ticket_id, created_at)",
 )
 
 #: Exceptions levées par une violation de clé (insertion ou validation concurrente).
@@ -163,17 +245,60 @@ def now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _upgrade_proposals(db: AppDatabase) -> None:
+    """Met à niveau une base T21 : préserve les lignes et étend les statuts autorisés.
+
+    PostgreSQL modifie la contrainte en place. DuckDB ne sait pas retirer une contrainte :
+    les index sont supprimés, la table est renommée, recréée avec le schéma T22 puis les
+    lignes T21 sont copiées à l'identique. Les index sont recréés par le DDL.
+    """
+    if not db.has_relation("retention", "proposals"):
+        return
+    if db.postgres:
+        if db.one("""SELECT 1 FROM pg_constraint WHERE conrelid='retention.proposals'::regclass
+            AND conname='proposals_t22_status_check'"""):
+            return
+        db.execute("ALTER TABLE retention.proposals DROP CONSTRAINT IF EXISTS proposals_status_check")
+        db.execute(f"""ALTER TABLE retention.proposals ADD CONSTRAINT proposals_t22_status_check
+            CHECK (status IN ({_values(PROPOSAL_STATUSES)}))""")
+        return
+    constraint = db.one("""SELECT constraint_text FROM duckdb_constraints()
+        WHERE schema_name='retention' AND table_name='proposals' AND constraint_type='CHECK'
+          AND constraint_text LIKE '%status%IN%'""")
+    if constraint and all(f"'{status}'" in constraint["constraint_text"] for status in PROPOSAL_STATUSES):
+        return
+    columns = {row["column_name"] for row in db.rows(
+        "SELECT column_name FROM information_schema.columns WHERE table_schema='retention' AND table_name='proposals'")}
+    if not {"proposal_id", "status"} <= columns:
+        return
+    for index in db.rows("SELECT index_name FROM duckdb_indexes() WHERE schema_name='retention' AND table_name='proposals'"):
+        name = index["index_name"].replace('"', '""')
+        db.execute(f'DROP INDEX IF EXISTS retention."{name}"')
+    db.execute("ALTER TABLE retention.proposals RENAME TO proposals_t21")
+    db.execute(PROPOSAL_TABLE)
+    common = [column for column in PROPOSAL_BASE_COLUMNS if column in columns]
+    names = ", ".join(common)
+    db.execute(f"INSERT INTO retention.proposals ({names}) SELECT {names} FROM retention.proposals_t21")
+    db.execute("DROP TABLE retention.proposals_t21")
+
+
 _schema_lock = threading.Lock()
+_duckdb_connection_lock = threading.RLock()
 _schema_ready: set[str] = set()
 
 
 def ensure_schema(db: AppDatabase, target: str) -> None:
-    """Création idempotente des schémas et des tables applicatifs (une fois par base et par processus)."""
+    """Création idempotente et migration d'une base T21 (une fois par base et par processus)."""
     with _schema_lock:
         if target in _schema_ready:
             return
         with db.transaction():
-            for statement in DDL:
+            if db.postgres:
+                db.execute("SELECT pg_advisory_xact_lock(19221)")
+            db.execute(DDL[0])
+            db.execute(DDL[1])
+            _upgrade_proposals(db)
+            for statement in DDL[2:]:
                 db.execute(statement)
         _schema_ready.add(target)
 
@@ -192,13 +317,18 @@ def connect_app(settings: Settings):
             yield db
     elif settings.app_duckdb_path:
         try:
-            connection = duckdb.connect(settings.app_duckdb_path)
+            # Opening and closing a local file may race on Windows.
+            with _duckdb_connection_lock:
+                connection = duckdb.connect(settings.app_duckdb_path)
         except duckdb.Error as exc:
             raise AppUnavailable("app_unavailable") from exc
-        with connection:
+        try:
             db = AppDatabase(connection, False)
             ensure_schema(db, settings.app_duckdb_path)
             yield db
+        finally:
+            with _duckdb_connection_lock:
+                connection.close()
     else:
         raise AppUnavailable("app_not_configured")
 

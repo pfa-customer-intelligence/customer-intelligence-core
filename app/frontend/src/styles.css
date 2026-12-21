@@ -159,3 +159,77 @@ button, select { font: inherit; }
 .chart-warning { color: #79500b; font-weight: 600; }
 .alert.info { background: #eef4fb; color: #234b8c; border: 1px solid #d3e0f3; }
 .data-status.error { background: var(--danger-bg); color: var(--danger); }
+/* T22/T23 : actions manager, alertes de succès et formulaires. */
+.alert.success {
+  border-color: #2f9e6e;
+  background: #edf9f3;
+  color: #17613f;
+}
+.decision-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.decision-actions input {
+  min-width: 180px;
+}
+.checkbox-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.checkbox-label input {
+  width: auto;
+}
+.badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.proposal-a_reexaminer {
+  background: #fff4d6;
+  color: #8a5a00;
+}
+.proposal-approuvee {
+  background: #e7f7ee;
+  color: #17613f;
+}
+.proposal-refusee {
+  background: #fdebec;
+  color: #8c1d18;
+}
+/* T22 : formulaire de révision et accord enregistré. */
+.revision-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 16px;
+  max-width: 760px;
+}
+.revision-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+.revision-form input,
+.revision-form textarea {
+  font: inherit;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #c8d7ce;
+  border-radius: 10px;
+}
+.revision-form textarea { resize: vertical; }
+.revision-form button { align-self: flex-start; }
+.field-hint { color: #8a5a00; font-weight: 400; }
+.decision-record {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+  margin-top: 12px;
+}

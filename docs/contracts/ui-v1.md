@@ -32,6 +32,6 @@ Statut : **brouillon de socle** — conventions pour brancher les modules T18–
 | T19 | Dashboard indicateurs Gold |
 | T20 | `/copilot` — Copilot d'analyse (question, précision, une section par source, tableau, graphique, SQL validé) |
 | T21 | `/proposals`, `/proposals/:id` — propositions de rétention (lecture seule) |
-| T22 | Validation manager + CRM |
+| T22 | Validation manager + CRM : `/validation`, décision sur `/proposals/:proposalId`, `/crm`, `/crm/tickets/:ticketId` |
 | T23 | Campagnes |
 | T24 | Alertes + exports |

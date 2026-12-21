@@ -1,6 +1,58 @@
 import { Fragment } from 'react'
 
-export const PROPOSAL_STATUS = { preparee: 'Préparée', en_attente: 'En attente' }
+export const PROPOSAL_STATUS = {
+  preparee: 'Préparée',
+  en_attente: 'En attente',
+  approuvee: 'Approuvée',
+  refusee: 'Refusée',
+  a_reexaminer: 'À réexaminer',
+}
+
+export const DECISION_LABELS = {
+  approuvee: 'Approuvée',
+  refusee: 'Refusée',
+  a_reexaminer: 'Réexamen demandé',
+  approved: 'Approuvée',
+  refused: 'Refusée',
+  review_requested: 'Réexamen demandé',
+}
+
+export const TICKET_STATUS = {
+  ouvert: 'Ouvert',
+  en_cours: 'En cours',
+  clos: 'Clos',
+}
+
+export const PRIORITY_LABELS = {
+  basse: 'Basse',
+  moyenne: 'Moyenne',
+  haute: 'Haute',
+}
+
+export function label(labels, value) {
+  return labels[value] || show(value)
+}
+
+const TEXT_FIELDS = { justification: 'la justification', texte_commercial: 'le texte commercial' }
+const TEXT_ISSUES = {
+  invalid_schema: () => 'Justification (40 à 1 500 caractères) et texte commercial (20 à 1 000 caractères) sont obligatoires.',
+  unknown_number: field => `Un nombre de ${field} ne figure pas dans les données de la proposition.`,
+  promise: field => `${field[0].toUpperCase()}${field.slice(1)} contient une promesse d’effet (garantie, certitude…).`,
+  decision_claim: field => `${field[0].toUpperCase()}${field.slice(1)} annonce une décision (approbation, ticket, budget engagé…).`,
+  currency: field => `${field[0].toUpperCase()}${field.slice(1)} mentionne une devise : les montants restent dans l’unité de la source.`,
+  internal_term_in_customer_text: () => 'Le texte commercial contient un terme interne (churn, score, segment, risque, coût…).',
+  missing_simulated_assumption: () => 'La justification doit mentionner l’hypothèse simulée.',
+  lift_in_customer_text: () => 'Le texte commercial ne doit pas citer le gain de rétention hypothétique.',
+}
+
+// Motifs de rejet du texte (codes séparés par des virgules) en phrases françaises.
+export function textIssues(message) {
+  return String(message || '').split(',').filter(Boolean).map(issue => {
+    const [code, field] = issue.split(':')
+    const describe = TEXT_ISSUES[code]
+    return describe ? describe(TEXT_FIELDS[field] || 'le texte') : issue
+  })
+}
 
 export const REASON_LABELS = {
   llm_unavailable: 'Service LLM local injoignable',
@@ -58,7 +110,10 @@ export function SimulatedBadge({ simulated }) {
 
 export function errorMessage(err) {
   if (err.status === 403) return "Accès refusé : votre rôle ou votre périmètre de données ne permet pas cette consultation."
-  if (err.status === 404) return 'Proposition introuvable ou hors de votre périmètre.'
+  if (err.status === 404) return 'Ressource introuvable ou hors de votre périmètre.'
+  if (err.code === 'invalid_proposal_text') return `Texte refusé par la validation : ${textIssues(err.message).join(' ')}`
+  if (err.code === 'validation_error') return 'Saisie invalide : vérifiez les champs obligatoires et leur longueur.'
+  if (err.status === 409) return err.message || 'Conflit : rechargez la ressource avant de réessayer.'
   if (err.status === 503) return 'Base applicative indisponible. Réessayez plus tard.'
   return err.message || 'Erreur lors du chargement.'
 }

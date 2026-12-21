@@ -6,6 +6,8 @@ const navItems = [
   { to: '/customers', label: 'Clients', roles: ['analyst', 'manager', 'admin'] },
   { to: '/proposals', label: 'Propositions', roles: ['analyst', 'manager', 'admin'] },
   { to: '/copilot', label: 'Copilot', roles: ['analyst', 'manager', 'admin'] },
+  { to: '/validation', label: 'Validation', roles: ['manager'] },
+  { to: '/crm', label: 'CRM', roles: ['manager'] },
   { to: '/admin', label: 'Administration', roles: ['admin'] },
 ]
 
