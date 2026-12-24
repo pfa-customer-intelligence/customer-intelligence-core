@@ -190,13 +190,34 @@ def summarize_batch_distributions(batch: Batch, columns: list[dict[str, str]]) -
                 if column["role"] == "score"
                 else "colonne_indisponible"
             )
-            distributions[name] = {
-                "role": column["role"], "type": column["kind"], "status": "indisponible",
-                "reason": missing_reason, "availability_rate": None, "missing_rate": None,
-            }
+            if missing_reason == "colonne_entierement_nulle":
+                distributions[name] = {
+                    "role": column["role"], "type": column["kind"], "status": "indisponible",
+                    "reason": missing_reason, "total": rows, "count": 0,
+                    "missing_count": rows, "missing_rate": _rate(rows, rows),
+                    "availability_rate": _rate(0, rows),
+                }
+            else:
+                distributions[name] = {
+                    "role": column["role"], "type": column["kind"], "status": "indisponible",
+                    "reason": missing_reason, "availability_rate": None, "missing_rate": None,
+                }
             continue
         missing = int(series.isna().sum())
         non_null = rows - missing
+        if non_null == 0:
+            distributions[name] = {
+                "role": column["role"],
+                "type": column["kind"],
+                "status": "indisponible",
+                "reason": "colonne_entierement_nulle",
+                "total": rows,
+                "count": 0,
+                "missing_count": missing,
+                "missing_rate": _rate(missing, rows),
+                "availability_rate": _rate(non_null, rows),
+            }
+            continue
         base = {
             "role": column["role"],
             "type": column["kind"],
@@ -343,6 +364,7 @@ def _quality_findings_for_batch(batch: Batch, columns: list[dict[str, str]], rul
             continue
         missing = int(series.isna().sum())
         rate = _rate(missing, rows)
+        exact_rate = missing / rows if rows else 0.0
         if missing == rows:
             findings.append({
                 "rule_id": "colonne_entierement_nulle",
@@ -369,7 +391,7 @@ def _quality_findings_for_batch(batch: Batch, columns: list[dict[str, str]], rul
                 "details": {"batch_id": batch.batch_id, "missing_count": missing, "row_count": rows,
                             "missing_rate": 1.0, "max_missing_rate": max_missing},
             })
-        elif rate > max_missing:
+        elif exact_rate > max_missing:
             findings.append({
                 "rule_id": "taux_valeurs_manquantes_depasse",
                 "severity": q["missing_rate_severity"],

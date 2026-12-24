@@ -17,19 +17,37 @@ import hashlib
 from typing import Any
 
 from .config import (
-    ALERT_RULE_MAP,
     ALERT_STATUS,
-    RULES_FINGERPRINT,
+    RULES,
     RULE_VERSION,
     SEVERITIES,
     SEVERITY_RANK,
+    rule_fingerprint,
 )
 from .inputs import Batch
 
 
-def alert_id(rule_id: str, source: str, resource_type: str, resource_id: str) -> str:
-    raw = f"{RULE_VERSION}|{rule_id}|{source}|{resource_type}|{resource_id}"
+def alert_id(
+    rule_id: str,
+    source: str,
+    resource_type: str,
+    resource_id: str,
+    *,
+    rule_version: str = RULE_VERSION,
+) -> str:
+    raw = f"{rule_version}|{rule_id}|{source}|{resource_type}|{resource_id}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _rule_context(rules: dict[str, Any] | None) -> tuple[dict[str, dict[str, Any]], str, str]:
+    active = RULES if rules is None else rules
+    entries = active.get("alert_rules")
+    if not isinstance(entries, list) or not entries:
+        raise ValueError("Catalogue alert_rules absent ou vide.")
+    rule_map = {str(entry["rule_id"]): entry for entry in entries}
+    fingerprint = rule_fingerprint(active)
+    rule_version = str(active.get("schema_version") or RULE_VERSION)
+    return rule_map, fingerprint, rule_version
 
 
 def _target(
@@ -58,6 +76,8 @@ def _summary_path(rule_id: str, role: str, batch_role: str, column: str | None) 
         return f"/drift/columns/{column}"
     if rule_id == "effectif_insuffisant":
         return f"/quality/{batch_role}/schema"
+    if rule_id == "degradation_performance":
+        return f"/performance/degradation/checks/{column}"
     return f"/quality/{batch_role}/columns/{column}"
 
 
@@ -68,11 +88,36 @@ def build_alert(
     current: Batch,
     score_kind: str,
     source: str,
+    rules: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    rule_map, fingerprint, rule_version = _rule_context(rules)
+    return _build_alert(
+        finding,
+        reference=reference,
+        current=current,
+        score_kind=score_kind,
+        source=source,
+        rule_map=rule_map,
+        fingerprint=fingerprint,
+        rule_version=rule_version,
+    )
+
+
+def _build_alert(
+    finding: dict[str, Any],
+    *,
+    reference: Batch,
+    current: Batch,
+    score_kind: str,
+    source: str,
+    rule_map: dict[str, dict[str, Any]],
+    fingerprint: str,
+    rule_version: str,
 ) -> dict[str, Any]:
     rule_id = str(finding["rule_id"])
-    if rule_id not in ALERT_RULE_MAP:
+    if rule_id not in rule_map:
         raise ValueError(f"Regle d'alerte inconnue : {rule_id}.")
-    rule = ALERT_RULE_MAP[rule_id]
+    rule = rule_map[rule_id]
     batch_role = str(finding.get("batch") or "current")
     batch = reference if batch_role == "reference" else current
     severity = str(finding["severity"])
@@ -83,16 +128,22 @@ def build_alert(
     resource_type = (
         "monitoring_lot" if role == "lot"
         else "monitoring_derive_globale" if role == "global"
+        else "monitoring_performance" if role == "performance"
         else "monitoring_metrique"
     )
     resource_id = f"{batch.batch_id}:{target_name}"
     occurred_at = batch.period_end or current.period_end
     summary_path = _summary_path(rule_id, role, batch_role, str(column) if column is not None else None)
+    section = (
+        "drift" if rule_id.startswith("derive_")
+        else "performance" if rule_id == "degradation_performance"
+        else "quality"
+    )
     report_ref = {
         "html": "evidently_report.html",
         "summary": "monitoring_summary.json",
         "alerts": "monitoring_alerts.json",
-        "section": "drift" if rule_id.startswith("derive_") else "quality",
+        "section": section,
         "summary_path": summary_path,
         "target": target_name,
     }
@@ -119,10 +170,12 @@ def build_alert(
     details["report_ref"] = report_ref
     return {
         # Champs compatibles T24 (memes noms et memes semantiques).
-        "alert_id": alert_id(rule_id, source, resource_type, resource_id),
+        "alert_id": alert_id(
+            rule_id, source, resource_type, resource_id, rule_version=rule_version,
+        ),
         "rule_id": rule_id,
-        "rule_version": RULE_VERSION,
-        "rule_fingerprint": RULES_FINGERPRINT,
+        "rule_version": rule_version,
+        "rule_fingerprint": fingerprint,
         "severity": severity,
         "status": ALERT_STATUS,
         "source": source,
@@ -156,14 +209,19 @@ def build_alerts(
     current: Batch,
     score_kind: str,
     source: str,
+    rules: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
+    rule_map, fingerprint, rule_version = _rule_context(rules)
     alerts = [
-        build_alert(
+        _build_alert(
             finding,
             reference=reference,
             current=current,
             score_kind=score_kind,
             source=source,
+            rule_map=rule_map,
+            fingerprint=fingerprint,
+            rule_version=rule_version,
         )
         for finding in findings
     ]

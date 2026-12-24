@@ -389,7 +389,9 @@ def _normalize_feature_frame(
         raise MonitoringInputError("lot_vide", f"Le lot {role} est vide (0 ligne).", details={"role": role})
     required = set(KEY_COLUMNS) | set(contract.features)
     _require_columns(frame, required, role=role)
-    out = pd.DataFrame(index=frame.index)
+    # Accumuler les colonnes normalisees puis construire le DataFrame en une
+    # seule passe (evite la fragmentation pour les sources a ~200 colonnes).
+    normalized: dict[str, pd.Series] = {}
     keys = frame["customer_key"]
     if keys.isna().any():
         raise MonitoringInputError("cle_client_invalide", f"Cle client manquante dans le lot {role}.")
@@ -401,7 +403,7 @@ def _normalize_feature_frame(
             f"Cle client incompatible avec la source {source} dans le lot {role}.",
             details={"role": role, "source": source, "invalid_count": int((~valid_prefix).sum())},
         )
-    out["customer_key"] = keys_as_text
+    normalized["customer_key"] = keys_as_text
     parsed_dates = parse_utc_series(frame["prediction_at"], role=role, column="prediction_at")
     if parsed_dates.isna().any():
         raise MonitoringInputError(
@@ -409,7 +411,7 @@ def _normalize_feature_frame(
             f"Date de prediction manquante dans le lot {role}.",
             details={"role": role, "missing_count": int(parsed_dates.isna().sum())},
         )
-    out["prediction_at"] = parsed_dates
+    normalized["prediction_at"] = parsed_dates
 
     for column in contract.numerical_features:
         values = _normalize_numeric(frame[column], role=role, column=column)
@@ -435,7 +437,7 @@ def _normalize_feature_frame(
                     details={"role": role, "column": column, "count": int(outside.sum()),
                              "bounds": {"min": low, "max": high}},
                 )
-        out[column] = values
+        normalized[column] = values
 
     for column in contract.categorical_features:
         values = _normalize_categorical_values(frame[column])
@@ -446,8 +448,9 @@ def _normalize_feature_frame(
                 details={"role": role, "column": column, "measure_status": "indisponible",
                          "reason": "colonne_entierement_nulle"},
             )
-        out[column] = values
+        normalized[column] = values
 
+    out = pd.DataFrame(normalized, index=frame.index)
     dupes = out.duplicated(subset=list(KEY_COLUMNS), keep=False)
     if bool(dupes.any()):
         raise MonitoringInputError(
@@ -672,13 +675,22 @@ def _prepare_scores_model_metrics(
     batch_id: str,
     source: str,
     score: ResolvedScore,
+    explicit_column: str | None = None,
 ) -> PreparedScores:
     meta: dict[str, Any] = {"format": "model_metrics"}
     required = {"customer_key", "source", "batch_id", "kind", "as_of", "value",
                 "unit", "version", "data_origin"}
-    _require_columns(frame, required, role=f"scores {role}")
     if frame.empty:
         raise MonitoringInputError("lot_vide", f"Le fichier de scores {role} est vide.", details={"role": f"scores {role}"})
+    if explicit_column is not None and explicit_column not in frame.columns:
+        raise MonitoringInputError(
+            "colonne_obligatoire_absente",
+            f"Colonne de score demandee absente du fichier de scores {role} : {explicit_column}.",
+            details={"role": f"scores {role}", "column": explicit_column,
+                     "available_columns": sorted(map(str, frame.columns))[:50]},
+        )
+    _require_columns(frame, required, role=f"scores {role}")
+    meta["score_column"] = explicit_column or "value"
     if frame["source"].isna().any():
         raise MonitoringInputError("source_incompatible", f"Source manquante dans les scores {role}.")
     sources = set(frame["source"].astype(str).unique())
@@ -839,25 +851,33 @@ def _prepare_scores_model_metrics(
     normalized["customer_key"] = keys_text
     normalized["prediction_at"] = prediction
     if score.value_type in ("probability", "numeric"):
-        raw_value = selected["value"]
+        source_column = explicit_column or "value"
+        raw_value = selected[source_column]
         numeric_value = pd.to_numeric(raw_value, errors="coerce").astype("float64")
         failed = raw_value.notna() & numeric_value.isna()
         if bool(failed.any()):
             raise MonitoringInputError(
                 "type_invalide",
                 f"Valeur de score non numerique dans l'export model_metrics ({role}).",
-                details={"role": f"scores {role}", "column": "value", "count": int(failed.sum())},
+                details={"role": f"scores {role}", "column": source_column, "count": int(failed.sum())},
             )
         normalized["score_value"] = numeric_value
+        meta["score_column"] = source_column
     else:
-        normalized["score_value"] = selected["value"]
+        source_column = explicit_column or "value"
+        if explicit_column is None and "label" in selected.columns:
+            # Repli documente sur label uniquement pour un score categoriel dont
+            # la colonne value est entierement nulle et sans --score-column.
+            normalized_value = _normalize_categorical_values(selected["value"])
+            if bool(normalized_value.isna().all()):
+                source_column = "label"
+        normalized["score_value"] = selected[source_column]
+        meta["score_column"] = source_column
     predicted = _normalize_categorical_values(selected["label"]) if "label" in selected.columns else pd.Series(
         [None] * len(selected), index=selected.index, dtype="object"
     )
     normalized["predicted_label"] = predicted
     normalized["score_reason"] = selected["reason"] if "reason" in selected.columns else None
-    if score.value_type == "categorical" and normalized["score_value"].isna().all():
-        normalized["score_value"] = predicted
     normalized = normalized.reset_index(drop=True)
     dupes = normalized.duplicated(subset=list(KEY_COLUMNS), keep=False)
     if bool(dupes.any()):
@@ -882,6 +902,13 @@ def _prepare_scores_tuples(
     if frame.empty:
         raise MonitoringInputError("lot_vide", f"Le fichier de scores {role} est vide.", details={"role": f"scores {role}"})
     _require_columns(frame, {"customer_key", "prediction_at"}, role=f"scores {role}")
+    if explicit_column is not None and explicit_column not in frame.columns:
+        raise MonitoringInputError(
+            "colonne_obligatoire_absente",
+            f"Colonne de score demandee absente du fichier de scores {role} : {explicit_column}.",
+            details={"role": f"scores {role}", "column": explicit_column,
+                     "available_columns": sorted(map(str, frame.columns))[:50]},
+        )
     if "source" in frame.columns:
         values = frame["source"].dropna().astype(str)
         if len(values) and any(value != source for value in values.unique()):
@@ -890,6 +917,15 @@ def _prepare_scores_tuples(
                 f"Source incompatible dans les scores {role}.",
                 details={"role": f"scores {role}", "source": source},
             )
+    if explicit_column is not None:
+        chosen_column = explicit_column
+    else:
+        chosen_column = next((candidate for candidate in _score_column_candidates(score)
+                              if candidate in frame.columns), None)
+    predicted_column = next((candidate for candidate in _predicted_label_candidates() if candidate in frame.columns), None)
+    if chosen_column is None and score.value_type == "categorical" and predicted_column is not None:
+        chosen_column = predicted_column
+    meta["score_column"] = chosen_column
     selected = frame.copy()
     if "batch_id" in selected.columns:
         if selected["batch_id"].isna().any():
@@ -901,24 +937,8 @@ def _prepare_scores_tuples(
         selected = selected[selected["batch_id"].astype(str).eq(batch_id)].copy()
         if selected.empty:
             return PreparedScores(None, meta, "score_absent", "tuples_scores")
-    if explicit_column is not None:
-        if explicit_column not in selected.columns:
-            raise MonitoringInputError(
-                "colonne_obligatoire_absente",
-                f"Colonne de score demandee absente du fichier de scores {role} : {explicit_column}.",
-                details={"role": f"scores {role}", "column": explicit_column,
-                         "available_columns": sorted(map(str, selected.columns))[:50]},
-            )
-        chosen_column = explicit_column
-    else:
-        chosen_column = next((candidate for candidate in _score_column_candidates(score) if candidate in selected.columns), None)
-    predicted_column = next((candidate for candidate in _predicted_label_candidates() if candidate in selected.columns), None)
     if chosen_column is None:
-        if score.value_type == "categorical" and predicted_column is not None:
-            chosen_column = predicted_column
-        else:
-            return PreparedScores(None, meta, "score_absent", "tuples_scores")
-    meta["score_column"] = chosen_column
+        return PreparedScores(None, meta, "score_absent", "tuples_scores")
     reason_column = next((candidate for candidate in _reason_candidates() if candidate in selected.columns), None)
     meta["model_version"] = _merge_metadata(
         [
@@ -1042,6 +1062,7 @@ def _prepare_scores(
     if {"kind", "as_of", "value"} <= set(frame.columns):
         return _prepare_scores_model_metrics(
             frame, role=role, batch_id=batch_id, source=source, score=score,
+            explicit_column=score_column,
         )
     return _prepare_scores_tuples(
         frame, role=role, batch_id=batch_id, source=source, score=score, explicit_column=score_column,
@@ -1161,6 +1182,13 @@ def load_batch(
     features_raw_all = read_table(path, role)
     if features_raw_all.empty:
         raise MonitoringInputError("lot_vide", f"Le lot {role} est vide (0 ligne).", details={"role": role})
+    if scores_path is None and score_column is not None and score_column not in features_raw_all.columns:
+        raise MonitoringInputError(
+            "colonne_obligatoire_absente",
+            f"Colonne de score demandee absente du lot {role} : {score_column}.",
+            details={"role": role, "column": score_column,
+                     "available_columns": sorted(map(str, features_raw_all.columns))[:50]},
+        )
     features_raw, resolved_batch_id = _select_feature_batch(
         features_raw_all, role=role, batch_id=batch_id,
     )
@@ -1309,7 +1337,8 @@ def load_batch(
     canonical["score_value"] = np.nan
     dropped_scores = 0
     dropped_reasons: dict[str, int] = {}
-    score_rows_matched = len(canonical)
+    score_rows_matched = 0
+    resolved_score_column: str | None = None
     score_present = False
     score_missing_reason: str | None = None
     score_input_format: str | None = None
@@ -1323,6 +1352,7 @@ def load_batch(
             score_frame = prepared.frame
             merged, matched, unmatched = _merge_scores(canonical, score_frame, role=role)
             score_rows_matched = matched
+            resolved_score_column = scores_meta.get("score_column")
             dropped_scores = unmatched
             if matched == 0:
                 raise MonitoringInputError(
@@ -1385,12 +1415,14 @@ def load_batch(
                 score_missing_reason = "colonne_entierement_nulle"
     else:
         # Score eventuellement porte par le fichier de variables.
-        if score_column is not None and score_column in features_raw.columns:
+        if score_column is not None:
             chosen = score_column
         else:
             chosen = next((candidate for candidate in _score_column_candidates(score)
                            if candidate in features_raw.columns), None)
         if chosen is not None:
+            resolved_score_column = chosen
+            score_rows_matched = len(canonical)
             raw_scores = features_raw.loc[canonical.index, chosen]
             validated = _validate_score_values(raw_scores, role=role, score=score, column=chosen)
             if bool(validated.notna().any()):
@@ -1411,11 +1443,7 @@ def load_batch(
         rows_without_score = len(canonical)
 
     dates = canonical["prediction_at"]
-    physical_score_column = (
-        str(scores_meta.get("score_column") or score_column or score.kind)
-        if prepared is None
-        else str(scores_meta.get("score_column") or score_column or score.kind)
-    )
+    physical_score_column = str(resolved_score_column or score.kind)
     return Batch(
         role=role,
         batch_id=resolved_batch_id,

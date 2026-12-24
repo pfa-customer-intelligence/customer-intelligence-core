@@ -4,7 +4,9 @@ Aucune donnee privee n'est utilisee : les lots synthetiques KKBox
 (``kkbox_behavior_v1``, score ``churn_probability``) sont generes avec une
 graine fixe dans un dossier de sortie hors du depot Git. La demo execute la
 vraie CLI ``python -m infra.monitoring.cli`` (donc le vrai moteur EvidentlyAI)
-sur quatre scenarios et verifie les statuts, codes de sortie et alertes.
+sur cinq scenarios (temoin stable, derive, qualite sans verite terrain, labels
+differes, degradation de performance sans derive) et verifie les statuts,
+codes de sortie, alertes et blocs de degradation.
 
 Usage depuis la racine du depot :
 
@@ -255,6 +257,25 @@ def _alert_brief(summary: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
+def _degradation_brief(summary: dict[str, Any]) -> dict[str, Any]:
+    block = summary["performance"]["degradation"]
+    return {
+        "rule_id": block["rule_id"],
+        "status": block["status"],
+        "reason": block["reason"],
+        "min_matured_samples": block["min_matured_samples"],
+        "triggered_metrics": block["triggered_metrics"],
+        "checks": {
+            name: {
+                "measured_value": check["measured_value"],
+                "threshold": check["threshold"],
+                "degraded": check["degraded"],
+            }
+            for name, check in block["checks"].items()
+        },
+    }
+
+
 def run_demo(output_dir: Path | None = None) -> dict[str, Any]:
     if output_dir is None:
         output_dir = Path(tempfile.gettempdir()) / "opencode" / "t26-monitoring-demo"
@@ -331,6 +352,9 @@ def run_demo(output_dir: Path | None = None) -> dict[str, Any]:
         and stable_summary["drift"]["global"]["drifted"] is False
         and stable_summary["performance"]["reference"]["status"] == "calcule"
         and stable_summary["performance"]["current"]["status"] == "calcule"
+        and stable_summary["performance"]["degradation"]["status"] == "non_detectee"
+        and stable_summary["performance"]["degradation"]["triggered_metrics"] == []
+        and stable_summary["registry"]["status"] == "non_configure"
     )
     scenarios.append({
         "name": stable["name"],
@@ -360,6 +384,8 @@ def run_demo(output_dir: Path | None = None) -> dict[str, Any]:
             }
             for side in ("reference", "current")
         },
+        "degradation": _degradation_brief(stable_summary),
+        "registry_status": stable_summary["registry"]["status"],
         "files": {
             "report_html": stable["report_html_path"],
             "summary_json": stable["summary_path"],
@@ -387,6 +413,10 @@ def run_demo(output_dir: Path | None = None) -> dict[str, Any]:
         and drift["status"] == "alerte"
         and ("derive_variable", "transaction_count_30d") in rule_ids
         and ("derive_score", "churn_probability") in rule_ids
+        # La derive statistique ne declenche pas a elle seule l'alerte de
+        # degradation : celle-ci reste gouvernee par les labels matures.
+        and drift_summary["performance"]["degradation"]["status"] == "non_detectee"
+        and all(alert["rule_id"] != "degradation_performance" for alert in drift_summary["alerts"])
     )
     scenarios.append({
         "name": drift["name"],
@@ -416,6 +446,8 @@ def run_demo(output_dir: Path | None = None) -> dict[str, Any]:
             }
             for side in ("reference", "current")
         },
+        "degradation": _degradation_brief(drift_summary),
+        "registry_status": drift_summary["registry"]["status"],
         "files": {
             "report_html": drift["report_html_path"],
             "summary_json": drift["summary_path"],
@@ -447,6 +479,9 @@ def run_demo(output_dir: Path | None = None) -> dict[str, Any]:
         and quality_summary["performance"]["current"]["status"] == "non_evaluable"
         and quality_summary["performance"]["current"]["reason"] == "verite_terrain_absente"
         and quality_summary["performance"]["current"]["metrics"] is None
+        and quality_summary["performance"]["degradation"]["status"] == "non_evaluable"
+        and quality_summary["performance"]["degradation"]["reason"] == "verite_terrain_absente"
+        and all(alert["rule_id"] != "degradation_performance" for alert in quality_summary["alerts"])
     )
     scenarios.append({
         "name": quality["name"],
@@ -462,6 +497,8 @@ def run_demo(output_dir: Path | None = None) -> dict[str, Any]:
             }
             for side in ("reference", "current")
         },
+        "degradation": _degradation_brief(quality_summary),
+        "registry_status": quality_summary["registry"]["status"],
         "files": {
             "report_html": quality["report_html_path"],
             "summary_json": quality["summary_path"],
@@ -490,6 +527,9 @@ def run_demo(output_dir: Path | None = None) -> dict[str, Any]:
         and delayed_summary["performance"]["current"]["status"] == "non_evaluable"
         and delayed_summary["performance"]["current"]["reason"] == "horizon_non_atteint"
         and delayed_summary["performance"]["current"]["coverage"]["horizon_non_atteint"] == N_ROWS
+        and delayed_summary["performance"]["degradation"]["status"] == "non_evaluable"
+        and delayed_summary["performance"]["degradation"]["reason"] == "metriques_matures_insuffisantes"
+        and all(alert["rule_id"] != "degradation_performance" for alert in delayed_summary["alerts"])
     )
     scenarios.append({
         "name": delayed["name"],
@@ -506,10 +546,88 @@ def run_demo(output_dir: Path | None = None) -> dict[str, Any]:
             }
             for side in ("reference", "current")
         },
+        "degradation": _degradation_brief(delayed_summary),
+        "registry_status": delayed_summary["registry"]["status"],
         "files": {
             "report_html": delayed["report_html_path"],
             "summary_json": delayed["summary_path"],
             "alerts_json": delayed["alerts_path"],
+        },
+    })
+
+    # 5) Degradation de performance observee sans derive statistique :
+    # variables et score strictement identiques au temoin, labels observes
+    # inverses (anomalie de collecte simulee). Seuls ROC AUC et le score de
+    # Brier depassent les seuils ; aucune alerte de derive n'est emise.
+    write_pair(result="stable", cur_labels=1 - labels)
+    degraded = _scenario(
+        "degradation_performance_sans_derive",
+        inputs_dir=inputs_dir,
+        output_root=out_dir,
+        reference_features=path_ref_features,
+        current_features=path_cur_features,
+        reference_scores=path_ref_scores,
+        current_scores=path_cur_scores,
+        labels=path_labels,
+        as_of=labels_as_of,
+    )
+    degraded_summary = degraded["summary"]
+    degradation_rule_ids = {
+        (alert["rule_id"], alert["target_name"]) for alert in degraded_summary["alerts"]
+    }
+    degraded_block = degraded_summary["performance"]["degradation"]
+    checks["degradation_performance_sans_derive"] = (
+        degraded["exit_code"] == 1
+        and degraded["status"] == "alerte"
+        and degraded_summary["drift"]["global"]["drifted"] is False
+        and degraded_summary["drift"]["global"]["share"] == 0.0
+        and degraded_block["status"] == "detectee"
+        and degraded_block["triggered_metrics"] == ["roc_auc", "brier_score"]
+        and degradation_rule_ids == {
+            ("degradation_performance", "roc_auc"),
+            ("degradation_performance", "brier_score"),
+        }
+        and all(
+            alert["rule_id"] == "degradation_performance"
+            and alert["is_simulated"] is True
+            and alert["report_ref"]["section"] == "performance"
+            for alert in degraded_summary["alerts"]
+        )
+    )
+    scenarios.append({
+        "name": degraded["name"],
+        "exit_code": degraded["exit_code"],
+        "status": degraded["status"],
+        "alert_counts": degraded_summary["alert_counts"],
+        "alerts": _alert_brief(degraded_summary),
+        "drift": {
+            "global_status": degraded_summary["drift"]["global"]["status"],
+            "global_share": degraded_summary["drift"]["global"]["share"],
+            "global_drifted": degraded_summary["drift"]["global"]["drifted"],
+            "columns": {
+                key: {
+                    "status": value["status"],
+                    "measured_value": value["measured_value"],
+                    "threshold": value["threshold"],
+                    "drifted": value["drifted"],
+                }
+                for key, value in degraded_summary["drift"]["columns"].items()
+            },
+        },
+        "performance": {
+            side: {
+                "status": degraded_summary["performance"][side]["status"],
+                "reason": degraded_summary["performance"][side]["reason"],
+                "metrics": degraded_summary["performance"][side]["metrics"],
+            }
+            for side in ("reference", "current")
+        },
+        "degradation": _degradation_brief(degraded_summary),
+        "registry_status": degraded_summary["registry"]["status"],
+        "files": {
+            "report_html": degraded["report_html_path"],
+            "summary_json": degraded["summary_path"],
+            "alerts_json": degraded["alerts_path"],
         },
     })
 

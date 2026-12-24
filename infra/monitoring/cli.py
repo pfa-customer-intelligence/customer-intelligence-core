@@ -7,8 +7,8 @@ Usage depuis la racine du depot :
 
 Codes de sortie :
 - 0 : execution reussie, aucune alerte metier ;
-- 1 : execution reussie, au moins une alerte metier (derive ou qualite) ;
-- 2 : entree invalide, population incompatible ou erreur technique.
+- 1 : execution reussie, au moins une alerte metier (derive, qualite ou degradation de performance) ;
+- 2 : entree invalide, population incompatible, registre T25 incompatible ou erreur technique.
 
 Les rapports et resumes sont toujours ecrits hors du depot Git. La sortie
 standard est un objet JSON court ; le detail complet est dans
@@ -74,6 +74,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--data-origin", help="Origine des donnees si absente des fichiers : observed, synthetic ou replayed.")
     parser.add_argument("--model-version", help="Version du modele si absente des fichiers.")
+    parser.add_argument(
+        "--registry-uri",
+        help=(
+            "Base MLflow SQLite du registre T25 (chemin ou sqlite:///...) verifiee en lecture "
+            "seule : la version enregistree doit correspondre au run model_version du lot."
+        ),
+    )
+    parser.add_argument(
+        "--registry-model",
+        help="Nom du modele dans le registre T25 (optionnel si le run model_version est unique).",
+    )
     parser.add_argument("--output-dir", required=True, help="Dossier de sortie HORS du depot Git (HTML Evidently + JSON).")
     return parser
 
@@ -119,6 +130,8 @@ def main(argv: list[str] | None = None) -> int:
             as_of=args.as_of,
             data_origin=args.data_origin,
             model_version=args.model_version,
+            registry_uri=args.registry_uri,
+            registry_model=args.registry_model,
         )
     except MonitoringInputError as exc:
         _emit(_error_payload("invalide", exc))
@@ -143,6 +156,7 @@ def main(argv: list[str] | None = None) -> int:
         "score_kind": summary["score_kind"],
         "data_origin": summary["data_origin"],
         "model_version": summary["model_version"],
+        "registry_status": summary["registry"]["status"],
         "alert_counts": summary["alert_counts"],
         "alerts": summary["alert_counts"]["total"],
         "output_dir": str(out_dir),

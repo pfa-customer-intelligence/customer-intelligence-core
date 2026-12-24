@@ -25,7 +25,11 @@ REQUIRED_ALERT_RULES = (
     "taux_valeurs_manquantes_depasse",
     "colonne_entierement_nulle",
     "score_absent",
+    "degradation_performance",
 )
+DEGRADATION_EVALUATIONS = ("binary", "regression", "multiclass")
+DEGRADATION_DIRECTIONS = ("higher_is_better", "lower_is_better")
+DEGRADATION_FORMS = ("absolute", "relative")
 
 
 def canonical_fingerprint(value: Any) -> str:
@@ -66,7 +70,43 @@ def load_rules(path: Path | None = None) -> dict[str, Any]:
             "missing_rate_severity", "all_null_severity", "score_absent_severity",
         ),
     )
-    _require_section(rules, "performance", ("min_matured_samples", "default_decision_threshold"))
+    _require_section(
+        rules,
+        "performance",
+        ("min_matured_samples", "default_decision_threshold", "degradation"),
+    )
+    degradation = rules["performance"].get("degradation")
+    if not isinstance(degradation, dict):
+        raise ValueError("Parametres de degradation de performance absents.")
+    for key in ("rule_id", "enabled", "min_matured_samples", "comparison",
+                "metric_direction", "metrics", "severity"):
+        if key not in degradation:
+            raise ValueError(f"Parametre de degradation absent : {key}.")
+    if degradation["rule_id"] != "degradation_performance":
+        raise ValueError("Regle de degradation de performance invalide.")
+    if degradation["severity"] not in SEVERITIES:
+        raise ValueError("Severite de degradation de performance invalide.")
+    if degradation["comparison"] != ">=":
+        raise ValueError("Comparaison de degradation de performance invalide.")
+    if int(degradation["min_matured_samples"]) < 1:
+        raise ValueError("Effectif minimal de degradation invalide.")
+    metrics = degradation["metrics"]
+    if not isinstance(metrics, dict) or not all(name in metrics for name in DEGRADATION_EVALUATIONS):
+        raise ValueError("Metriques de degradation incompletes.")
+    for evaluation in DEGRADATION_EVALUATIONS:
+        block = metrics[evaluation]
+        if not isinstance(block, dict) or not block:
+            raise ValueError(f"Metriques de degradation absentes : {evaluation}.")
+        for name, spec in block.items():
+            if not isinstance(spec, dict):
+                raise ValueError(f"Metrique de degradation invalide : {name}.")
+            if spec.get("direction") not in DEGRADATION_DIRECTIONS:
+                raise ValueError(f"Sens de degradation invalide : {name}.")
+            if spec.get("form") not in DEGRADATION_FORMS:
+                raise ValueError(f"Forme de degradation invalide : {name}.")
+            threshold = spec.get("threshold")
+            if not isinstance(threshold, (int, float)) or isinstance(threshold, bool) or threshold <= 0:
+                raise ValueError(f"Seuil de degradation invalide : {name}.")
     for name in ("numerical", "categorical", "probability"):
         block = rules["drift"].get(name)
         if not isinstance(block, dict) or not all(

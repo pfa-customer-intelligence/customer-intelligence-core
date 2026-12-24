@@ -68,7 +68,33 @@
     "ground_truth_policy": "La colonne label d'un lot ou d'un export model_metrics est une classe predite ou un segment, jamais une verite terrain. Seul le fichier --labels separe, date par label_known_at et mature a as_of, fournit les resultats observes.",
     "label_known_at_policy": "Un label n'est utilisable que si label_known_at et la valeur observee sont renseignes, label_known_at <= as_of, label_known_at >= prediction_at + horizon contractuel et si les deux classes observees sont presentes pour une classification.",
     "survival_orientation": "Pour survival_3m/6m/12m, le score publie est une probabilite de rester client : la probabilite de l'evenement churn est 1 - score avant application du seuil de decision.",
-    "not_evaluable_label": "performance non évaluable"
+    "not_evaluable_label": "performance non évaluable",
+    "degradation": {
+      "rule_id": "degradation_performance",
+      "enabled": true,
+      "min_matured_samples": 100,
+      "comparison": ">=",
+      "metric_direction": "higher_is_more_degraded",
+      "description": "Une degradation n'est retenue que si les lots de reference et courant disposent chacun d'au moins 100 labels separes matures a as_of. La mesure comparee au seuil est l'ampleur de la degradation (baisse absolue ou relative, ou hausse absolue ou relative pour les metriques dont une valeur basse est meilleure).",
+      "metrics": {
+        "binary": {
+          "roc_auc": {"direction": "higher_is_better", "form": "absolute", "threshold": 0.05},
+          "accuracy": {"direction": "higher_is_better", "form": "absolute", "threshold": 0.15},
+          "f1": {"direction": "higher_is_better", "form": "absolute", "threshold": 0.15},
+          "brier_score": {"direction": "lower_is_better", "form": "absolute", "threshold": 0.05}
+        },
+        "regression": {
+          "rmse": {"direction": "lower_is_better", "form": "relative", "threshold": 0.25},
+          "mae": {"direction": "lower_is_better", "form": "relative", "threshold": 0.25},
+          "r2": {"direction": "higher_is_better", "form": "absolute", "threshold": 0.1}
+        },
+        "multiclass": {
+          "accuracy": {"direction": "higher_is_better", "form": "absolute", "threshold": 0.15},
+          "macro_f1": {"direction": "higher_is_better", "form": "absolute", "threshold": 0.15}
+        }
+      },
+      "severity": "haute"
+    }
   },
   "alert_rules": [
     {
@@ -118,6 +144,12 @@
       "origin": "T26",
       "severity": "haute",
       "description": "Score absent du lot : distribution et derive du score indisponibles."
+    },
+    {
+      "rule_id": "degradation_performance",
+      "origin": "T26",
+      "severity": "haute",
+      "description": "Degradation observee de la performance entre les lots de reference et courant sur labels separes et matures (ROC AUC, accuracy, F1, Brier, RMSE, MAE, R2, macro F1) au-dela des seuils configures ; aucune reprise automatique."
     }
   ]
 }

@@ -18,9 +18,9 @@ from .alerts import alert_counts, build_alerts
 from .config import (
     ALERTS_SCHEMA_VERSION,
     RULES,
-    RULES_FINGERPRINT,
     RULE_VERSION,
     SUMMARY_SCHEMA_VERSION,
+    rule_fingerprint,
 )
 from .contracts import resolve_score
 from .drift import evaluate_drift
@@ -32,8 +32,9 @@ from .inputs import (
     load_batch,
     parse_utc_value,
 )
-from .performance import evaluate_performance
+from .performance import evaluate_performance, evaluate_performance_degradation
 from .quality import evaluate_quality_and_distributions, monitored_columns
+from .registry import verify_registry_model
 
 HTML_FILENAME = "evidently_report.html"
 SUMMARY_FILENAME = "monitoring_summary.json"
@@ -69,7 +70,11 @@ def validate_output_dir(output_dir: Path) -> Path:
             f"Le chemin de sortie existe et n'est pas un dossier : {raw}.",
             details={"output_dir": str(raw)},
         )
-    for root in repository_roots():
+    roots = list(repository_roots())
+    nested_root = _git_root_from(resolved)
+    if nested_root is not None and nested_root not in roots:
+        roots.append(nested_root)
+    for root in roots:
         try:
             inside = resolved == root or resolved.is_relative_to(root)
         except ValueError:  # pragma: no cover - lecteurs differents
@@ -88,28 +93,61 @@ def _serialize(payload: Any) -> str:
 
 
 def _sample_identifiers(reference: Any, current: Any) -> list[str]:
+    """Retourne tous les identifiants clients uniques des deux lots."""
     keys: list[str] = []
+    seen: set[str] = set()
     for batch in (reference, current):
-        series = batch.frame["customer_key"].astype(str)
-        sample = list(series.head(15)) + list(series.tail(15))
-        for key in sample:
-            if key and key not in keys:
+        for key in batch.frame["customer_key"].astype(str).tolist():
+            if key and key not in seen:
+                seen.add(key)
                 keys.append(key)
-            if len(keys) >= 30:
-                return keys
     return keys
 
 
 def _assert_no_identifiers(text: str, identifiers: list[str], *, target: str) -> None:
-    if not identifiers:
+    if not identifiers or not text:
         return
-    for identifier in identifiers:
-        if identifier in text:
-            raise MonitoringEngineError(
-                "fuite_identifiant_client",
-                f"Un identifiant client a ete detecte dans la sortie {target} ; ecriture refusee.",
-                details={"output": target, "identifiers_checked": len(identifiers)},
-            )
+    unique = list(dict.fromkeys(identifiers))
+    keys = set(unique)
+    lengths = sorted({len(key) for key in unique})
+    prefixed = [key for key in unique if ":" in key]
+    plain = [key for key in unique if ":" not in key]
+    prefixes = sorted({key.split(":", 1)[0] + ":" for key in prefixed})
+    found = False
+    if prefixed and len(prefixes) <= 64:
+        # Verification exhaustive de tous les identifiants : chaque occurrence
+        # d'un prefixe source est confrontee aux cles connues de longueur fixee.
+        for prefix in prefixes:
+            start = 0
+            while True:
+                position = text.find(prefix, start)
+                if position < 0:
+                    break
+                for length in lengths:
+                    if text[position:position + length] in keys:
+                        found = True
+                        break
+                if found:
+                    break
+                start = position + 1
+            if found:
+                break
+    else:
+        for identifier in prefixed:
+            if identifier in text:
+                found = True
+                break
+    if not found:
+        for identifier in plain:
+            if identifier in text:
+                found = True
+                break
+    if found:
+        raise MonitoringEngineError(
+            "fuite_identifiant_client",
+            f"Un identifiant client a ete detecte dans la sortie {target} ; ecriture refusee.",
+            details={"output": target, "identifiers_checked": len(unique)},
+        )
 
 
 def _write_text(path: Path, text: str) -> None:
@@ -128,7 +166,7 @@ def _rules_snapshot(rules: dict[str, Any]) -> dict[str, Any]:
     performance = rules["performance"]
     return {
         "schema_version": rules["schema_version"],
-        "fingerprint": RULES_FINGERPRINT,
+        "fingerprint": rule_fingerprint(rules),
         "drift": {
             key: {
                 "method": rules["drift"][key]["method"],
@@ -151,6 +189,15 @@ def _rules_snapshot(rules: dict[str, Any]) -> dict[str, Any]:
             "min_matured_samples": performance["min_matured_samples"],
             "default_decision_threshold": performance["default_decision_threshold"],
             "classification_min_classes": performance.get("classification_min_classes", 2),
+            "degradation": {
+                "rule_id": performance["degradation"]["rule_id"],
+                "enabled": bool(performance["degradation"].get("enabled", True)),
+                "min_matured_samples": int(performance["degradation"]["min_matured_samples"]),
+                "comparison": performance["degradation"]["comparison"],
+                "metric_direction": performance["degradation"]["metric_direction"],
+                "severity": performance["degradation"]["severity"],
+                "metrics": performance["degradation"]["metrics"],
+            },
         },
     }
 
@@ -171,10 +218,14 @@ def run_monitoring(
     as_of: Any = None,
     data_origin: str | None = None,
     model_version: str | None = None,
+    registry_uri: str | Path | None = None,
+    registry_model: str | None = None,
     rules: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Execute la surveillance complete et ecrit les trois sorties hors depot."""
     active_rules = RULES if rules is None else rules
+    rules_fingerprint = rule_fingerprint(active_rules)
+    rules_version = str(active_rules.get("schema_version") or RULE_VERSION)
     out_dir = validate_output_dir(output_dir)
     score = resolve_score(score_kind, source)
 
@@ -208,6 +259,15 @@ def run_monitoring(
         default_decision_threshold=default_threshold,
     )
     compatibility = check_population_compatibility(reference_batch, current_batch)
+    registry_block = verify_registry_model(
+        registry_uri=registry_uri,
+        registry_model=registry_model,
+        model_version=reference_batch.model_version,
+        source=reference_batch.source,
+        feature_version=reference_batch.feature_version,
+        data_origin=reference_batch.data_origin,
+        decision_version=reference_batch.decision_version,
+    )
 
     columns = monitored_columns(reference_batch, current_batch)
     quality, distributions, quality_findings = evaluate_quality_and_distributions(
@@ -224,13 +284,22 @@ def run_monitoring(
         score=score,
         rules=active_rules,
     )
-    findings = [*quality_findings, *drift_evaluation.findings]
+    degradation_block, degradation_findings = evaluate_performance_degradation(
+        performance,
+        reference=reference_batch,
+        current=current_batch,
+        score=score,
+        rules=active_rules,
+    )
+    performance["degradation"] = degradation_block
+    findings = [*quality_findings, *drift_evaluation.findings, *degradation_findings]
     alerts = build_alerts(
         findings,
         reference=reference_batch,
         current=current_batch,
         score_kind=score.kind,
         source=source,
+        rules=active_rules,
     )
     counts = alert_counts(alerts)
     status = "alerte" if alerts else "sans_alerte"
@@ -238,8 +307,8 @@ def run_monitoring(
     summary: dict[str, Any] = {
         "schema_version": SUMMARY_SCHEMA_VERSION,
         "status": status,
-        "rule_version": RULE_VERSION,
-        "rule_fingerprint": RULES_FINGERPRINT,
+        "rule_version": rules_version,
+        "rule_fingerprint": rules_fingerprint,
         "source": source,
         "score_kind": score.kind,
         "data_origin": reference_batch.data_origin,
@@ -262,6 +331,7 @@ def run_monitoring(
             "reference": batch_metadata(reference_batch),
             "current": batch_metadata(current_batch),
         },
+        "registry": registry_block,
         "rules_snapshot": _rules_snapshot(active_rules),
         "quality": {
             **quality,
@@ -279,9 +349,11 @@ def run_monitoring(
             "version": drift_evaluation.evidently_version,
             "report_file": HTML_FILENAME,
             "metrics_computed": len(drift_evaluation.evaluated_columns),
+            "summary_preset": True,
             "scope_note": (
-                "Le rapport HTML EvidentlyAI couvre les colonnes evaluees par ValueDrift. "
-                "Qualite, distributions et performance observee figurent dans ce resume JSON."
+                "Le rapport HTML EvidentlyAI couvre les colonnes evaluees par ValueDrift "
+                "et un resume de donnees (DataSummaryPreset) par colonne. La qualite detaillee, "
+                "les distributions et la performance observee figurent dans ce resume JSON."
             ),
         },
         "alerts": alerts,
@@ -294,8 +366,8 @@ def run_monitoring(
     }
     alerts_payload = {
         "schema_version": ALERTS_SCHEMA_VERSION,
-        "rule_version": RULE_VERSION,
-        "rule_fingerprint": RULES_FINGERPRINT,
+        "rule_version": rules_version,
+        "rule_fingerprint": rules_fingerprint,
         "status": status,
         "source": source,
         "score_kind": score.kind,

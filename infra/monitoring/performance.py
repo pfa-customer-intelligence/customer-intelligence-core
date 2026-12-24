@@ -345,10 +345,10 @@ def _binary_metrics(
     precision = tp / (tp + fp) if (tp + fp) else None
     recall = tp / (tp + fn) if (tp + fn) else None
     specificity = tn / (tn + fp) if (tn + fp) else None
-    if precision is None or recall is None or (precision + recall) == 0:
-        f1 = 0.0 if (precision is not None and recall is not None) else None
+    if precision is not None and recall is not None:
+        f1 = 2 * precision * recall / (precision + recall) if (precision + recall) else 0.0
     else:
-        f1 = 2 * precision * recall / (precision + recall)
+        f1 = 0.0 if total else None
     roc_auc: float | None = None
     try:
         from sklearn.metrics import roc_auc_score  # type: ignore
@@ -492,8 +492,13 @@ def _evaluate_batch(
             reason = "aucun_label_mature"
         return finish_non_evaluable(reason)
 
-    score_numeric = pd.to_numeric(matured["score_value"], errors="coerce")
-    score_missing = score_numeric.isna()
+    if score.evaluation == "multiclass":
+        # Un score categoriel (segment) n'est pas numerique : l'absence se
+        # controle sur la valeur brute, jamais par conversion numerique.
+        score_missing = matured["score_value"].map(_is_missing_scalar).astype(bool)
+    else:
+        score_numeric = pd.to_numeric(matured["score_value"], errors="coerce")
+        score_missing = score_numeric.isna()
     coverage["score_absent_on_matured"] = int(score_missing.sum())
     evaluated = matured.loc[~score_missing].copy()
     coverage["evaluated_rows"] = int(len(evaluated))
@@ -686,7 +691,10 @@ def evaluate_performance(
     base["current"] = cur_block
     if ref_block["status"] == "calcule" and cur_block["status"] == "calcule" and ref_block["metrics"] and cur_block["metrics"]:
         deltas: dict[str, Any] = {}
-        for key in ("accuracy", "precision", "recall", "f1", "roc_auc", "brier_score", "mae", "rmse", "r2"):
+        for key in (
+            "accuracy", "precision", "recall", "f1", "macro_f1", "roc_auc",
+            "brier_score", "mae", "rmse", "r2",
+        ):
             left = ref_block["metrics"].get(key)
             right = cur_block["metrics"].get(key)
             if isinstance(left, (int, float)) and isinstance(right, (int, float)):
@@ -695,8 +703,9 @@ def evaluate_performance(
             "status": "calcule",
             "metrics_delta_courant_moins_reference": deltas,
             "interpretation": (
-                "Ecart indicatif sur labels matures ; aucune alerte automatique ni decision "
-                "de reentrainement ou de promotion n'est declenchee."
+                "Ecart calcule sur labels separes et matures ; une degradation depassant les seuils "
+                "de monitoring_rules_v1 declenche l'alerte degradation_performance, sans "
+                "reentrainement ni promotion automatique (validation humaine requise)."
             ),
         }
     else:
@@ -706,3 +715,215 @@ def evaluate_performance(
             "metrics_delta_courant_moins_reference": None,
         }
     return base
+
+
+_METRIC_LABELS = {
+    "roc_auc": "ROC AUC",
+    "accuracy": "accuracy",
+    "f1": "F1",
+    "brier_score": "score de Brier",
+    "rmse": "RMSE",
+    "mae": "MAE",
+    "r2": "R2",
+    "macro_f1": "macro F1",
+}
+
+
+def _metric_value(block: dict[str, Any] | None, key: str) -> float | None:
+    if not block or not isinstance(block.get("metrics"), dict):
+        return None
+    value = block["metrics"].get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _degradation_magnitude(
+    reference_value: float,
+    current_value: float,
+    spec: dict[str, Any],
+) -> float | None:
+    """Ampleur signee de la degradation (positive = degradation, negative = amelioration)."""
+    direction = str(spec["direction"])
+    form = str(spec.get("form", "absolute"))
+    if direction == "higher_is_better":
+        raw = reference_value - current_value
+    else:
+        raw = current_value - reference_value
+    if form == "relative":
+        base = abs(reference_value)
+        if base == 0:
+            return None
+        return _round_metric(raw / base)
+    return _round_metric(raw)
+
+
+def _degradation_finding(
+    check: dict[str, Any],
+    *,
+    reference: Batch,
+    current: Batch,
+    score: ResolvedScore,
+    rules: dict[str, Any],
+) -> dict[str, Any]:
+    degradation_rules = rules["performance"]["degradation"]
+    metric_name = str(check["metric"])
+    label = _METRIC_LABELS.get(metric_name, metric_name)
+    direction = str(check["direction"])
+    form = str(check["form"])
+    nature = "baisse" if direction == "higher_is_better" else "hausse"
+    if form == "relative":
+        magnitude_text = f"{nature} relative de {check['measured_value']:.2%}"
+    else:
+        magnitude_text = f"{nature} absolue de {check['measured_value']:.6f}"
+    message = (
+        f"Degradation observee de {label} ({metric_name}) entre {reference.batch_id} "
+        f"(n={check['reference_evaluated_rows']}) et {current.batch_id} "
+        f"(n={check['current_evaluated_rows']}) : {check['reference']:.6f} -> {check['current']:.6f} "
+        f"({magnitude_text}, comparaison >= seuil {check['threshold']:.6f}). "
+        "Cette alerte est calculee uniquement sur des labels separes et matures a as_of ; "
+        "elle ne resulte pas d'une derive statistique."
+    )
+    action = (
+        f"Confirmer la degradation de {metric_name} sur les labels matures, verifier la qualite "
+        "des lots et la derive des variables et du score, puis consulter le registre T25. "
+        "Aucun reentrainement ni promotion automatique : validation humaine requise."
+    )
+    return {
+        "rule_id": degradation_rules["rule_id"],
+        "severity": str(degradation_rules["severity"]),
+        "batch": "current",
+        "role": "performance",
+        "column": metric_name,
+        "target_identifier": f"performance:{metric_name}",
+        "method": "comparaison_lots_matures",
+        "metric": metric_name,
+        "measured_value": check["measured_value"],
+        "threshold": check["threshold"],
+        "comparison": degradation_rules["comparison"],
+        "title": f"Degradation de la performance observee : {metric_name} ({current.batch_id})",
+        "message": message,
+        "investigation_action": action,
+        "details": {
+            "batch_id": current.batch_id,
+            "batch_role": "current",
+            "reference_batch_id": reference.batch_id,
+            "metric": metric_name,
+            "metric_label": label,
+            "direction": direction,
+            "form": form,
+            "metric_direction": degradation_rules["metric_direction"],
+            "reference_value": check["reference"],
+            "current_value": check["current"],
+            "delta_courant_moins_reference": check["delta_courant_moins_reference"],
+            "measured_value": check["measured_value"],
+            "threshold": check["threshold"],
+            "comparison": degradation_rules["comparison"],
+            "reference_evaluated_rows": check["reference_evaluated_rows"],
+            "current_evaluated_rows": check["current_evaluated_rows"],
+            "score_kind": score.kind,
+        },
+    }
+
+
+def evaluate_performance_degradation(
+    performance: dict[str, Any],
+    *,
+    reference: Batch,
+    current: Batch,
+    score: ResolvedScore,
+    rules: dict[str, Any],
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Compare les metriques observees et produit les alertes de degradation.
+
+    Aucune alerte n'est produite sans labels separes, matures a ``as_of`` et
+    en effectif suffisant dans les deux lots. La colonne ``label`` des lots
+    n'entre jamais dans ce calcul.
+    """
+    degradation_rules = rules["performance"]["degradation"]
+    evaluation = score.evaluation
+    min_matured = int(degradation_rules["min_matured_samples"])
+    configured = degradation_rules["metrics"].get(evaluation, {})
+    reference_block = performance.get("reference") or {}
+    current_block = performance.get("current") or {}
+    comparison = performance.get("comparison") or {}
+    reference_rows = int((reference_block.get("coverage") or {}).get("evaluated_rows") or 0)
+    current_rows = int((current_block.get("coverage") or {}).get("evaluated_rows") or 0)
+    block: dict[str, Any] = {
+        "rule_id": degradation_rules["rule_id"],
+        "enabled": bool(degradation_rules.get("enabled", True)),
+        "evaluation": evaluation,
+        "status": "non_evaluable",
+        "reason": None,
+        "min_matured_samples": min_matured,
+        "comparison": degradation_rules["comparison"],
+        "metric_direction": degradation_rules["metric_direction"],
+        "thresholds": {name: float(spec["threshold"]) for name, spec in configured.items()},
+        "reference_evaluated_rows": reference_rows,
+        "current_evaluated_rows": current_rows,
+        "checks": {},
+        "triggered_metrics": [],
+        "unavailable_metrics": [],
+        "interpretation": (
+            "Une degradation n'est retenue que sur des labels separes et matures a as_of, avec au "
+            f"moins {min_matured} observations evaluees par lot. Elle signale une baisse observee a "
+            "investiguer ; aucun reentrainement ni promotion n'est declenche automatiquement "
+            "(validation humaine requise)."
+        ),
+    }
+    if not block["enabled"]:
+        block["reason"] = "regle_desactivee"
+        return block, []
+    if comparison.get("status") != "calcule":
+        block["reason"] = str(comparison.get("reason") or "metriques_matures_insuffisantes")
+        return block, []
+    if reference_rows < min_matured or current_rows < min_matured:
+        block["reason"] = "effectif_mature_insuffisant"
+        return block, []
+
+    checks: dict[str, Any] = {}
+    findings: list[dict[str, Any]] = []
+    for metric_name, spec in configured.items():
+        reference_value = _metric_value(reference_block, metric_name)
+        current_value = _metric_value(current_block, metric_name)
+        if reference_value is None or current_value is None:
+            block["unavailable_metrics"].append(metric_name)
+            continue
+        magnitude = _degradation_magnitude(reference_value, current_value, spec)
+        if magnitude is None:
+            block["unavailable_metrics"].append(metric_name)
+            continue
+        threshold = float(spec["threshold"])
+        check = {
+            "metric": metric_name,
+            "direction": str(spec["direction"]),
+            "form": str(spec.get("form", "absolute")),
+            "reference": _round_metric(reference_value),
+            "current": _round_metric(current_value),
+            "delta_courant_moins_reference": _round_metric(current_value - reference_value),
+            "measured_value": magnitude,
+            "threshold": threshold,
+            "comparison": degradation_rules["comparison"],
+            "metric_direction": degradation_rules["metric_direction"],
+            "degraded": bool(magnitude >= threshold),
+            "reference_evaluated_rows": reference_rows,
+            "current_evaluated_rows": current_rows,
+        }
+        checks[metric_name] = check
+        if check["degraded"]:
+            findings.append(
+                _degradation_finding(
+                    check, reference=reference, current=current, score=score, rules=rules,
+                )
+            )
+    block["checks"] = checks
+    triggered = [name for name, item in checks.items() if item["degraded"]]
+    block["triggered_metrics"] = triggered
+    if triggered:
+        block["status"] = "detectee"
+    elif not checks:
+        block["status"] = "non_evaluable"
+        block["reason"] = "aucune_metrique_comparable"
+    else:
+        block["status"] = "non_detectee"
+    return block, findings

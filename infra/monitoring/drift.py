@@ -205,6 +205,7 @@ def _import_evidently():
         import evidently  # type: ignore
         from evidently import DataDefinition, Dataset, Report  # type: ignore
         from evidently.metrics import ValueDrift  # type: ignore
+        from evidently.presets import DataSummaryPreset  # type: ignore
     except Exception as exc:  # pragma: no cover - depend de l'environnement
         raise MonitoringEngineError(
             "evidently_indisponible",
@@ -212,7 +213,7 @@ def _import_evidently():
             "Installer infra/monitoring/requirements.txt dans un environnement dedie.",
             details={"error": type(exc).__name__},
         ) from exc
-    return evidently, DataDefinition, Dataset, Report, ValueDrift
+    return evidently, DataDefinition, Dataset, Report, ValueDrift, DataSummaryPreset
 
 
 def evaluate_drift(
@@ -223,7 +224,7 @@ def evaluate_drift(
     rules: dict[str, Any],
 ) -> DriftEvaluation:
     """Calcule la derive Evidently par colonne et la regle globale de derive."""
-    evidently, DataDefinition, Dataset, Report, ValueDrift = _import_evidently()
+    evidently, DataDefinition, Dataset, Report, ValueDrift, DataSummaryPreset = _import_evidently()
     results: dict[str, Any] = {}
     pending: list[tuple[dict[str, str], dict[str, Any], pd.Series, pd.Series, dict[str, Any]]] = []
     findings: list[dict[str, Any]] = []
@@ -291,7 +292,9 @@ def evaluate_drift(
                 cur_data[name] = cur_series.astype("object").where(cur_series.notna(), None)
         reference_frame = pd.DataFrame(ref_data)
         current_frame = pd.DataFrame(cur_data)
-        metrics = [
+        # Le preset de synthese enrichit le HTML (statistiques par colonne) ;
+        # seules les metriques ValueDrift alimentent la derive du resume JSON.
+        drift_metrics = [
             ValueDrift(
                 column=column["name"],
                 method=block["evidently_method"],
@@ -299,6 +302,7 @@ def evaluate_drift(
             )
             for column, _col_result, _ref, _cur, block in pending
         ]
+        metrics = [DataSummaryPreset(columns=[column["name"] for column in evaluated_columns]), *drift_metrics]
         try:
             data_definition = DataDefinition(
                 numerical_columns=numerical,
@@ -326,6 +330,11 @@ def evaluate_drift(
         metrics_by_column: dict[str, dict[str, Any]] = {}
         for item in raw.get("metrics", []):
             config = item.get("config") or {}
+            # DataSummaryPreset expose aussi un champ ``column`` : ne retenir
+            # que les metriques ValueDrift pour eviter d'ecraser la derive.
+            config_type = str(config.get("type") or "")
+            if config_type and "ValueDrift" not in config_type:
+                continue
             column_name = config.get("column")
             if column_name is not None:
                 metrics_by_column[str(column_name)] = item
