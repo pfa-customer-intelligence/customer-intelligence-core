@@ -161,3 +161,46 @@ export function attachProposalToCampaign(campaignId, proposalId) {
     method: 'POST',
   })
 }
+
+export function fetchAlerts(params = {}, signal) {
+  return request(`/alerts${query(params)}`, { signal })
+}
+
+export function fetchAlertRules(signal) {
+  return request('/alerts/rules', { signal })
+}
+
+export function fetchExports(params = {}, signal) {
+  return request(`/exports${query(params)}`, { signal })
+}
+
+export function createExport(payload, idempotencyKey) {
+  return request('/exports', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+    headers: { 'Idempotency-Key': idempotencyKey },
+  })
+}
+
+export function fetchExportAudit(params = {}, signal) {
+  return request(`/exports/audit${query(params)}`, { signal })
+}
+
+export async function downloadExport(exportId) {
+  const headers = new Headers()
+  if (keycloak.token) headers.set('Authorization', `Bearer ${keycloak.token}`)
+  const res = await fetch(`${BASE}/exports/${encodeURIComponent(exportId)}/download`, { headers })
+  if (!res.ok) {
+    let body = null
+    try { body = await res.json() } catch { body = null }
+    const err = (body && body.error) || { code: 'http_error', message: `HTTP ${res.status}` }
+    const e = new Error(err.message || 'Téléchargement impossible')
+    e.code = err.code
+    e.status = res.status
+    e.payload = body
+    throw e
+  }
+  const disposition = res.headers.get('content-disposition') || ''
+  const match = /filename="([^"]+)"/.exec(disposition)
+  return { blob: await res.blob(), filename: match ? match[1] : `export-${exportId.slice(0, 8)}` }
+}

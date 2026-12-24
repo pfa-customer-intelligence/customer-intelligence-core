@@ -9,6 +9,7 @@ const navItems = [
   { to: '/validation', label: 'Validation', roles: ['manager'] },
   { to: '/crm', label: 'CRM', roles: ['manager'] },
   { to: '/campaigns', label: 'Campagnes', roles: ['manager'] },
+  { to: '/alerts', label: 'Alertes & exports', roles: ['analyst', 'manager', 'admin'] },
   { to: '/admin', label: 'Administration', roles: ['admin'] },
 ]
 
