@@ -123,10 +123,29 @@ proposition ne peut être associée qu'après la date de début de la campagne.
 
 Voir la [procédure de démo T23](../../app/agents/LIVRABLE_T23.md).
 
+### T24 — Alertes internes et exports filtrés
+
+Contrat détaillé : [Alertes et exports](alerts-exports-v1.md). `GET /alerts` et `GET /alerts/rules`
+(analyst/manager/admin, périmètre `source:<x>` ou `*`) calculent à la demande les alertes du jeu
+versionné `alerts_rules_v1` : publication absente/périmée, ticket en retard, proposition non prête
+ou en attente depuis plus de 7 jours, plafond source ou campagne dépassé, campagne active expirée.
+Filtres `source`, `severity`, `rule` et pagination ; règle inconnue : `422 invalid_rule`.
+
+`POST /exports` (analyst/manager/admin, en-tête obligatoire `Idempotency-Key` de 8 à 128 caractères)
+crée un export figé `customers`, `proposals` ou `indicators` en `csv` ou `json`, avec filtres
+explicites par ressource ; `201` à la création, `200` avec `replayed: true` au rejeu strict,
+`409 idempotency_conflict` si la clé est réutilisée avec une autre requête, un autre acteur ou un
+autre périmètre, `422 invalid_idempotency_key` / `invalid_filters` sinon. `GET /exports` liste ses
+propres exports ; `GET /exports/{id}/download` télécharge uniquement son propre export si le
+périmètre actuel couvre encore ses sources. `GET /exports/audit` est réservé au rôle `admin`
+(`export_created`, `export_downloaded`, filtres `export_id` et `event_type`).
+
+Voir la [procédure de démo T24](../../app/agents/LIVRABLE_T24.md).
+
 - Pagination : `page` (>=1), `page_size` (1..200) ; réponse `{ items, meta }`.
 - Filtres explicites dans la query string ; pas de valeurs implicites.
 - Toute ressource métier inclut la source/périmètre pour contrôle backend.
-- Les actions sensibles (validation, ticket, export) devront être journalisées (audit) et idempotentes.
+- Les actions sensibles (validation, ticket, export) sont journalisées (audit) et idempotentes.
 - Les dates exposées : ISO 8601 UTC.
 
 ### T25 — Cycle de vie des modèles versionnés

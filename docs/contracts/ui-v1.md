@@ -15,6 +15,7 @@ Statut : **brouillon de socle** — conventions pour brancher les modules T18–
 - Clients (analyst/manager/admin) — T18
 - Propositions (analyst/manager/admin, consultation seule) — T21
 - Copilot (analyst/manager/admin) — T20
+- Alertes & exports (`/alerts`, analyst/manager/admin ; journal d'audit admin) — T24
 - Administration (admin)
 
 ## Conventions
@@ -34,4 +35,4 @@ Statut : **brouillon de socle** — conventions pour brancher les modules T18–
 | T21 | `/proposals`, `/proposals/:id` — propositions de rétention (lecture seule) |
 | T22 | Validation manager + CRM : `/validation`, décision sur `/proposals/:proposalId`, `/crm`, `/crm/tickets/:ticketId` |
 | T23 | Campagnes : `/campaigns`, `/campaigns/:campaignId` (`manager` explicite), période, responsable et offres admises modifiables en brouillon |
-| T24 | Alertes + exports |
+| T24 | Alertes + exports : `/alerts` (alertes filtrables, création et téléchargement d'exports, journal d'audit visible par `admin`) |

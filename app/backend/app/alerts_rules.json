@@ -1,0 +1,54 @@
+{
+  "schema_version": "alerts_rules_v1",
+  "rules": [
+    {
+      "rule_id": "publication_missing",
+      "severity": "haute",
+      "origin": "T18/T19",
+      "description": "Aucun lot publié pour une source autorisée."
+    },
+    {
+      "rule_id": "publication_stale",
+      "severity": "moyenne",
+      "origin": "T19",
+      "description": "Publication antérieure au seuil FRESHNESS_DAYS (statut p\u00e9rim\u00e9)."
+    },
+    {
+      "rule_id": "ticket_overdue",
+      "severity": "haute",
+      "origin": "T22",
+      "description": "Ticket CRM non clos dont l'\u00e9ch\u00e9ance est d\u00e9pass\u00e9e."
+    },
+    {
+      "rule_id": "proposal_not_ready",
+      "severity": "moyenne",
+      "origin": "T21",
+      "description": "Proposition rest\u00e9e \u00e0 l'\u00e9tat preparee (texte non valid\u00e9 ou run en \u00e9chec)."
+    },
+    {
+      "rule_id": "proposal_pending_stale",
+      "severity": "moyenne",
+      "origin": "T21/T22",
+      "threshold_days": 7,
+      "description": "Proposition en attente de d\u00e9cision manager depuis plus de 7 jours."
+    },
+    {
+      "rule_id": "budget_cap_exceeded",
+      "severity": "haute",
+      "origin": "T22",
+      "description": "Engagements budg\u00e9taires d\u00e9passant le plafond de la source."
+    },
+    {
+      "rule_id": "campaign_budget_exceeded",
+      "severity": "haute",
+      "origin": "T23",
+      "description": "Engagements d\u00e9passant le budget d'une campagne."
+    },
+    {
+      "rule_id": "campaign_expired_active",
+      "severity": "moyenne",
+      "origin": "T23",
+      "description": "Campagne encore active dont la date de fin est d\u00e9pass\u00e9e."
+    }
+  ]
+}

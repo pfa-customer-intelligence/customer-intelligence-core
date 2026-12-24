@@ -23,7 +23,7 @@ from psycopg.rows import dict_row
 from app.core.config import Settings
 from app.gold import Database
 
-APP_SCHEMAS = ("agents", "retention")
+APP_SCHEMAS = ("agents", "retention", "ops")
 GOLD_SCHEMAS = re.compile(r"\b(gold|publish|ingestion|app_read)\s*\.", re.IGNORECASE)
 
 RUN_KINDS = ("retention", "copilot")
@@ -236,6 +236,34 @@ DDL = (
         created_at timestamptz NOT NULL
     )""",
     "CREATE INDEX IF NOT EXISTS campaign_events_idx ON retention.campaign_events (campaign_id, created_at)",
+    # T24 : exports filtres figes et journal d'audit des actions sensibles.
+    "CREATE SCHEMA IF NOT EXISTS ops",
+    """CREATE TABLE IF NOT EXISTS ops.exports (
+        export_id varchar PRIMARY KEY,
+        idempotency_key varchar NOT NULL UNIQUE,
+        actor varchar NOT NULL,
+        resource varchar NOT NULL CHECK (resource IN ('customers', 'proposals', 'indicators')),
+        format varchar NOT NULL CHECK (format IN ('csv', 'json')),
+        filters varchar NOT NULL,
+        source_scope varchar NOT NULL,
+        columns varchar NOT NULL,
+        row_count integer NOT NULL,
+        sha256 varchar NOT NULL,
+        content varchar NOT NULL,
+        created_at timestamptz NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS exports_actor_idx ON ops.exports (actor, created_at)",
+    """CREATE TABLE IF NOT EXISTS ops.audit_events (
+        event_id varchar PRIMARY KEY,
+        export_id varchar,
+        event_type varchar NOT NULL,
+        actor varchar NOT NULL,
+        source_scope varchar NOT NULL,
+        detail varchar NOT NULL,
+        created_at timestamptz NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS audit_events_created_idx ON ops.audit_events (created_at)",
+    "CREATE INDEX IF NOT EXISTS audit_events_export_idx ON ops.audit_events (export_id, created_at)",
 )
 
 #: Exceptions levées par une violation de clé (insertion ou validation concurrente).
