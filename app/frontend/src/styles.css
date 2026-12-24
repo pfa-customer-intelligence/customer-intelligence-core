@@ -250,3 +250,17 @@ button, select { font: inherit; }
 .offer-choices input[type=checkbox] { min-width: 0; padding: 0; }
 .campaigns-table th, .campaigns-table td { padding: 12px 6px; }
 .campaigns-table td:first-child { overflow-wrap: break-word; }
+/* T24 : severite des alertes, cellules d'export et journal d'audit. */
+.severity-badge {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.severity-haute { background: #fdebec; color: #8c1d18; }
+.severity-moyenne { background: #fff7e6; color: #79500b; }
+.severity-basse { background: #eef4fb; color: #234b8c; }
+.alerts-table td, .exports-table td, .audit-table td { vertical-align: top; }
+.muted-cell { color: var(--muted); font-size: 0.88rem; margin-top: 4px; }
