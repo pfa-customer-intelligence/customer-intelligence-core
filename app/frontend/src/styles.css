@@ -263,4 +263,5 @@ button, select { font: inherit; }
 .severity-moyenne { background: #fff7e6; color: #79500b; }
 .severity-basse { background: #eef4fb; color: #234b8c; }
 .alerts-table td, .exports-table td, .audit-table td { vertical-align: top; }
+.audit-table td:first-child { white-space: nowrap; }
 .muted-cell { color: var(--muted); font-size: 0.88rem; margin-top: 4px; }

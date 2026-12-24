@@ -42,7 +42,7 @@ applicative `retention`) et T23 (campagnes).
 
 - Ressources et colonnes figées :
   - `customers` : `customer_key, source, batch_id, data_origin, published_at, status`
-    (mêmes lignes que T18, périmètre et filtre `origin`/`q`/`source`).
+    (mêmes lignes et même ordre que T18, périmètre et filtre `origin`/`q`/`source`).
   - `proposals` : `proposal_id, proposal_version, status, status_reason, customer_key,
     source, offer_id, offer_label, cost, amount_unit, rank_score, is_simulated, run_id,
     created_at, updated_at` (mêmes lignes que T21, statut et source optionnels).
@@ -63,7 +63,8 @@ applicative `retention`) et T23 (campagnes).
   "filters": { ... } }`. Première creation : `201` ; rejeu stricte (même acteur, même
   ressource, même format, mêmes filtres normalisés, même périmètre de sources) : `200`,
   même `export_id`, `replayed: true`, aucune nouvelle écriture ni ligne d'audit. Même clé
-  avec une requête différente : `409 idempotency_conflict`.
+  avec une requête différente : `409 idempotency_conflict`. La règle vaut aussi pour des requêtes
+  simultanées : une seule reçoit `201`, les autres `200` (ou `409` si elles diffèrent).
 - Clé invalide/absente : `422 invalid_idempotency_key` ; ressource/format hors valeurs :
   `422` (validation FastAPI). Source explicitement demandée hors périmètre :
   `403 forbidden_scope` ; aucune source couverte : `403 forbidden_scope`.
@@ -91,7 +92,9 @@ applicative `retention`) et T23 (campagnes).
 
 - Pas d'alertes planifiées, de notification push/e-mail ni d'acquittement.
 - Pas d'export XLSX/PDF, de compression, de quota de taille ni de purge des exports/audits.
-- Les exports sont calculés de façon synchrone ; les volumes sont ceux de la recette locale.
+- Les exports sont calculés de façon synchrone et en mémoire, sans plafond de volume.
+- Avec DuckDB (développement et tests), un second processus ne peut pas ouvrir la base applicative :
+  `503 app_unavailable`.
 - Une alerte `budget_cap_exceeded` ou `campaign_budget_exceeded` peut n'apparaître qu'après
   une baisse de plafond effectuée hors contrôle applicatif (l'API refuse une baisse sous
   les engagements) ; la règle détecte alors l'état persistant incohérent.

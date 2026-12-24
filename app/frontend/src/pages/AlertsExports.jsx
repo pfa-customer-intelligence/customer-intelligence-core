@@ -20,6 +20,14 @@ function filtersSummary(filters) {
   return entries.length ? entries.map(([key, value]) => `${key}=${value}`).join(', ') : 'aucun'
 }
 
+function AuditDetail({ detail }) {
+  return <>
+    {RESOURCES[detail.resource] || detail.resource} • {FORMATS[detail.format] || detail.format} • {detail.row_count} ligne(s)
+    {detail.filters && <div>Filtres : <code>{filtersSummary(detail.filters)}</code></div>}
+    <div>Empreinte : <code title={detail.sha256}>{detail.sha256.slice(0, 12)}…</code></div>
+  </>
+}
+
 export default function AlertsExports() {
   const { profile } = useAuth()
   const allowed = useMemo(() => scopedSources(profile), [profile])
@@ -291,7 +299,7 @@ export default function AlertsExports() {
             <td><code>{event.actor}</code></td>
             <td><code>{event.export_id ? event.export_id.slice(0, 8) : '—'}</code></td>
             <td>{event.sources.map(item => SOURCES[item] || item).join(', ')}</td>
-            <td><code>{filtersSummary(event.detail)}</code></td>
+            <td><AuditDetail detail={event.detail} /></td>
           </tr>)}</tbody>
         </table>
       </div>}

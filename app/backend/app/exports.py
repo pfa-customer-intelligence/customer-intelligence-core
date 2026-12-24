@@ -20,7 +20,7 @@ from typing import Any
 from app.agents.retention import store as proposal_store
 from app.appdb import CONFLICT_ERRORS, PROPOSAL_STATUSES, now, read_app
 from app.core.security import UserContext
-from app.customer_read import list_customers
+from app.customer_read import all_customers
 from app.dashboard_read import report
 from app.gold import SOURCES, allowed_sources, read_gold, utc
 
@@ -146,16 +146,8 @@ def normalize_filters(resource: str, filters: dict[str, Any]) -> dict[str, Any]:
 
 
 def _customer_rows(settings, sources: list[str], filters: dict[str, Any]) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
-    page = 1
     with read_gold(settings) as db:
-        while True:
-            result = list_customers(db, sources, settings, search=filters.get("q"),
-                                    origin=filters.get("origin"), page=page, page_size=200)
-            rows.extend(result["items"])
-            if not result["items"] or len(rows) >= result["meta"]["total"]:
-                break
-            page += 1
+        rows = all_customers(db, sources, settings, search=filters.get("q"), origin=filters.get("origin"))
     return [{column: row.get(column) for column in CUSTOMER_COLUMNS} for row in rows]
 
 
@@ -299,8 +291,9 @@ def create_export(settings, *, user: UserContext, resource: str, fmt: str,
     export_id = str(uuid.uuid4())
     created = now()
 
-    try:
-        with read_app(settings) as db:
+    with read_app(settings) as db:
+        # Conflit intercepté ici : hors du bloc, read_app l'aurait déjà converti en 503.
+        try:
             with db.transaction():
                 existing = _existing_by_key(db, idempotency_key)
                 if existing is not None:
@@ -317,13 +310,12 @@ def create_export(settings, *, user: UserContext, resource: str, fmt: str,
                            "resource": resource, "format": fmt, "filters": normalized,
                            "sources": sources, "row_count": len(rows), "sha256": digest,
                        })
-    except CONFLICT_ERRORS:
-        with read_app(settings) as db:
+        except CONFLICT_ERRORS:
             existing = _existing_by_key(db, idempotency_key)
-        if existing is None:
-            raise
-        return _conflict_or_replay(existing, actor=user.subject, resource=resource, fmt=fmt,
-                                   filters=normalized, sources=sources)
+            if existing is None:
+                raise
+            return _conflict_or_replay(existing, actor=user.subject, resource=resource, fmt=fmt,
+                                       filters=normalized, sources=sources)
 
     return {
         "export_id": export_id, "resource": resource, "format": fmt, "filters": normalized,

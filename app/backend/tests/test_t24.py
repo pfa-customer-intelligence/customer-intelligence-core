@@ -4,12 +4,17 @@ import csv
 import hashlib
 import io
 import json
+import os
+import shutil
+import threading
 from datetime import timedelta
 from types import SimpleNamespace
 
+import duckdb
 import pytest
 
 from app import alerts_read
+from app import exports as export_store
 from app.agents.retention import campaign as campaign_store
 from app.agents.retention.decision import decide, ensure_ticket, set_budget_cap
 from app.appdb import connect_app, ensure_schema, now
@@ -365,3 +370,120 @@ def test_audit_is_admin_only_and_schema_is_idempotent(api, settings, token_facto
         assert db.has_relation("ops", "exports") and db.has_relation("ops", "audit_events")
         with pytest.raises(PermissionError):
             db.execute("SELECT count(*) FROM gold.gold_telco_customers")
+
+
+def concurrent_posts(client, monkeypatch, bodies, actor, key):
+    """Envoie les requêtes en même temps : toutes constatent la clé libre avant la première insertion."""
+    barrier, local = threading.Barrier(len(bodies), timeout=20), threading.local()
+    read_key = export_store._existing_by_key
+
+    def synchronized(db, value):
+        row = read_key(db, value)
+        local.calls = getattr(local, "calls", 0) + 1
+        if local.calls == 2:  # lecture faite dans la transaction d'écriture
+            barrier.wait()
+        return row
+
+    monkeypatch.setattr(export_store, "_existing_by_key", synchronized)
+    responses = [None] * len(bodies)
+
+    def send(index):
+        responses[index] = client.post(EXPORT_URL, json=bodies[index],
+                                       headers={**actor, "Idempotency-Key": key})
+
+    threads = [threading.Thread(target=send, args=(index,)) for index in range(len(bodies))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    monkeypatch.setattr(export_store, "_existing_by_key", read_key)
+    return responses
+
+
+@pytest.fixture(params=["duckdb", "postgres"])
+def concurrent_settings(request, client, monkeypatch, settings):
+    if request.param == "postgres":
+        url = os.environ.get("TEST_APP_DATABASE_URL")
+        if not url:
+            pytest.skip("TEST_APP_DATABASE_URL requis (base PostgreSQL jetable)")
+        settings = Settings(environment="test", gold_duckdb_path=settings.gold_duckdb_path,
+                            app_database_url=url)
+        monkeypatch.setenv("APP_DATABASE_URL", url)
+        with connect_app(settings) as db:
+            db.execute("TRUNCATE ops.exports, ops.audit_events")
+    else:
+        monkeypatch.setenv("APP_DUCKDB_PATH", settings.app_duckdb_path)
+    get_settings.cache_clear()
+    return settings
+
+
+def test_concurrent_identical_exports_create_a_single_export(client, monkeypatch, concurrent_settings,
+                                                             token_factory):
+    actor = headers(token_factory, sub="concurrent-t24")
+    body = {"resource": "customers", "format": "csv", "filters": {"source": "telco"}}
+    responses = concurrent_posts(client, monkeypatch, [body] * 5, actor, "key-concurrent-same")
+    assert sorted(item.status_code for item in responses) == [200, 200, 200, 200, 201], [
+        item.text for item in responses]
+    assert len({item.json()["export_id"] for item in responses}) == 1
+    assert len({item.json()["sha256"] for item in responses}) == 1
+    assert all(item.json()["replayed"] is (item.status_code == 200) for item in responses)
+    with connect_app(concurrent_settings) as db:
+        assert db.one("SELECT count(*) AS n FROM ops.exports")["n"] == 1
+        events = db.rows("SELECT event_type, export_id FROM ops.audit_events")
+    assert events == [{"event_type": "export_created", "export_id": responses[0].json()["export_id"]}]
+
+
+def test_concurrent_different_exports_with_same_key_conflict(client, monkeypatch, concurrent_settings,
+                                                             token_factory):
+    actor = headers(token_factory, sub="concurrent-t24")
+    bodies = [{"resource": "customers", "format": fmt, "filters": {"source": "telco"}}
+              for fmt in ("csv", "json")]
+    responses = concurrent_posts(client, monkeypatch, bodies, actor, "key-concurrent-diff")
+    assert sorted(item.status_code for item in responses) == [201, 409], [item.text for item in responses]
+    created, refused = sorted(responses, key=lambda item: item.status_code)
+    assert refused.json()["error"]["code"] == "idempotency_conflict"
+    with connect_app(concurrent_settings) as db:
+        assert [row["export_id"] for row in db.rows("SELECT export_id FROM ops.exports")] == [
+            created.json()["export_id"]]
+        assert db.one("SELECT count(*) AS n FROM ops.audit_events")["n"] == 1
+
+
+def test_large_customer_export_matches_t18_screen(client, monkeypatch, tmp_path, settings, gold_fixture,
+                                                  token_factory):
+    gold = tmp_path / "large.duckdb"
+    shutil.copyfile(gold_fixture, gold)
+    with duckdb.connect(str(gold)) as db:
+        # Insertion en ordre inverse : l'ordre du fichier doit venir du tri, pas du stockage.
+        db.execute("""INSERT INTO gold.gold_telco_customers (customer_key, batch_id, _source, _row_number)
+            SELECT 'telco:big_' || lpad(CAST(450 - i AS varchar), 4, '0'), 'telco-r1', 'telco', 100 + i
+            FROM range(450) AS numbers(i)""")
+        db.execute("""INSERT INTO gold.gold_amex_labels (customer_key, batch_id, _source, _row_number)
+            SELECT 'amex:big_' || lpad(CAST(250 - i AS varchar), 4, '0'), 'amex-r1', 'amex', 100 + i
+            FROM range(250) AS numbers(i)""")
+        db.execute("""INSERT INTO gold.gold_telco_customers (customer_key, batch_id, _source, _row_number)
+            VALUES ('telco:big_ancien', 'telco-r0', 'telco', 999)""")
+    monkeypatch.setenv("GOLD_DUCKDB_PATH", str(gold))
+    monkeypatch.setenv("APP_DUCKDB_PATH", settings.app_duckdb_path)
+    get_settings.cache_clear()
+    actor = headers(token_factory, sub="large-t24")
+
+    cases = [({}, 707), ({"source": "telco"}, 453), ({"q": "BIG_"}, 700), ({"q": "big%"}, 0),
+             ({"origin": "observed"}, 254), ({"origin": "synthetic", "q": "big_"}, 450)]
+    for index, (filters, expected) in enumerate(cases):
+        screen, page = [], 1
+        while True:
+            result = client.get("/api/v1/customers", params={**filters, "page": page, "page_size": 100},
+                                headers=actor).json()
+            screen.extend(result["items"])
+            if not result["items"] or len(screen) >= result["meta"]["total"]:
+                break
+            page += 1
+        created = client.post(EXPORT_URL, json={"resource": "customers", "format": "json", "filters": filters},
+                              headers={**actor, "Idempotency-Key": f"key-large-{index}"})
+        assert created.status_code == 201, created.text
+        rows = client.get(created.json()["download_url"], headers=actor).json()
+        assert created.json()["row_count"] == len(rows) == len(screen) == expected
+        assert len({(row["source"], row["customer_key"]) for row in rows}) == expected
+        for column in ("customer_key", "source", "batch_id", "data_origin", "status"):
+            assert [row[column] for row in rows] == [row[column] for row in screen]
+        assert all(row["customer_key"] != "telco:big_ancien" for row in rows)

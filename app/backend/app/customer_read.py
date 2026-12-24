@@ -24,11 +24,8 @@ HISTORY = {
 }
 
 
-def list_customers(db, sources, settings, *, search, origin, page, page_size):
-    published = publications(db, sources)
-    availability = [publication_status(published[source], settings) if source in published else
-                    {"source": source, "status": "unavailable", "batch_id": None, "published_at": None, "data_origin": None}
-                    for source in sources]
+def customer_selection(published, *, search, origin):
+    """Requête commune à l'écran T18 et à l'export T24 : mêmes sources, origine et recherche ; ``None`` sans lot."""
     queries, params = [], []
     for source, info in published.items():
         if origin and origin != info["data_origin"]:
@@ -36,18 +33,42 @@ def list_customers(db, sources, settings, *, search, origin, page, page_size):
         queries.append(f"SELECT customer_key, CAST(? AS varchar) AS source, batch_id FROM gold.{CUSTOMER_TABLES[source]} WHERE batch_id=? AND _source=?")
         params.extend([source, info["batch_id"], source])
     if not queries:
-        return {"items": [], "meta": {"page": page, "page_size": page_size, "total": 0}, "sources": availability}
+        return None, []
     combined = " UNION ALL ".join(queries)
     where = ""
     if search:
         escaped = search.replace("!", "!!").replace("%", "!%").replace("_", "!_")
         where = " WHERE lower(customer_key) LIKE lower(?) ESCAPE '!'"
         params.append(f"%{escaped}%")
-    selection = f"SELECT * FROM ({combined}) AS customers{where}"
+    return f"SELECT * FROM ({combined}) AS customers{where}", params
+
+
+def customer_rows(db, published, settings, selection, params, limit=""):
+    """Lignes triées dans l'ordre de l'écran T18, avec l'état de publication de leur source."""
+    statuses = {source: publication_status(info, settings) for source, info in published.items()}
+    rows = db.rows(f"{selection} ORDER BY source, customer_key{limit}", params)
+    return [{**row, **statuses[row["source"]]} for row in rows]
+
+
+def list_customers(db, sources, settings, *, search, origin, page, page_size):
+    published = publications(db, sources)
+    availability = [publication_status(published[source], settings) if source in published else
+                    {"source": source, "status": "unavailable", "batch_id": None, "published_at": None, "data_origin": None}
+                    for source in sources]
+    selection, params = customer_selection(published, search=search, origin=origin)
+    if selection is None:
+        return {"items": [], "meta": {"page": page, "page_size": page_size, "total": 0}, "sources": availability}
     total = db.one(f"SELECT count(*) AS total FROM ({selection}) AS matches", params)["total"]
-    rows = db.rows(f"{selection} ORDER BY source, customer_key LIMIT ? OFFSET ?", [*params, page_size, (page - 1) * page_size])
-    items = [{**row, **publication_status(published[row["source"]], settings)} for row in rows]
+    items = customer_rows(db, published, settings, selection, [*params, page_size, (page - 1) * page_size],
+                          " LIMIT ? OFFSET ?")
     return {"items": items, "meta": {"page": page, "page_size": page_size, "total": total}, "sources": availability}
+
+
+def all_customers(db, sources, settings, *, search, origin):
+    """Toutes les lignes de l'écran T18, lues en une seule requête (export T24)."""
+    published = publications(db, sources)
+    selection, params = customer_selection(published, search=search, origin=origin)
+    return customer_rows(db, published, settings, selection, params) if selection else []
 
 
 def history_for(db, source, key, batch, limit=50):
