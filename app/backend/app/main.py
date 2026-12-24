@@ -4,7 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.routes import (admin, alerts, auth, campaigns, copilot, crm, customers, dashboard, exports,
-                            health, retention, runs)
+                            health, model_lifecycle, retention, runs)
 from app.core.config import get_settings
 
 settings = get_settings()
@@ -72,3 +72,4 @@ app.include_router(alerts.router, prefix=settings.api_v1_prefix)
 app.include_router(exports.router, prefix=settings.api_v1_prefix)
 app.include_router(runs.router, prefix=settings.api_v1_prefix)
 app.include_router(admin.router, prefix=settings.api_v1_prefix)
+app.include_router(model_lifecycle.router, prefix=settings.api_v1_prefix)

@@ -4,6 +4,10 @@
 !app/backend/app/**
 !app/agents/**
 !models/offers/**
+!models/segmentation/**
+!models/lifecycle/**
 **/__pycache__
 **/.pytest_cache
 models/offers/test_offers.py
+models/segmentation/test_*.py
+models/lifecycle/test_*.py

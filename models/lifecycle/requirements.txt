@@ -1,0 +1,4 @@
+# Le cœur T25 (models/lifecycle/registry.py et cli.py) n'utilise que la bibliothèque standard.
+# Le script de démonstration models/lifecycle/demo.py utilise MLflow pour vérifier les alias
+# avec le vrai client MLflow, comme les entraînements T11/T12/T14/T15.
+mlflow==3.17.2

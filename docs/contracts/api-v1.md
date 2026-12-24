@@ -147,3 +147,16 @@ Voir la [procédure de démo T24](../../app/agents/LIVRABLE_T24.md).
 - Toute ressource métier inclut la source/périmètre pour contrôle backend.
 - Les actions sensibles (validation, ticket, export) sont journalisées (audit) et idempotentes.
 - Les dates exposées : ISO 8601 UTC.
+
+### T25 — Cycle de vie des modèles versionnés
+
+Contrat détaillé : [Cycle de vie des modèles versionnés MLflow](model-lifecycle-v1.md).
+
+Le rôle `admin` est requis pour `/admin/models` et ses sous-routes : liste et détail des modèles
+enregistrés, enregistrement idempotent d'une version depuis un run MLflow terminé, comparaison
+de deux versions avec contrôle de compatibilité (`feature_version` et `source`), promotion
+(`champion`) et retour arrière (`previous`) uniquement entre versions compatibles, journal des
+événements. Base MLflow SQLite locale configurée par `MLFLOW_TRACKING_URI` (hors dépôt) ;
+`503 mlflow_unavailable` si elle est absente ou non SQLite.
+
+Voir la [procédure de démo T25](../../app/agents/LIVRABLE_T25.md).

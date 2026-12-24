@@ -48,6 +48,12 @@ class Settings(BaseSettings):
     gold_duckdb_path: str | None = None
     freshness_days: int = Field(default=30, ge=1, le=3650)
 
+    # T25 : base MLflow SQLite locale hors dépôt (sqlite:///.../tracking.db) pour le registre.
+    mlflow_tracking_uri: str | None = Field(
+        default=None,
+        description="Base MLflow SQLite du registre de modèles (T25), ex. sqlite:///chemin/tracking.db",
+    )
+
     # Base applicative (T21/T20) : compte d'écriture limité aux schémas agents et retention,
     # distinct de la connexion Gold, qui reste en lecture seule.
     app_database_url: str | None = None
