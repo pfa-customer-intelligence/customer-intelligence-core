@@ -1,6 +1,8 @@
 """T25 - Cycle de vie des modèles MLflow : versions, compatibilité, promotion, retour arrière."""
 
+import ast
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -452,3 +454,72 @@ def test_tracking_uri_resolution():
     with pytest.raises(LifecycleError) as empty:
         resolve_sqlite_tracking_uri("")
     assert empty.value.code == "mlflow_unavailable"
+
+
+def delete_version(tracking_db, version, model="amex-default"):
+    """Même effet que ``MlflowClient.delete_model_version`` : la ligne reste, seule l'étape change ici.
+
+    Le client masque aussi ``run_id`` et ``source`` ; ils sont gardés pour éprouver la recherche de rejeu.
+    """
+    with sqlite3.connect(tracking_db) as conn:
+        conn.execute("UPDATE model_versions SET current_stage='Deleted_Internal' WHERE name=? AND version=?",
+                     (model, version))
+        conn.execute("DELETE FROM registered_model_aliases WHERE name=? AND version=?", (model, version))
+
+
+def test_deleted_versions_are_ignored(api, tracking_db, registry, token_factory):
+    root, actor = f"{BASE}/amex-default", admin(token_factory)
+    register(registry, RUN_REF, "reference_logistique.joblib")
+    register(registry, RUN_XGB, "model.ubj")
+    registry.promote("amex-default", 1, actor="admin-core")
+    delete_version(tracking_db, 2)
+
+    assert [item["version"] for item in api.get(root, headers=actor).json()["versions"]] == [1]
+    assert api.get(BASE, headers=actor).json()["items"][0]["version_count"] == 1
+    refused = [
+        api.post(f"{root}/promote", json={"version": 2}, headers=actor),
+        api.post(f"{root}/rollback", json={"to_version": 2}, headers=actor),
+        api.get(f"{root}/compare", params={"left": 1, "right": 2}, headers=actor),
+        api.get(f"{root}/compare", params={"left": 2, "right": 1}, headers=actor),
+    ]
+    assert [item.status_code for item in refused] == [404] * 4
+    assert {item.json()["error"]["code"] for item in refused} == {"version_not_found"}
+    assert registry.get_model("amex-default")["aliases"] == {"champion": 1}
+    assert registry.events("amex-default")["meta"]["total"] == 3
+
+
+def test_reregistering_a_deleted_run_creates_a_new_number(api, tracking_db, registry, token_factory):
+    root, actor = f"{BASE}/amex-default", admin(token_factory)
+    register(registry, RUN_REF, "reference_logistique.joblib")
+    register(registry, RUN_XGB, "model.ubj")
+    delete_version(tracking_db, 2)
+
+    body = {"run_id": RUN_XGB, "artifact": "model.ubj"}
+    created = api.post(f"{root}/versions", json=body, headers=actor)
+    assert created.status_code == 201, created.text
+    assert created.json()["replayed"] is False and created.json()["version"]["version"] == 3
+    replay = api.post(f"{root}/versions", json=body, headers=actor)
+    assert replay.status_code == 200 and replay.json()["version"]["version"] == 3
+    assert [item["version"] for item in registry.get_model("amex-default")["versions"]] == [1, 3]
+    assert registry.list_models()["items"][0]["version_count"] == 2
+
+
+def test_docker_image_embeds_every_imported_models_package():
+    root = Path(__file__).resolve().parents[3]
+    packages = set()
+    for folder in ("app/backend/app", "app/agents"):
+        for path in (root / folder).rglob("*.py"):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.ImportFrom) and node.level == 0:
+                    names = [f"models.{item.name}" for item in node.names] if node.module == "models" else [node.module]
+                elif isinstance(node, ast.Import):
+                    names = [item.name for item in node.names]
+                else:
+                    continue
+                packages |= {name.split(".")[1] for name in names if name.startswith("models.")}
+    assert {"offers", "segmentation", "lifecycle"} <= packages
+    dockerfile = (root / "app/backend/Dockerfile").read_text(encoding="utf-8").splitlines()
+    dockerignore = (root / ".dockerignore").read_text(encoding="utf-8").splitlines()
+    for package in sorted(packages):
+        assert f"COPY models/{package} /repo/models/{package}" in dockerfile, package
+        assert f"!models/{package}/**" in dockerignore, package

@@ -40,6 +40,10 @@ chemins d'artefacts et empreintes.
 - Rejouer exactement le même couple `run_id` + `artifact` sur le même modèle renvoie la version
   existante (`200`, `created = false`, `replayed = true`) sans nouvelle version ni nouvel
   événement. Une création renvoie `201`, `created = true`.
+- Une version supprimée dans MLflow (`current_stage = 'Deleted_Internal'`) est ignorée : absente du
+  détail et de `version_count`, `404 version_not_found` en promotion, retour arrière ciblé et
+  comparaison. Réenregistrer son run crée une nouvelle version ; le numéro supprimé n'est jamais
+  réutilisé.
 - La description du modèle enregistré n'est plus modifiée par l'enregistrement d'une version
   ultérieure ; chaque version conserve sa propre description.
 
@@ -115,7 +119,8 @@ locale ou schéma MLflow incomplet), `422 validation_error` (requête invalide),
   à la version 1 et vérifie les alias avec le client MLflow réel. La base source n'est jamais
   modifiée (empreinte SHA-256 comparée avant/après).
 - Limites connues : base MLflow **SQLite locale uniquement** (pas de serveur distant ni de
-  PostgreSQL), pas de suppression/archivage de version, pas de changement d'étape MLflow
+  PostgreSQL), existence du fichier d'artefact non vérifiée à l'enregistrement (seul le format du
+  chemin est contrôlé), pas de suppression/archivage de version par cette API, pas de changement d'étape MLflow
   (`current_stage` reste `None`), pas de déploiement de service de scoring ni de bascule de
   trafic réelle : la mise en service est matérialisée par l'alias `champion`. Une différence de
   `label_version` ou `decision_version` est signalée sans bloquer.

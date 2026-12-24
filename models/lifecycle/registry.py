@@ -46,6 +46,9 @@ REQUIRED_TABLES = {
     "registered_model_aliases",
 }
 EVENTS_TABLE = "model_lifecycle_events"
+#: MLflow conserve les versions supprimées avec cette étape ; elles sont ignorées ici.
+DELETED_STAGE = "Deleted_Internal"
+NOT_DELETED = f"coalesce(current_stage, 'None') <> '{DELETED_STAGE}'"
 
 
 class LifecycleError(Exception):
@@ -325,7 +328,7 @@ class ModelRegistry:
     @staticmethod
     def _version_row(conn: sqlite3.Connection, name: str, version: int) -> sqlite3.Row:
         row = conn.execute(
-            "SELECT * FROM model_versions WHERE workspace=? AND name=? AND version=?",
+            f"SELECT * FROM model_versions WHERE workspace=? AND name=? AND version=? AND {NOT_DELETED}",
             (WORKSPACE, name, version),
         ).fetchone()
         if row is None:
@@ -577,7 +580,7 @@ class ModelRegistry:
             items = []
             for model in models:
                 count = conn.execute(
-                    "SELECT count(*) AS n FROM model_versions WHERE workspace=? AND name=?",
+                    f"SELECT count(*) AS n FROM model_versions WHERE workspace=? AND name=? AND {NOT_DELETED}",
                     (WORKSPACE, model["name"]),
                 ).fetchone()["n"]
                 items.append(
@@ -597,7 +600,7 @@ class ModelRegistry:
         with self._read() as conn:
             model = self._require_model(conn, name)
             rows = conn.execute(
-                "SELECT * FROM model_versions WHERE workspace=? AND name=? ORDER BY version",
+                f"SELECT * FROM model_versions WHERE workspace=? AND name=? AND {NOT_DELETED} ORDER BY version",
                 (WORKSPACE, name),
             ).fetchall()
             versions = [self._version_summary(self._version_record(conn, row)) for row in rows]
@@ -662,7 +665,7 @@ class ModelRegistry:
                 self._touch_model(conn, name, None)
             existing = conn.execute(
                 "SELECT * FROM model_versions WHERE workspace=? AND name=? AND run_id=? AND source=? "
-                "ORDER BY version LIMIT 1",
+                f"AND {NOT_DELETED} ORDER BY version LIMIT 1",
                 (WORKSPACE, name, run, artifact_source),
             ).fetchone()
             if existing is not None:
@@ -675,6 +678,7 @@ class ModelRegistry:
                     "version": self._version_summary(record),
                     "event": None,
                 }
+            # Les versions supprimées comptent ici : un numéro n'est jamais réutilisé.
             max_version = conn.execute(
                 "SELECT coalesce(max(version), 0) AS v FROM model_versions WHERE workspace=? AND name=?",
                 (WORKSPACE, name),

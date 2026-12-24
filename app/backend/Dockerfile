@@ -14,6 +14,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY app/backend/app ./app
 COPY app/agents /repo/app/agents
 COPY models/offers /repo/models/offers
+COPY models/segmentation /repo/models/segmentation
+COPY models/lifecycle /repo/models/lifecycle
 
 EXPOSE 8000
 

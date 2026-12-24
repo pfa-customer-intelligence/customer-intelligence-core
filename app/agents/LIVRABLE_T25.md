@@ -31,7 +31,8 @@ copiée dans le dépôt.
 | `app/backend/app/api/routes/model_lifecycle.py` | Routes admin `/api/v1/admin/models` |
 | `app/backend/app/core/config.py` | `MLFLOW_TRACKING_URI` (base SQLite locale, hors dépôt) |
 | `app/backend/app/main.py` | Routeur cycle de vie enregistré |
-| `app/backend/tests/test_t25.py` | 6 tests T25 |
+| `app/backend/tests/test_t25.py` | 9 tests T25 |
+| `app/backend/Dockerfile`, `.dockerignore` | Image backend : `models/segmentation` et `models/lifecycle` ajoutés à `models/offers` |
 | `docs/contracts/model-lifecycle-v1.md` | Contrat T25 |
 | `docs/contracts/api-v1.md` | Renvoi vers le contrat T25 |
 
@@ -77,17 +78,35 @@ Résultats vérifiés dans `demo_result.json`, la base copiée et avec le client
 - 5 événements journalisés : `register 1`, `register 2`, `promote -> 1`, `promote 1 -> 2`,
   `rollback 2 -> 1`, tous avec l'acteur `demo-admin-t25`.
 
+## Corrections après relecture
+
+- **Image Docker** : seul `models/offers` était copié ; `import app.main` échouait sur
+  `models.segmentation` (depuis T23), puis sur `models.lifecycle`. Les deux paquets sont ajoutés au
+  `Dockerfile` et à `.dockerignore`, sans leurs fichiers `test_*.py`. Un test vérifie que chaque
+  paquet `models.*` importé par le backend figure dans ces deux fichiers.
+- **Versions supprimées dans MLflow** : MLflow garde la ligne avec
+  `current_stage = 'Deleted_Internal'`. Ces versions sont désormais absentes du détail et du
+  compteur ; promotion, retour arrière ciblé et comparaison répondent `404 version_not_found`.
+  Réenregistrer le même run crée une nouvelle version, dont le numéro n'est jamais réutilisé.
+
 ## Vérifications
 
-- `tests/test_t25.py` (WSL Ubuntu, venv `~/.venvs/ci`) : **6 passed** en 1,29 s.
+- `tests/test_t25.py` (WSL Ubuntu, Python 3.12) : **9 passed**. Les 3 tests ajoutés échouent sur
+  l'ancien code.
   Couvre : enregistrement/idempotence/métadonnées/refus des runs non terminés ou incomplets,
   comparaison et alignement des métriques, compatibilité et incompatibilité `feature_version`
   et `source`, rôles `admin`/`analyst`/`manager` et configuration absente (`503`), promotion,
   retour arrière, refus des versions incompatibles, `expected_champion`, `already_champion`,
   `no_previous_version`, absence de fuite de contenu dans l'audit, résolution d'URI SQLite.
-- Suite backend complète (WSL Ubuntu) : **360 passed, 6 skipped, 1 warning** en 154,12 s
-  (les 6 tests PostgreSQL historiques restent ignorés faute de base `TEST_*_DATABASE_URL` ;
-  avertissement de dépréciation Starlette/anyio sans échec).
+- Suite backend complète (WSL Ubuntu, PostgreSQL 16.4 jetable, `TEST_APP_DATABASE_URL`) :
+  **366 passed, 3 skipped** (test Copilot PostgreSQL sans
+  `TEST_COPILOT_ADMIN_URL`, 2 tests Ollama sans `RUN_OLLAMA=1`).
+- Image Docker construite depuis la racine : `python -c "import app.main"` réussit dans l'image,
+  qui ne contient aucun fichier `test_*.py`. Image de test supprimée ensuite.
+- Client MLflow 3.17.2 réel, base temporaire hors dépôt : après `delete_model_version` sur la
+  version 2, l'ancien code la listait et la promouvait ; le code corrigé renvoie `404` pour la
+  promotion, le retour arrière et la comparaison. Le réenregistrement du run donne la version 3,
+  promue puis relue par le client via l'alias `champion`.
 - CLI vérifiée sur la copie de démonstration : `models` et `show --model amex-default`
   renvoient le modèle, les versions et les alias `champion: 1`, `previous: 2`.
 
@@ -104,7 +123,9 @@ python -m models.lifecycle.demo --source-tracking-db ../t14_amex/experience-01/t
 
 - Base MLflow **SQLite locale uniquement** : pas de serveur MLflow distant ni de backend
   PostgreSQL. Une URI non SQLite renvoie `503 mlflow_unavailable`.
-- Pas de suppression/archivage de version ni de changement d'étape MLflow (`current_stage`
+- L'existence du fichier d'artefact n'est **pas vérifiée à l'enregistrement** : seul le format du
+  chemin est contrôlé, une version peut donc pointer vers un artefact absent.
+- Pas de suppression/archivage de version par T25 (une suppression faite avec MLflow est prise en compte) ni de changement d'étape MLflow (`current_stage`
   reste `None`). La mise en service est matérialisée par l'alias `champion` ; aucun service de
   scoring ni bascule de trafic réelle n'est déployé.
 - Une différence de `label_version` ou `decision_version` est signalée dans la comparaison
