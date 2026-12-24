@@ -1,0 +1,123 @@
+{
+  "schema_version": "monitoring_rules_v1",
+  "description": "Parametres centralises et versionnes de la surveillance T26 (EvidentlyAI). Une derive statistique n'est jamais interpretee comme une baisse de precision prouvee. Les comparaisons et le sens des metriques sont explicites.",
+  "drift": {
+    "engine": "evidently",
+    "numerical": {
+      "method": "wasserstein",
+      "evidently_method": "wasserstein",
+      "threshold": 0.2,
+      "min_samples": 50,
+      "comparison": ">=",
+      "metric_direction": "higher_is_more_drifted",
+      "metric_description": "Distance de Wasserstein normalisee par l'ecart-type de reference (Evidently ValueDrift)."
+    },
+    "categorical": {
+      "method": "jensen_shannon",
+      "evidently_method": "jensenshannon",
+      "threshold": 0.15,
+      "min_samples": 50,
+      "comparison": ">=",
+      "metric_direction": "higher_is_more_drifted",
+      "metric_description": "Distance de Jensen-Shannon entre distributions categorielles (Evidently ValueDrift)."
+    },
+    "probability": {
+      "method": "wasserstein",
+      "evidently_method": "wasserstein",
+      "threshold": 0.2,
+      "min_samples": 50,
+      "comparison": ">=",
+      "metric_direction": "higher_is_more_drifted",
+      "metric_description": "Distance de Wasserstein normalisee sur les probabilites du score, dans [0, 1]."
+    },
+    "variable_severity": "moyenne",
+    "score_severity": "haute",
+    "predicted_label_severity": "moyenne",
+    "global_method": "part_colonnes_derivees",
+    "global_share_threshold": 0.5,
+    "global_comparison": ">=",
+    "global_metric_direction": "higher_is_more_drifted",
+    "global_min_evaluated_columns": 2,
+    "global_severity": "haute",
+    "global_scope_roles": ["variable", "score"],
+    "statuses": {
+      "calcule": "La metrique a ete calculee ; une valeur de 0 est une mesure reelle, jamais une indisponibilite.",
+      "indisponible": "La donnee necessaire est absente ou entierement nulle (score absent, colonne toute nulle).",
+      "non_evaluable": "La donnee existe mais l'effectif ou les conditions minimales ne permettent pas un calcul stable."
+    }
+  },
+  "quality": {
+    "min_rows": 50,
+    "min_rows_comparison": "<",
+    "min_rows_direction": "lower_is_worse",
+    "min_rows_severity": "moyenne",
+    "max_missing_rate": 0.05,
+    "missing_rate_comparison": ">",
+    "missing_rate_direction": "higher_is_worse",
+    "missing_rate_severity": "moyenne",
+    "all_null_rate": 1.0,
+    "all_null_comparison": "==",
+    "all_null_severity": "haute",
+    "score_absent_severity": "haute"
+  },
+  "performance": {
+    "min_matured_samples": 30,
+    "default_decision_threshold": 0.5,
+    "classification_min_classes": 2,
+    "binary_decision_comparison": ">=",
+    "ground_truth_policy": "La colonne label d'un lot ou d'un export model_metrics est une classe predite ou un segment, jamais une verite terrain. Seul le fichier --labels separe, date par label_known_at et mature a as_of, fournit les resultats observes.",
+    "label_known_at_policy": "Un label n'est utilisable que si label_known_at et la valeur observee sont renseignes, label_known_at <= as_of, label_known_at >= prediction_at + horizon contractuel et si les deux classes observees sont presentes pour une classification.",
+    "survival_orientation": "Pour survival_3m/6m/12m, le score publie est une probabilite de rester client : la probabilite de l'evenement churn est 1 - score avant application du seuil de decision.",
+    "not_evaluable_label": "performance non évaluable"
+  },
+  "alert_rules": [
+    {
+      "rule_id": "derive_variable",
+      "origin": "T26",
+      "severity": "moyenne",
+      "description": "Derive statistique d'une variable numerique ou categorielle (Evidently ValueDrift) au-dela du seuil configure."
+    },
+    {
+      "rule_id": "derive_score",
+      "origin": "T26",
+      "severity": "haute",
+      "description": "Derive statistique de la distribution du score (Evidently ValueDrift) au-dela du seuil configure."
+    },
+    {
+      "rule_id": "derive_classe_predite",
+      "origin": "T26",
+      "severity": "moyenne",
+      "description": "Derive de la repartition de la classe predite ou du segment (colonne label, jamais une verite terrain)."
+    },
+    {
+      "rule_id": "derive_globale",
+      "origin": "T26",
+      "severity": "haute",
+      "description": "Regle globale : part des colonnes evaluees (variables et score) qui derivent superieure ou egale au seuil configure."
+    },
+    {
+      "rule_id": "effectif_insuffisant",
+      "origin": "T26",
+      "severity": "moyenne",
+      "description": "Effectif d'un lot inferieur au minimum requis pour des mesures de derive stables."
+    },
+    {
+      "rule_id": "taux_valeurs_manquantes_depasse",
+      "origin": "T26",
+      "severity": "moyenne",
+      "description": "Taux de valeurs manquantes d'une colonne surveillee superieur au seuil configure."
+    },
+    {
+      "rule_id": "colonne_entierement_nulle",
+      "origin": "T26",
+      "severity": "haute",
+      "description": "Colonne surveillee entierement nulle : mesure indisponible, jamais egale a zero."
+    },
+    {
+      "rule_id": "score_absent",
+      "origin": "T26",
+      "severity": "haute",
+      "description": "Score absent du lot : distribution et derive du score indisponibles."
+    }
+  ]
+}

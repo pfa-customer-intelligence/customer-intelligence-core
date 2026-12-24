@@ -1,0 +1,1406 @@
+"""Tests T26 de la surveillance des donnees et modeles (EvidentlyAI).
+
+Chaque test construit ses propres lots synthetiques avec une graine fixe et
+appelle le vrai moteur EvidentlyAI via ``infra.monitoring``. Les sorties sont
+ecrites dans ``tmp_path`` (hors du depot Git).
+"""
+
+from __future__ import annotations
+
+import ast
+import importlib.util
+import json
+import math
+import re
+import subprocess
+import sys
+import types
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from infra.monitoring import cli
+from infra.monitoring.alerts import alert_id
+from infra.monitoring.contracts import (
+    BANK_SEGMENTS,
+    SCORE_KINDS,
+    SOURCE_CONTRACTS,
+    resolve_score,
+)
+from infra.monitoring.errors import MonitoringInputError
+from infra.monitoring.performance import (
+    _binary_metrics,
+    _multiclass_metrics,
+    _regression_metrics,
+)
+from infra.monitoring.report import (
+    ALERTS_FILENAME,
+    HTML_FILENAME,
+    SUMMARY_FILENAME,
+    run_monitoring,
+    validate_output_dir,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SEED = 261226
+N_ROWS = 160
+SOURCE = "kkbox"
+SCORE_KIND = "churn_probability"
+DATA_ORIGIN = "synthetic"
+MODEL_VERSION = "t26-kkbox-model-v1"
+FEATURE_VERSION = "kkbox_behavior_v1"
+DECISION_VERSION = "t26_kkbox_decision_v1"
+THRESHOLD = 0.45
+HORIZON = "30 jours apr\u00e8s expiration"
+REF_BATCH = "t26-ref-2026-01"
+CUR_BATCH = "t26-cur-2026-02"
+REF_PRED = pd.Timestamp("2026-01-20T00:00:00Z")
+CUR_PRED = pd.Timestamp("2026-02-20T00:00:00Z")
+DEFAULT_AS_OF = "2026-05-01T00:00:00Z"
+FEATURE_COLUMNS = (
+    "transaction_count_30d",
+    "paid_amount_30d",
+    "listening_days_30d",
+    "listening_seconds_30d",
+)
+T24_ALERT_FIELDS = {
+    "alert_id", "rule_id", "rule_version", "rule_fingerprint", "severity",
+    "status", "source", "resource_type", "resource_id", "customer_key",
+    "title", "message", "occurred_at", "details",
+}
+T26_ALERT_FIELDS = {
+    "period", "target_role", "target_name", "variable", "score", "method",
+    "measured_value", "threshold", "comparison", "action", "report_ref",
+}
+
+
+def _components(seed: int = SEED, n: int = N_ROWS) -> dict[str, np.ndarray]:
+    rng = np.random.default_rng(seed)
+    transaction = rng.normal(8.0, 2.0, n).clip(0.0, None)
+    paid = rng.gamma(4.0, 35.0, n)
+    listening_days = rng.uniform(2.0, 18.0, n)
+    listening_seconds = rng.normal(3000.0, 800.0, n).clip(0.0, None)
+    signal = (
+        0.8 * (transaction - 8.0) / 2.0
+        + 0.6 * (paid - 140.0) / 70.0
+        + 0.4 * (listening_days - 10.0) / 5.0
+    )
+    probability = 1.0 / (1.0 + np.exp(-(-0.15 + 0.6 * signal)))
+    noise = rng.normal(0.0, 0.18, n)
+    observed = ((probability + noise) >= 0.5).astype(int)
+    permutation = rng.permutation(n)
+    return {
+        "transaction": transaction,
+        "paid": paid,
+        "listening_days": listening_days,
+        "listening_seconds": listening_seconds,
+        "probability": probability,
+        "observed": observed,
+        "permutation": permutation,
+    }
+
+
+def _batch_frames(
+    components: dict[str, np.ndarray],
+    *,
+    batch_id: str,
+    prediction_at: pd.Timestamp,
+    key_prefix: str,
+    result: str,
+    labels: np.ndarray,
+    missing_mask: np.ndarray | None = None,
+    label_known_at: list[pd.Timestamp] | np.ndarray | None = None,
+    expires_at: list[pd.Timestamp] | None = None,
+    include_label_known_at: bool = True,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    n = N_ROWS
+    permutation = components["permutation"]
+    transaction = components["transaction"][permutation].copy()
+    paid = components["paid"][permutation].copy()
+    listening_days = components["listening_days"][permutation].copy()
+    listening_seconds = components["listening_seconds"][permutation].copy()
+    probability = components["probability"][permutation].copy()
+    if result == "drift_variable":
+        transaction = transaction + 3.0
+    elif result == "drift_score":
+        probability = np.clip(probability + 0.18, 0.001, 0.999)
+    elif result == "drift_all":
+        transaction = transaction + 3.5
+        paid = paid + 130.0
+        listening_days = listening_days + 3.0
+        listening_seconds = listening_seconds + 1600.0
+        probability = np.clip(probability + 0.18, 0.001, 0.999)
+    elif result != "stable":
+        raise ValueError(f"Resultat inconnu : {result}")
+    if missing_mask is not None:
+        paid = paid.copy()
+        paid[np.asarray(missing_mask, dtype=bool)] = np.nan
+
+    keys = [f"{SOURCE}:{key_prefix}-{index:04d}" for index in range(1, n + 1)]
+    default_expires = prediction_at + pd.Timedelta(10, unit="D")
+    default_known = prediction_at + pd.Timedelta(40, unit="D")
+    expires_values = [default_expires] * n if expires_at is None else list(expires_at)
+    known_values = [default_known] * n if label_known_at is None else list(label_known_at)
+
+    features = pd.DataFrame({
+        "customer_key": keys,
+        "prediction_at": [prediction_at] * n,
+        "transaction_count_30d": transaction,
+        "paid_amount_30d": paid,
+        "listening_days_30d": listening_days,
+        "listening_seconds_30d": listening_seconds,
+        "observed_through": [prediction_at] * n,
+        "available_at": [prediction_at] * n,
+        "observation_end": [prediction_at] * n,
+        "published_at": [prediction_at] * n,
+        "batch_id": [batch_id] * n,
+        "feature_version": [FEATURE_VERSION] * n,
+        "data_origin": [DATA_ORIGIN] * n,
+    })
+    risk_class = np.where(probability >= THRESHOLD, "1", "0")
+    scores = pd.DataFrame({
+        "customer_key": keys,
+        "prediction_at": [prediction_at] * n,
+        "batch_id": [batch_id] * n,
+        "feature_version": [FEATURE_VERSION] * n,
+        "observed_through": [prediction_at] * n,
+        "available_at": [prediction_at] * n,
+        "published_at": [prediction_at] * n,
+        "observation_end": [prediction_at] * n,
+        "model_version": [MODEL_VERSION] * n,
+        "data_origin": [DATA_ORIGIN] * n,
+        "probability": probability,
+        "risk_class": risk_class,
+        "horizon": [HORIZON] * n,
+        "unit": ["ratio"] * n,
+        "threshold": [THRESHOLD] * n,
+        "decision_version": [DECISION_VERSION] * n,
+        "expires_at": expires_values,
+        "horizon_days_after_expiration": [30] * n,
+        "effective_horizon_days": [10.0] * n,
+        "eligibility_reason": [None] * n,
+    })
+    labels_frame = pd.DataFrame({
+        "customer_key": keys,
+        "prediction_at": [prediction_at] * n,
+        "expires_at": expires_values,
+        "label_known_at": known_values,
+        "is_churn": np.asarray(labels, dtype=int),
+    })
+    if not include_label_known_at:
+        labels_frame = labels_frame.drop(columns=["label_known_at"])
+    return features, scores, labels_frame
+
+
+def _make_case(
+    *,
+    result: str = "stable",
+    missing_mask: np.ndarray | None = None,
+    current_labels: np.ndarray | None = None,
+    ref_labels: np.ndarray | None = None,
+    current_label_known_at: list[pd.Timestamp] | None = None,
+    ref_label_known_at: list[pd.Timestamp] | None = None,
+    current_expires_at: list[pd.Timestamp] | None = None,
+    ref_expires_at: list[pd.Timestamp] | None = None,
+    include_label_known_at: bool = True,
+) -> dict[str, tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]]:
+    components = _components()
+    aligned_observed = components["observed"][components["permutation"]]
+    reference = _batch_frames(
+        components,
+        batch_id=REF_BATCH,
+        prediction_at=REF_PRED,
+        key_prefix="t26-ref",
+        result="stable",
+        labels=aligned_observed if ref_labels is None else ref_labels,
+        label_known_at=ref_label_known_at,
+        expires_at=ref_expires_at,
+        include_label_known_at=include_label_known_at,
+    )
+    current = _batch_frames(
+        components,
+        batch_id=CUR_BATCH,
+        prediction_at=CUR_PRED,
+        key_prefix="t26-cur",
+        result=result,
+        labels=aligned_observed if current_labels is None else current_labels,
+        missing_mask=missing_mask,
+        label_known_at=current_label_known_at,
+        expires_at=current_expires_at,
+        include_label_known_at=include_label_known_at,
+    )
+    return {"reference": reference, "current": current}
+
+
+def _write_case(
+    base: Path,
+    case: dict[str, tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]],
+    *,
+    include_labels: bool = True,
+) -> dict[str, Path]:
+    base.mkdir(parents=True, exist_ok=True)
+    paths: dict[str, Path] = {}
+    ref_features, ref_scores, ref_labels = case["reference"]
+    cur_features, cur_scores, cur_labels = case["current"]
+    targets = {
+        "reference_features": ref_features,
+        "reference_scores": ref_scores,
+        "current_features": cur_features,
+        "current_scores": cur_scores,
+    }
+    if include_labels:
+        targets["reference_labels"] = ref_labels
+        targets["current_labels"] = cur_labels
+    for name, frame in targets.items():
+        path = base / f"{name}.parquet"
+        frame.to_parquet(path, index=False)
+        paths[name] = path
+    if include_labels:
+        labels = pd.concat([ref_labels, cur_labels], ignore_index=True)
+        labels_path = base / "labels.parquet"
+        labels.to_parquet(labels_path, index=False)
+        paths["labels"] = labels_path
+    return paths
+
+
+def _run_case(
+    base: Path,
+    paths: dict[str, Path],
+    *,
+    labels: bool = True,
+    as_of: str | None = DEFAULT_AS_OF,
+    out_name: str = "out",
+    reference_batch_id: str | None = REF_BATCH,
+    current_batch_id: str | None = CUR_BATCH,
+    reference: Path | None = None,
+    current: Path | None = None,
+    reference_scores: Path | None = None,
+    current_scores: Path | None = None,
+    source: str = SOURCE,
+    score_kind: str = SCORE_KIND,
+    score_column: str | None = None,
+    data_origin: str | None = None,
+    model_version: str | None = None,
+) -> tuple[dict, Path]:
+    out = base / out_name
+    summary = run_monitoring(
+        reference=reference if reference is not None else paths["reference_features"],
+        current=current if current is not None else paths["current_features"],
+        reference_scores=reference_scores if reference_scores is not None else paths["reference_scores"],
+        current_scores=current_scores if current_scores is not None else paths["current_scores"],
+        reference_batch_id=reference_batch_id,
+        current_batch_id=current_batch_id,
+        source=source,
+        score_kind=score_kind,
+        score_column=score_column,
+        labels=paths.get("labels") if labels else None,
+        as_of=as_of,
+        data_origin=data_origin,
+        model_version=model_version,
+        output_dir=out,
+    )
+    return summary, out
+
+
+def _cli_argv(
+    paths: dict[str, Path],
+    out: Path,
+    *,
+    labels: bool = True,
+    as_of: str | None = DEFAULT_AS_OF,
+    source: str = SOURCE,
+    score_kind: str = SCORE_KIND,
+    extra: list[str] | None = None,
+) -> list[str]:
+    args = [
+        "--reference", str(paths["reference_features"]),
+        "--current", str(paths["current_features"]),
+        "--reference-scores", str(paths["reference_scores"]),
+        "--current-scores", str(paths["current_scores"]),
+        "--reference-batch-id", REF_BATCH,
+        "--current-batch-id", CUR_BATCH,
+        "--source", source,
+        "--score-kind", score_kind,
+        "--output-dir", str(out),
+    ]
+    if labels and paths.get("labels") is not None:
+        args.extend(["--labels", str(paths["labels"])])
+    if as_of is not None:
+        args.extend(["--as-of", as_of])
+    if extra:
+        args.extend(extra)
+    return args
+
+
+def _call_cli(capsys: pytest.CaptureFixture[str], argv: list[str]) -> tuple[int, dict, str]:
+    code = cli.main(argv)
+    captured = capsys.readouterr()
+    lines = [line for line in captured.out.splitlines() if line.strip()]
+    assert lines, f"Sortie standard vide (stderr={captured.err!r})"
+    payload = json.loads(lines[-1])
+    return code, payload, captured.err
+
+
+def _read_outputs(out: Path) -> tuple[dict, dict, str]:
+    summary = json.loads((out / SUMMARY_FILENAME).read_text(encoding="utf-8"))
+    alerts = json.loads((out / ALERTS_FILENAME).read_text(encoding="utf-8"))
+    html = (out / HTML_FILENAME).read_text(encoding="utf-8")
+    return summary, alerts, html
+
+
+def _alerts_by_rule(summary: dict) -> dict[str, dict]:
+    result: dict[str, dict] = {}
+    for alert in summary["alerts"]:
+        result.setdefault(alert["rule_id"], alert)
+    return result
+
+
+def _check_alert_contract(alert: dict, *, source: str = SOURCE) -> None:
+    assert T24_ALERT_FIELDS <= set(alert)
+    assert T26_ALERT_FIELDS <= set(alert)
+    assert re.fullmatch(r"[0-9a-f]{64}", alert["alert_id"])
+    assert alert["source"] == source
+    assert alert["status"] == "active"
+    assert alert["severity"] in {"haute", "moyenne", "basse"}
+    assert alert["customer_key"] is None
+    assert alert["rule_version"] == "monitoring_rules_v1"
+    assert len(alert["rule_fingerprint"]) == 64
+    assert set(alert["period"]) >= {"batch_id", "batch_role", "start", "end"}
+    assert isinstance(alert["report_ref"], dict)
+    assert alert["report_ref"]["html"] == HTML_FILENAME
+    assert alert["report_ref"]["summary"] == SUMMARY_FILENAME
+    assert alert["report_ref"]["alerts"] == ALERTS_FILENAME
+    assert alert["report_ref"]["section"] in {"drift", "quality"}
+    assert alert["action"].strip()
+    assert alert["title"].strip()
+    assert alert["message"].strip()
+
+
+def test_01_temoin_stable_sans_alerte(tmp_path, capsys):
+    case = _make_case()
+    paths = _write_case(tmp_path / "inputs", case)
+    out = tmp_path / "out"
+    code, payload, stderr = _call_cli(capsys, _cli_argv(paths, out))
+    assert code == 0
+    assert stderr.strip() == ""
+    assert payload["schema_version"] == "monitoring_cli_result_v1"
+    assert payload["status"] == "sans_alerte"
+    assert payload["exit_code"] == 0
+    assert payload["alerts"] == 0
+    assert Path(payload["files"]["report_html"]).exists()
+    assert Path(payload["files"]["summary_json"]).exists()
+    assert Path(payload["files"]["alerts_json"]).exists()
+
+    summary, alerts_payload, html = _read_outputs(out)
+    assert summary["schema_version"] == "monitoring_summary_v1"
+    assert summary["status"] == "sans_alerte"
+    assert summary["alert_counts"] == {"total": 0, "haute": 0, "moyenne": 0, "basse": 0}
+    assert summary["alerts"] == []
+    assert alerts_payload["schema_version"] == "monitoring_alerts_v1"
+    assert alerts_payload["alerts"] == []
+    assert summary["source"] == SOURCE
+    assert summary["score_kind"] == SCORE_KIND
+    assert summary["data_origin"] == DATA_ORIGIN
+    assert summary["model_version"] == MODEL_VERSION
+    assert summary["feature_version"] == FEATURE_VERSION
+    assert summary["period"]["reference"]["batch_id"] == REF_BATCH
+    assert summary["period"]["current"]["batch_id"] == CUR_BATCH
+    assert summary["population"]["compatible"] is True
+
+    # Parametres centralises et versionnes.
+    params = summary["drift"]["parameters"]
+    assert params["numerical"]["method"] == "wasserstein"
+    assert params["numerical"]["threshold"] == 0.2
+    assert params["numerical"]["min_samples"] == 50
+    assert params["numerical"]["comparison"] == ">="
+    assert params["numerical"]["metric_direction"] == "higher_is_more_drifted"
+    assert params["categorical"]["method"] == "jensen_shannon"
+    assert params["categorical"]["threshold"] == 0.15
+    assert params["probability"]["threshold"] == 0.2
+    assert summary["drift"]["evidently_version"] == summary["engine"]["version"]
+
+    # Toutes les distributions sont identiques : zero est une mesure reelle.
+    columns = summary["drift"]["columns"]
+    assert set(columns) == {*FEATURE_COLUMNS, SCORE_KIND, "label"}
+    for name, item in columns.items():
+        assert item["status"] == "calcule", name
+        assert item["reason"] is None, name
+        assert item["measured_value"] == 0.0, name
+        assert item["drifted"] is False, name
+        assert item["reference_count"] == N_ROWS
+        assert item["current_count"] == N_ROWS
+    assert columns[SCORE_KIND]["role"] == "score"
+    assert columns["label"]["role"] == "classe_predite_ou_segment"
+
+    global_block = summary["drift"]["global"]
+    assert global_block["status"] == "calcule"
+    assert global_block["evaluated_count"] == 5
+    assert global_block["drifted_count"] == 0
+    assert global_block["share"] == 0.0
+    assert global_block["drifted"] is False
+
+    quality = summary["quality"]
+    assert quality["reference"]["schema"]["row_count"] == N_ROWS
+    assert quality["current"]["schema"]["row_count"] == N_ROWS
+    for name in (*FEATURE_COLUMNS, SCORE_KIND, "label"):
+        assert quality["current"]["columns"][name]["missing_rate"] == 0.0
+        assert quality["current"]["columns"][name]["status"] == "calcule"
+    distributions = summary["distributions"]
+    assert distributions["score_availability"]["status"] == "calcule"
+    assert distributions["score_availability"]["reference"]["available"] == N_ROWS
+    assert distributions["current"][SCORE_KIND]["min"] >= 0.0
+    assert distributions["current"][SCORE_KIND]["max"] <= 1.0
+
+    for side in ("reference", "current"):
+        block = summary["performance"][side]
+        assert block["status"] == "calcule"
+        assert block["status_label"] == "performance observée calculée"
+        assert block["reason"] is None
+        assert block["metrics"]["n"] == N_ROWS
+        assert block["metrics"]["accuracy"] is not None
+        assert block["metrics"]["roc_auc"] is not None
+        assert block["coverage"]["evaluated_rows"] == N_ROWS
+    assert summary["performance"]["comparison"]["status"] == "calcule"
+    assert summary["performance"]["comparison"]["metrics_delta_courant_moins_reference"]["accuracy"] == 0.0
+
+    # Rapport Evidently reel, sans identifiant client.
+    assert html.lstrip().startswith("<!DOCTYPE html>")
+    assert "</html>" in html[-200:]
+    assert len(html.encode("utf-8")) > 500_000
+    assert "Value Drift" in html
+    assert "kkbox:t26-ref-" not in html
+    assert "kkbox:t26-cur-" not in html
+    assert "kkbox:t26-ref-" not in (out / SUMMARY_FILENAME).read_text(encoding="utf-8")
+    assert "kkbox:t26-cur-" not in (out / ALERTS_FILENAME).read_text(encoding="utf-8")
+
+
+def test_02_derive_variable_numerique(tmp_path):
+    case = _make_case(result="drift_variable")
+    paths = _write_case(tmp_path / "inputs", case)
+    summary, out = _run_case(tmp_path, paths)
+
+    assert summary["status"] == "alerte"
+    assert summary["alert_counts"]["total"] == 1
+    alert = summary["alerts"][0]
+    _check_alert_contract(alert)
+    assert alert["rule_id"] == "derive_variable"
+    assert alert["severity"] == "moyenne"
+    assert alert["target_role"] == "variable"
+    assert alert["target_name"] == "transaction_count_30d"
+    assert alert["variable"] == "transaction_count_30d"
+    assert alert["score"] == SCORE_KIND
+    assert alert["method"] == "wasserstein"
+    assert alert["comparison"] == ">="
+    assert alert["threshold"] == 0.2
+    assert alert["measured_value"] >= 0.2
+    assert alert["period"]["batch_id"] == CUR_BATCH
+    assert alert["period"]["batch_role"] == "current"
+    assert alert["period"]["reference_batch_id"] == REF_BATCH
+    assert alert["period"]["current_batch_id"] == CUR_BATCH
+    assert alert["occurred_at"] == "2026-02-20T00:00:00Z"
+    assert alert["report_ref"]["summary_path"] == "/drift/columns/transaction_count_30d"
+    assert alert["report_ref"]["target"] == "transaction_count_30d"
+    assert "reentrainement" in alert["action"]
+    assert "validation humaine" in alert["action"]
+    assert "ne mesure pas la performance" in alert["message"]
+    assert alert["is_simulated"] is True
+
+    column = summary["drift"]["columns"]["transaction_count_30d"]
+    assert column["status"] == "calcule"
+    assert column["drifted"] is True
+    assert column["measured_value"] == alert["measured_value"]
+    assert column["threshold"] == 0.2
+    assert column["metric_direction"] == "higher_is_more_drifted"
+    assert column["evidently_test_status"] == "TestStatus.FAIL"
+    for name in ("paid_amount_30d", "listening_days_30d", "listening_seconds_30d", SCORE_KIND):
+        assert summary["drift"]["columns"][name]["measured_value"] == 0.0
+        assert summary["drift"]["columns"][name]["drifted"] is False
+    global_block = summary["drift"]["global"]
+    assert global_block["status"] == "calcule"
+    assert global_block["evaluated_count"] == 5
+    assert global_block["drifted_count"] == 1
+    assert global_block["share"] == 0.2
+    assert global_block["drifted"] is False
+    assert summary["performance"]["current"]["status"] == "calcule"
+    assert (out / HTML_FILENAME).exists()
+
+
+def test_03_derive_score_dans_intervalle_zero_un(tmp_path):
+    case = _make_case(result="drift_score")
+    paths = _write_case(tmp_path / "inputs", case)
+    summary, out = _run_case(tmp_path, paths)
+
+    assert summary["status"] == "alerte"
+    by_rule = _alerts_by_rule(summary)
+    assert "derive_score" in by_rule
+    alert = by_rule["derive_score"]
+    _check_alert_contract(alert)
+    assert alert["severity"] == "haute"
+    assert alert["target_role"] == "score"
+    assert alert["target_name"] == SCORE_KIND
+    assert alert["variable"] is None
+    assert alert["score"] == SCORE_KIND
+    assert alert["method"] == "wasserstein"
+    assert alert["threshold"] == 0.2
+    assert alert["comparison"] == ">="
+    assert alert["measured_value"] >= 0.2
+    assert alert["period"]["batch_id"] == CUR_BATCH
+    assert alert["report_ref"]["summary_path"] == f"/drift/columns/{SCORE_KIND}"
+
+    column = summary["drift"]["columns"][SCORE_KIND]
+    assert column["role"] == "score"
+    assert column["type"] == "numerique"
+    assert column["status"] == "calcule"
+    assert column["drifted"] is True
+    assert column["measured_value"] == alert["measured_value"]
+    assert column["threshold"] == 0.2
+    assert column["min_samples"] == 50
+    assert column["reference_count"] == N_ROWS
+    assert column["current_count"] == N_ROWS
+
+    score_dist = summary["distributions"]["current"][SCORE_KIND]
+    assert 0.0 <= score_dist["min"] <= score_dist["max"] <= 1.0
+    assert summary["performance"]["current"]["metrics"] is not None
+    assert "derive_score" not in {
+        item["rule_id"]
+        for item in summary["alerts"]
+        if item["rule_id"] == "derive_globale" and item["target_name"] != "global"
+    }
+    assert summary["drift"]["global"]["drifted"] is False
+    assert summary["drift"]["global"]["share"] == 0.2
+    assert (out / SUMMARY_FILENAME).exists()
+
+
+def test_03b_regle_globale_derive(tmp_path):
+    case = _make_case(result="drift_all")
+    paths = _write_case(tmp_path / "inputs", case)
+    summary, _ = _run_case(tmp_path, paths)
+
+    by_rule = _alerts_by_rule(summary)
+    assert "derive_globale" in by_rule
+    alert = by_rule["derive_globale"]
+    _check_alert_contract(alert)
+    assert alert["severity"] == "haute"
+    assert alert["target_role"] == "global"
+    assert alert["target_name"] == "global"
+    assert alert["method"] == "part_colonnes_derivees"
+    assert alert["threshold"] == 0.5
+    assert alert["comparison"] == ">="
+    assert alert["measured_value"] >= 0.5
+    assert alert["report_ref"]["summary_path"] == "/drift/global"
+    global_block = summary["drift"]["global"]
+    assert global_block["status"] == "calcule"
+    assert global_block["drifted"] is True
+    assert global_block["share"] == alert["measured_value"]
+    assert global_block["drifted_count"] / global_block["evaluated_count"] == global_block["share"]
+    assert global_block["evaluated_count"] == 5
+    assert set(global_block["drifted_columns"]) == {
+        "transaction_count_30d", "paid_amount_30d", "listening_days_30d",
+        "listening_seconds_30d", SCORE_KIND,
+    }
+
+
+def test_04_qualite_taux_valeurs_manquantes(tmp_path):
+    mask = np.zeros(N_ROWS, dtype=bool)
+    mask[:20] = True
+    case = _make_case(result="stable", missing_mask=mask)
+    paths = _write_case(tmp_path / "inputs", case)
+    summary, _ = _run_case(tmp_path, paths)
+
+    by_rule = _alerts_by_rule(summary)
+    assert "taux_valeurs_manquantes_depasse" in by_rule
+    alert = by_rule["taux_valeurs_manquantes_depasse"]
+    _check_alert_contract(alert)
+    assert alert["severity"] == "moyenne"
+    assert alert["target_role"] == "variable"
+    assert alert["target_name"] == "paid_amount_30d"
+    assert alert["variable"] == "paid_amount_30d"
+    assert alert["method"] == "taux_valeurs_manquantes"
+    assert alert["measured_value"] == 0.125
+    assert alert["threshold"] == 0.05
+    assert alert["comparison"] == ">"
+    assert alert["period"]["batch_id"] == CUR_BATCH
+    assert alert["report_ref"]["section"] == "quality"
+    assert alert["report_ref"]["summary_path"] == "/quality/current/columns/paid_amount_30d"
+
+    quality = summary["quality"]
+    block = quality["current"]["columns"]["paid_amount_30d"]
+    assert block["status"] == "calcule"
+    assert block["missing_count"] == 20
+    assert block["missing_rate"] == 0.125
+    assert block["availability_rate"] == 0.875
+    assert block["all_null"] is False
+    assert quality["reference"]["columns"]["paid_amount_30d"]["missing_rate"] == 0.0
+    assert quality["current"]["columns"]["transaction_count_30d"]["missing_rate"] == 0.0
+    # Aucune valeur nulle n'est confondue avec une indisponibilite.
+    assert summary["drift"]["columns"]["paid_amount_30d"]["status"] == "calcule"
+    assert summary["drift"]["columns"]["paid_amount_30d"]["measured_value"] is not None
+
+
+def _export_model_metrics(scores: pd.DataFrame) -> pd.DataFrame:
+    return pd.DataFrame({
+        "customer_key": scores["customer_key"],
+        "source": SOURCE,
+        "batch_id": scores["batch_id"],
+        "kind": SCORE_KIND,
+        "as_of": scores["prediction_at"],
+        "value": scores["probability"],
+        "label": scores["risk_class"],
+        "unit": "ratio",
+        "horizon": HORIZON,
+        "version": MODEL_VERSION,
+        "data_origin": DATA_ORIGIN,
+        "reason": None,
+        "explanations": [json.dumps({"threshold": THRESHOLD, "decision_version": DECISION_VERSION})] * len(scores),
+    })
+
+
+def test_05_absence_verite_terrain_label_classe_predite(tmp_path):
+    case = _make_case(result="drift_all")
+    paths = _write_case(tmp_path / "inputs", case, include_labels=False)
+    ref_features, ref_scores, _ = case["reference"]
+    cur_features, cur_scores, _ = case["current"]
+    export_ref = _export_model_metrics(ref_scores)
+    export_cur = _export_model_metrics(cur_scores)
+    export_ref_path = tmp_path / "inputs" / "reference_model_metrics.parquet"
+    export_cur_path = tmp_path / "inputs" / "current_model_metrics.parquet"
+    export_ref.to_parquet(export_ref_path, index=False)
+    export_cur.to_parquet(export_cur_path, index=False)
+
+    out = tmp_path / "out"
+    summary = run_monitoring(
+        reference=paths["reference_features"],
+        current=paths["current_features"],
+        reference_scores=export_ref_path,
+        current_scores=export_cur_path,
+        reference_batch_id=REF_BATCH,
+        current_batch_id=CUR_BATCH,
+        source=SOURCE,
+        score_kind=SCORE_KIND,
+        labels=None,
+        as_of=None,
+        output_dir=out,
+    )
+    assert summary["status"] == "alerte"
+    assert summary["alert_counts"]["total"] >= 1
+    assert summary["batches"]["current"]["score_input_format"] == "model_metrics"
+    assert summary["batches"]["current"]["score_present"] is True
+    assert summary["batches"]["current"]["predicted_label_present"] is True
+
+    # La colonne label de l'export est une classe predite, jamais une verite terrain.
+    assert summary["drift"]["columns"]["label"]["role"] == "classe_predite_ou_segment"
+    assert "jamais une verite terrain" in summary["performance"]["label_policy"]
+    assert summary["performance"]["not_evaluable_label"] == "performance non évaluable"
+    for side in ("reference", "current"):
+        block = summary["performance"][side]
+        assert block["status"] == "non_evaluable"
+        assert block["status_label"] == "performance non évaluable"
+        assert block["reason"] == "verite_terrain_absente"
+        assert block["metrics"] is None
+        assert block["coverage"]["matured_rows"] == 0
+        assert block["label_column"] is None
+        assert "accuracy" not in block
+        assert "precision" not in block
+    assert summary["performance"]["comparison"] == {
+        "status": "non_evaluable",
+        "reason": "verite_terrain_absente",
+        "metrics_delta_courant_moins_reference": None,
+    }
+
+    by_rule = _alerts_by_rule(summary)
+    assert "derive_score" in by_rule
+    assert by_rule["derive_score"]["measured_value"] >= 0.2
+    assert "derive_classe_predite" in by_rule
+    assert by_rule["derive_classe_predite"]["target_role"] == "classe_predite_ou_segment"
+    assert by_rule["derive_classe_predite"]["target_name"] == "label"
+    assert "classe predite" in by_rule["derive_classe_predite"]["message"]
+    assert summary["drift"]["global"]["drifted"] is True
+    assert summary["drift"]["global"]["share"] >= 0.5
+
+    # Aucune alerte ne pretend mesurer une baisse de precision.
+    serialized_alerts = json.dumps(summary["alerts"], ensure_ascii=False).lower()
+    assert "baisse" not in serialized_alerts
+    assert "precision" not in serialized_alerts
+    assert "accuracy" not in serialized_alerts
+    for alert in summary["alerts"]:
+        _check_alert_contract(alert)
+        if alert["rule_id"].startswith("derive_"):
+            assert "ne mesure pas la performance" in alert["message"]
+            assert "validation humaine" in alert["action"]
+
+
+def _expected_binary_metrics(labels: np.ndarray, probabilities: np.ndarray, threshold: float) -> dict:
+    from sklearn.metrics import roc_auc_score
+
+    y_true = labels.astype(int)
+    y_pred = (probabilities >= threshold).astype(int)
+    tp = int(((y_pred == 1) & (y_true == 1)).sum())
+    fp = int(((y_pred == 1) & (y_true == 0)).sum())
+    tn = int(((y_pred == 0) & (y_true == 0)).sum())
+    fn = int(((y_pred == 0) & (y_true == 1)).sum())
+    total = int(len(y_true))
+    accuracy = (tp + tn) / total
+    precision = tp / (tp + fp) if (tp + fp) else None
+    recall = tp / (tp + fn) if (tp + fn) else None
+    specificity = tn / (tn + fp) if (tn + fp) else None
+    f1 = 2 * precision * recall / (precision + recall) if (precision is not None and recall is not None and (precision + recall)) else 0.0
+    return {
+        "n": total,
+        "positives": int((y_true == 1).sum()),
+        "negatives": int((y_true == 0).sum()),
+        "confusion_matrix": {"tn": tn, "fp": fp, "fn": fn, "tp": tp},
+        "accuracy": round(accuracy, 6),
+        "precision": round(precision, 6),
+        "recall": round(recall, 6),
+        "specificity": round(specificity, 6) if specificity is not None else None,
+        "f1": round(f1, 6),
+        "roc_auc": round(float(roc_auc_score(y_true, probabilities)), 6),
+        "brier_score": round(float(np.mean((probabilities - y_true) ** 2)), 6),
+        "observed_rate": round(float(np.mean(y_true)), 6),
+        "predicted_positive_rate": round(float(np.mean(y_pred)), 6),
+        "mean_predicted_event_probability": round(float(np.mean(probabilities)), 6),
+        "decision_threshold": round(threshold, 6),
+    }
+
+
+def test_06_labels_differes_maturite_et_une_seule_classe(tmp_path):
+    components = _components()
+    aligned_labels = components["observed"][components["permutation"]]
+    aligned_probabilities = components["probability"][components["permutation"]]
+
+    # A) 90 observations matures, 70 observations recentes exclues.
+    as_of_partial = "2026-04-11T00:00:00Z"
+    as_of_ts = pd.Timestamp(as_of_partial)
+    mature_count = 90
+    known_dates = (
+        [CUR_PRED + pd.Timedelta(40, unit="D")] * mature_count
+        + [as_of_ts + pd.Timedelta(5, unit="D")] * (N_ROWS - mature_count)
+    )
+    case = _make_case(result="stable", current_label_known_at=known_dates)
+    paths = _write_case(tmp_path / "partial", case)
+    summary, _ = _run_case(tmp_path / "partial", paths, as_of=as_of_partial)
+
+    ref_block = summary["performance"]["reference"]
+    cur_block = summary["performance"]["current"]
+    assert ref_block["status"] == "calcule"
+    assert ref_block["coverage"]["matured_rows"] == N_ROWS
+    assert cur_block["status"] == "calcule"
+    assert cur_block["coverage"]["labeled_rows_matched"] == N_ROWS
+    assert cur_block["coverage"]["matured_rows"] == mature_count
+    assert cur_block["coverage"]["horizon_non_atteint"] == N_ROWS - mature_count
+    assert cur_block["coverage"]["evaluated_rows"] == mature_count
+    assert cur_block["coverage"]["coverage_rate_evaluated_vs_batch"] == round(mature_count / N_ROWS, 6)
+    assert cur_block["coverage"]["coverage_rate_matured_vs_matched"] == round(mature_count / N_ROWS, 6)
+    assert cur_block["coverage"]["coverage_rate_evaluated_vs_matured"] == 1.0
+
+    expected_ref = _expected_binary_metrics(aligned_labels, aligned_probabilities, THRESHOLD)
+    expected_cur = _expected_binary_metrics(
+        aligned_labels[:mature_count], aligned_probabilities[:mature_count], THRESHOLD
+    )
+    for key, expected in expected_ref.items():
+        assert ref_block["metrics"][key] == expected, f"reference {key}"
+    for key, expected in expected_cur.items():
+        assert cur_block["metrics"][key] == expected, f"current {key}"
+    assert cur_block["metrics"]["n"] == mature_count
+    assert cur_block["metrics"]["score_orientation"] == "probabilite_evenement"
+    comparison = summary["performance"]["comparison"]
+    assert comparison["status"] == "calcule"
+    delta = comparison["metrics_delta_courant_moins_reference"]
+    assert delta["accuracy"] == round(expected_cur["accuracy"] - expected_ref["accuracy"], 6)
+    assert delta["f1"] == round(expected_cur["f1"] - expected_ref["f1"], 6)
+
+    # B) Aucun label courant mature au 15/03 : exclusion complete, motif explicite.
+    case = _make_case(result="stable")
+    paths = _write_case(tmp_path / "early", case)
+    summary_early, _ = _run_case(tmp_path / "early", paths, as_of="2026-03-15T00:00:00Z")
+    assert summary_early["performance"]["reference"]["status"] == "calcule"
+    current_early = summary_early["performance"]["current"]
+    assert current_early["status"] == "non_evaluable"
+    assert current_early["status_label"] == "performance non évaluable"
+    assert current_early["reason"] == "horizon_non_atteint"
+    assert current_early["metrics"] is None
+    assert current_early["coverage"]["matured_rows"] == 0
+    assert current_early["coverage"]["horizon_non_atteint"] == N_ROWS
+    assert summary_early["performance"]["comparison"]["status"] == "non_evaluable"
+
+    # C) Une seule classe observee apres maturite : performance non evaluable.
+    case = _make_case(result="stable", current_labels=np.zeros(N_ROWS, dtype=int))
+    paths = _write_case(tmp_path / "one_class", case)
+    summary_one, _ = _run_case(tmp_path / "one_class", paths)
+    assert summary_one["performance"]["reference"]["status"] == "calcule"
+    one_class = summary_one["performance"]["current"]
+    assert one_class["status"] == "non_evaluable"
+    assert one_class["status_label"] == "performance non évaluable"
+    assert one_class["reason"] == "une_seule_classe"
+    assert one_class["metrics"] is None
+    assert one_class["observed_classes"] == {"0": N_ROWS}
+    assert one_class["coverage"]["evaluated_rows"] == N_ROWS
+    assert summary_one["performance"]["comparison"]["status"] == "non_evaluable"
+
+    # D) Colonne label_known_at absente : date de disponibilite inconnue.
+    case = _make_case(result="stable", include_label_known_at=False)
+    paths = _write_case(tmp_path / "no_known_at", case)
+    summary_nodate, _ = _run_case(tmp_path / "no_known_at", paths)
+    for side in ("reference", "current"):
+        block = summary_nodate["performance"][side]
+        assert block["status"] == "non_evaluable"
+        assert block["status_label"] == "performance non évaluable"
+        assert block["reason"] == "date_connaissance_label_absente"
+        assert block["metrics"] is None
+        assert block["coverage"]["date_connaissance_label_absente"] == N_ROWS
+    assert summary_nodate["performance"]["provenance"]["metadata_fichier"].startswith("absentes_verifiees")
+
+
+def test_07_entrees_invalides_et_codes_sortie(tmp_path, capsys):
+    def expect_cli_error(
+        name: str,
+        case: dict,
+        expected_code: str,
+        *,
+        labels: bool = True,
+        as_of: str | None = DEFAULT_AS_OF,
+        source: str = SOURCE,
+        score_kind: str = SCORE_KIND,
+        extra: list[str] | None = None,
+        include_labels: bool = True,
+        message_contains: str | None = None,
+    ) -> dict:
+        base = tmp_path / name
+        paths = _write_case(base / "inputs", case, include_labels=include_labels)
+        out = base / "out"
+        argv = _cli_argv(
+            paths, out, labels=labels, as_of=as_of,
+            source=source, score_kind=score_kind, extra=extra,
+        )
+        code, payload, _stderr = _call_cli(capsys, argv)
+        assert code == 2
+        assert payload["schema_version"] == "monitoring_error_v1"
+        assert payload["status"] == "invalide"
+        assert payload["exit_code"] == 2
+        assert payload["rule_version"] == "monitoring_rules_v1"
+        error = payload["error"]
+        assert error["code"] == expected_code, error
+        assert error["message"].strip()
+        if message_contains:
+            assert message_contains in error["message"]
+        assert not (out / SUMMARY_FILENAME).exists()
+        assert not (out / ALERTS_FILENAME).exists()
+        assert not (out / HTML_FILENAME).exists()
+        return error
+
+    # Lot vide.
+    case = _make_case()
+    case["current"] = (case["current"][0].iloc[0:0].copy(), case["current"][1], case["current"][2])
+    expect_cli_error("lot_vide", case, "lot_vide", message_contains="vide")
+
+    # Colonne obligatoire absente.
+    case = _make_case()
+    case["current"] = (
+        case["current"][0].drop(columns=["transaction_count_30d"]),
+        case["current"][1], case["current"][2],
+    )
+    error = expect_cli_error("colonne_absente", case, "colonne_obligatoire_absente")
+    assert "transaction_count_30d" in error["details"]["missing_columns"]
+
+    # Colonne de variables entierement nulle : refus explicite, statut indisponible.
+    case = _make_case()
+    features = case["current"][0].copy()
+    features["paid_amount_30d"] = np.nan
+    case["current"] = (features, case["current"][1], case["current"][2])
+    error = expect_cli_error("colonne_nulle", case, "colonne_entierement_nulle")
+    assert error["details"]["measure_status"] == "indisponible"
+    assert error["details"]["reason"] == "colonne_entierement_nulle"
+
+    # Domaine contractuel : listening_days_30d doit rester dans [0, 30].
+    case = _make_case()
+    features = case["current"][0].copy()
+    features.loc[0, "listening_days_30d"] = 45.0
+    case["current"] = (features, case["current"][1], case["current"][2])
+    error = expect_cli_error("domaine", case, "valeur_hors_domaine")
+    assert error["details"]["column"] == "listening_days_30d"
+
+    # Doublons de cle dans les variables.
+    case = _make_case()
+    features = case["current"][0]
+    case["current"] = (
+        pd.concat([features, features.iloc[[0]]], ignore_index=True),
+        case["current"][1], case["current"][2],
+    )
+    expect_cli_error("doublons_features", case, "doublons_cles")
+
+    # Doublons de cle dans les labels.
+    case = _make_case()
+    labels_frame = pd.concat([case["current"][2], case["current"][2].iloc[[0]]], ignore_index=True)
+    case["current"] = (case["current"][0], case["current"][1], labels_frame)
+    error = expect_cli_error("doublons_labels", case, "doublons_cles")
+    assert error["details"]["role"] == "labels"
+
+    # Probabilite hors intervalle [0, 1].
+    case = _make_case()
+    scores = case["current"][1].copy()
+    scores.loc[0, "probability"] = 1.25
+    case["current"] = (case["current"][0], scores, case["current"][2])
+    error = expect_cli_error("probabilite_hors_domaine", case, "probabilite_hors_domaine")
+    assert error["details"]["count"] == 1
+
+    # Source incompatible avec le type de score.
+    case = _make_case()
+    error = expect_cli_error(
+        "source_score_incompatible", case, "source_incompatible",
+        source="amex", score_kind=SCORE_KIND,
+    )
+    assert error["details"]["allowed_sources"] == ["kkbox"]
+
+    # Version de variables incompatible avec la source declaree.
+    case = _make_case()
+    error = expect_cli_error(
+        "source_donnees_incompatible", case, "versions_incompatibles",
+        source="amex", score_kind="default_probability",
+    )
+    assert error["details"]["field"] == "feature_version"
+
+    # Cle client incompatible avec la source declaree.
+    case = _make_case()
+    def _to_amex_keys(frame: pd.DataFrame) -> pd.DataFrame:
+        copy = frame.copy()
+        copy["customer_key"] = [
+            f"amex:{str(key).split(':', 1)[1]}" for key in copy["customer_key"]
+        ]
+        return copy
+    case["reference"] = tuple(_to_amex_keys(frame) for frame in case["reference"])
+    case["current"] = tuple(_to_amex_keys(frame) for frame in case["current"])
+    error = expect_cli_error("cle_client_invalide", case, "cle_client_invalide")
+    assert error["details"]["source"] == SOURCE
+
+    # Scores avec cles totalement disjointes du lot : jointure refusee.
+    case = _make_case()
+    scores = case["current"][1].copy()
+    scores["customer_key"] = [f"kkbox:autre-{index:04d}" for index in range(1, N_ROWS + 1)]
+    case["current"] = (case["current"][0], scores, case["current"][2])
+    error = expect_cli_error("jointure_incompatible", case, "jointure_incompatible")
+    assert "Aucune cle" in error["message"]
+
+    # Colonne de score explicite absente.
+    case = _make_case()
+    error = expect_cli_error(
+        "score_column_absente", case, "colonne_obligatoire_absente",
+        extra=["--score-column", "colonne_inexistante"],
+    )
+    assert error["details"]["column"] == "colonne_inexistante"
+
+    # Fuite temporelle : label connu avant la prediction.
+    case = _make_case()
+    labels = case["current"][2].copy()
+    labels["label_known_at"] = labels["prediction_at"] - pd.Timedelta(1, unit="D")
+    case["current"] = (case["current"][0], case["current"][1], labels)
+    error = expect_cli_error("fuite_label", case, "fuite_temporelle")
+    assert "prediction_at" in error["details"]["relation"]
+
+    # Horizon non respecte : label connu 25 jours apres expiration (attendu 30),
+    # donc apres prediction_at + horizon mais avant expires_at + horizon.
+    case = _make_case()
+    labels = case["current"][2].copy()
+    labels["label_known_at"] = labels["expires_at"] + pd.Timedelta(25, unit="D")
+    case["current"] = (case["current"][0], case["current"][1], labels)
+    error = expect_cli_error("horizon_label", case, "horizon_incompatible")
+    assert error["details"]["relation"] == "expires_at + horizon <= label_known_at"
+
+    # Furte temporelle sur les variables : available_at > prediction_at.
+    case = _make_case()
+    features = case["current"][0].copy()
+    features["available_at"] = features["prediction_at"] + pd.Timedelta(1, unit="D")
+    case["current"] = (features, case["current"][1], case["current"][2])
+    error = expect_cli_error("fuite_features", case, "fuite_temporelle")
+    assert error["details"]["relation"] == "available_at <= prediction_at"
+
+    # Provenance des labels incompatible avec les lots.
+    case = _make_case()
+    labels = case["reference"][2].copy()
+    labels["data_origin"] = "observed"
+    case["reference"] = (case["reference"][0], case["reference"][1], labels)
+    expect_cli_error("provenance_labels", case, "provenance_incompatible")
+
+    # Fichier de variables contenant plusieurs lots sans selection explicite.
+    case = _make_case()
+    paths = _write_case(tmp_path / "melange" / "inputs", case, include_labels=False)
+    combined = pd.concat(
+        [case["reference"][0], case["current"][0]], ignore_index=True,
+    )
+    combined_path = tmp_path / "melange" / "inputs" / "combined_features.parquet"
+    combined.to_parquet(combined_path, index=False)
+    out = tmp_path / "melange" / "out"
+    with pytest.raises(MonitoringInputError) as excinfo:
+        run_monitoring(
+            reference=paths["reference_features"],
+            current=combined_path,
+            reference_scores=paths["reference_scores"],
+            current_scores=paths["current_scores"],
+            reference_batch_id=REF_BATCH,
+            current_batch_id=None,
+            source=SOURCE,
+            score_kind=SCORE_KIND,
+            labels=None,
+            as_of=None,
+            output_dir=out,
+        )
+    assert excinfo.value.code == "melange_lots"
+    assert not (out / SUMMARY_FILENAME).exists()
+
+    # Sortie interdite dans le depot Git.
+    forbidden = REPO_ROOT / "_t26_sortie_interdite_test"
+    with pytest.raises(MonitoringInputError) as excinfo:
+        validate_output_dir(forbidden)
+    assert excinfo.value.code == "sortie_dans_depot"
+    with pytest.raises(MonitoringInputError) as excinfo:
+        run_monitoring(
+            reference=tmp_path / "inconnu_ref.parquet",
+            current=tmp_path / "inconnu_cur.parquet",
+            source=SOURCE,
+            score_kind=SCORE_KIND,
+            output_dir=forbidden,
+        )
+    assert excinfo.value.code == "sortie_dans_depot"
+    assert not forbidden.exists()
+
+
+def test_07b_colonne_score_toute_nulle_et_score_absent(tmp_path):
+    # Colonne de score entierement nulle : execution reussie avec alerte, statut indisponible.
+    case = _make_case()
+    scores = case["current"][1].copy()
+    scores["probability"] = np.nan
+    case["current"] = (case["current"][0], scores, case["current"][2])
+    paths = _write_case(tmp_path / "score_nul" / "inputs", case)
+    summary, out = _run_case(tmp_path / "score_nul", paths)
+
+    assert summary["status"] == "alerte"
+    by_rule = _alerts_by_rule(summary)
+    assert "colonne_entierement_nulle" in by_rule
+    alert = by_rule["colonne_entierement_nulle"]
+    _check_alert_contract(alert)
+    assert alert["severity"] == "haute"
+    assert alert["target_role"] == "score"
+    assert alert["target_name"] == SCORE_KIND
+    assert alert["method"] == "taux_colonne_nulle"
+    assert alert["measured_value"] == 1.0
+    assert alert["threshold"] == 1.0
+    assert alert["comparison"] == "=="
+    assert alert["details"]["measure_status"] == "indisponible"
+    assert "derive_score" not in by_rule
+
+    score_drift = summary["drift"]["columns"][SCORE_KIND]
+    assert score_drift["status"] == "indisponible"
+    assert score_drift["reason"] == "colonne_entierement_nulle"
+    assert score_drift["measured_value"] is None
+    assert score_drift["drifted"] is None
+    quality_score = summary["quality"]["current"]["columns"][SCORE_KIND]
+    assert quality_score["status"] == "indisponible"
+    assert quality_score["reason"] == "colonne_entierement_nulle"
+    assert summary["distributions"]["current"][SCORE_KIND]["status"] == "indisponible"
+    assert summary["distributions"]["score_availability"]["status"] == "indisponible"
+    assert summary["distributions"]["score_availability"]["reason"] == "courant:colonne_entierement_nulle"
+    current_perf = summary["performance"]["current"]
+    assert current_perf["status"] == "non_evaluable"
+    assert current_perf["reason"] == "colonne_entierement_nulle"
+    assert current_perf["metrics"] is None
+
+    # Score totalement absent (aucun fichier de scores) : motif distinct score_absent.
+    case = _make_case()
+    paths = _write_case(tmp_path / "sans_score" / "inputs", case)
+    out = tmp_path / "sans_score" / "out"
+    summary_missing = run_monitoring(
+        reference=paths["reference_features"],
+        current=paths["current_features"],
+        reference_scores=None,
+        current_scores=None,
+        reference_batch_id=REF_BATCH,
+        current_batch_id=CUR_BATCH,
+        source=SOURCE,
+        score_kind=SCORE_KIND,
+        labels=paths["labels"],
+        as_of=DEFAULT_AS_OF,
+        model_version=MODEL_VERSION,
+        output_dir=out,
+    )
+    assert summary_missing["status"] == "alerte"
+    missing_alerts = [a for a in summary_missing["alerts"] if a["rule_id"] == "score_absent"]
+    assert len(missing_alerts) == 2
+    assert {a["period"]["batch_role"] for a in missing_alerts} == {"reference", "current"}
+    for alert in missing_alerts:
+        assert alert["severity"] == "haute"
+        assert alert["measured_value"] == 0.0
+        assert alert["details"]["reason"] == "score_absent"
+    score_drift = summary_missing["drift"]["columns"][SCORE_KIND]
+    assert score_drift["status"] == "indisponible"
+    assert score_drift["reason"] == "score_absent"
+    assert score_drift["measured_value"] is None
+    assert summary_missing["performance"]["current"]["status"] == "non_evaluable"
+    assert summary_missing["performance"]["current"]["reason"] == "score_absent"
+    assert summary_missing["performance"]["current"]["metrics"] is None
+    # Les variables restent evaluees et le rapport Evidently est produit.
+    assert summary_missing["drift"]["columns"]["transaction_count_30d"]["status"] == "calcule"
+    assert summary_missing["drift"]["columns"]["transaction_count_30d"]["measured_value"] == 0.0
+    assert (out / HTML_FILENAME).exists()
+
+
+def test_08_rejeu_stable_hors_horodatages(tmp_path):
+    case = _make_case(result="drift_all")
+    paths = _write_case(tmp_path / "inputs", case)
+    summary_a, out_a = _run_case(tmp_path, paths, out_name="run_a")
+    summary_b, out_b = _run_case(tmp_path, paths, out_name="run_b")
+
+    file_summary_a = json.loads((out_a / SUMMARY_FILENAME).read_text(encoding="utf-8"))
+    file_summary_b = json.loads((out_b / SUMMARY_FILENAME).read_text(encoding="utf-8"))
+    file_alerts_a = json.loads((out_a / ALERTS_FILENAME).read_text(encoding="utf-8"))
+    file_alerts_b = json.loads((out_b / ALERTS_FILENAME).read_text(encoding="utf-8"))
+    assert summary_a == summary_b
+    assert file_summary_a == file_summary_b
+    assert file_alerts_a == file_alerts_b
+    assert [a["alert_id"] for a in file_alerts_a["alerts"]] == [
+        a["alert_id"] for a in file_alerts_b["alerts"]
+    ]
+    assert [a["measured_value"] for a in file_alerts_a["alerts"]] == [
+        a["measured_value"] for a in file_alerts_b["alerts"]
+    ]
+    assert file_alerts_a["rule_fingerprint"] == file_alerts_b["rule_fingerprint"]
+    assert file_summary_a["rule_fingerprint"] == file_summary_b["rule_fingerprint"]
+
+    # Aucun horodatage d'execution n'est injecte dans les resumes.
+    forbidden_keys = {"generated_at", "run_at", "executed_at", "created_at", "timestamp"}
+
+    def collect_keys(value):
+        if isinstance(value, dict):
+            for key, item in value.items():
+                yield key
+                yield from collect_keys(item)
+        elif isinstance(value, list):
+            for item in value:
+                yield from collect_keys(item)
+
+    assert forbidden_keys.isdisjoint(set(collect_keys(file_summary_a)))
+    assert forbidden_keys.isdisjoint(set(collect_keys(file_alerts_a)))
+    assert (out_a / HTML_FILENAME).exists()
+    assert (out_b / HTML_FILENAME).exists()
+
+
+def test_integration_rapport_evidently_reel(tmp_path):
+    case = _make_case(result="drift_all")
+    paths = _write_case(tmp_path / "inputs", case)
+    out = tmp_path / "out"
+    base_paths = paths
+
+    # Execution reelle de la CLI (meme chemin que l'utilisateur).
+    argv = _cli_argv(base_paths, out)
+    completed = subprocess.run(
+        [sys.executable, "-m", "infra.monitoring.cli", *argv],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    assert completed.returncode == 1, completed.stderr
+    payload = json.loads(completed.stdout.strip().splitlines()[-1])
+    assert payload["status"] == "alerte"
+    assert payload["exit_code"] == 1
+    summary, alerts_payload, html = _read_outputs(out)
+
+    # Rapport HTML Evidently reel, ouvrable et non vide.
+    assert html.lstrip().startswith("<!DOCTYPE html>")
+    assert "<html" in html
+    assert "</html>" in html[-500:]
+    assert "<script" in html
+    assert len(html.encode("utf-8")) > 1_000_000
+    assert "Value Drift" in html
+    assert "Wasserstein" in html or "wasserstein" in html
+    assert "Jensen-Shannon" in html or "jensenshannon" in html
+    for name in (*FEATURE_COLUMNS, SCORE_KIND, "label"):
+        assert name in html, f"colonne absente du rapport HTML : {name}"
+    assert summary["engine"]["name"] == "evidently"
+    assert summary["engine"]["version"] == summary["drift"]["evidently_version"]
+    assert summary["engine"]["metrics_computed"] == 6
+    assert summary["drift"]["rule_version"] == "monitoring_rules_v1"
+
+    # La perturbation appliquee est retrouvee dans les mesures du resume JSON.
+    columns = summary["drift"]["columns"]
+    for name in (*FEATURE_COLUMNS, SCORE_KIND):
+        assert columns[name]["status"] == "calcule"
+        assert columns[name]["measured_value"] >= columns[name]["threshold"], name
+        assert columns[name]["drifted"] is True, name
+    assert summary["drift"]["global"]["share"] == 1.0
+    assert summary["drift"]["global"]["drifted"] is True
+    assert alerts_payload["schema_version"] == "monitoring_alerts_v1"
+    assert alerts_payload["alerts"] == summary["alerts"]
+    assert alerts_payload["counts"] == summary["alert_counts"]
+    rules = {alert["rule_id"] for alert in alerts_payload["alerts"]}
+    assert {"derive_variable", "derive_score", "derive_globale", "derive_classe_predite"} <= rules
+    for alert in alerts_payload["alerts"]:
+        _check_alert_contract(alert)
+        assert alert["rule_fingerprint"] == summary["rule_fingerprint"]
+    assert summary["alert_counts"]["haute"] >= 1
+
+    # Aucun identifiant client dans le HTML, le resume ou les alertes.
+    identifiers = (
+        list(case["reference"][0]["customer_key"].astype(str))
+        + list(case["current"][0]["customer_key"].astype(str))
+    )
+    summary_text = (out / SUMMARY_FILENAME).read_text(encoding="utf-8")
+    alerts_text = (out / ALERTS_FILENAME).read_text(encoding="utf-8")
+    for identifier in identifiers:
+        assert identifier not in html
+        assert identifier not in summary_text
+        assert identifier not in alerts_text
+    assert '"customer_key": "kkbox:' not in summary_text
+    assert '"customer_key": "kkbox:' not in alerts_text
+    assert "kkbox:t26-" not in html
+
+
+def test_contrats_sources_et_model_metrics(tmp_path, monkeypatch):
+    # 1) Les types de score T26 reprennent exactement MODEL_KINDS du backend.
+    for module_name in ("duckdb", "app", "app.core", "app.core.config", "app.gold"):
+        monkeypatch.setitem(sys.modules, module_name, types.ModuleType(module_name))
+    sys.modules["app.core.config"].get_settings = lambda: None
+    sys.modules["app.gold"].SOURCES = ("kkbox", "amex", "telco", "bank")
+    sys.modules["app.gold"].connect = lambda *args, **kwargs: None
+    sys.modules["app.gold"].utc = lambda value: value
+    spec = importlib.util.spec_from_file_location(
+        "t26_model_metrics_reference",
+        REPO_ROOT / "app" / "backend" / "app" / "model_metrics.py",
+    )
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+
+    expected: dict[str, tuple[set[str], str, str | None]] = {}
+    for _model, (sources, kinds) in module.MODEL_KINDS.items():
+        for kind, _column, unit, horizon in kinds:
+            expected[kind] = (set(sources), unit, horizon)
+    assert sorted(SCORE_KINDS) == sorted(expected)
+    for kind, (sources, unit, horizon) in expected.items():
+        contract = SCORE_KINDS[kind]
+        assert set(contract.sources) == sources, kind
+        assert contract.unit == unit, kind
+        if kind in {"revenue_clv", "margin_clv"}:
+            assert all(contract.horizons[source] is None for source in sources)
+        elif kind == "segment":
+            assert contract.horizons["telco"] is None
+            assert contract.horizons["bank"] == "30 jours"
+        else:
+            assert all(contract.horizons[source] == horizon for source in sources), kind
+    assert module.TABLE == "app_read.model_metrics"
+    for column in (
+        "customer_key", "source", "batch_id", "kind", "as_of", "value",
+        "label", "unit", "horizon", "version", "data_origin", "reason",
+    ):
+        assert column in module.SCHEMA
+
+    # 2) Contrats de variables des autres sources verifies contre le depot.
+    def literal_assignments(relative_path: str, names: set[str]) -> dict:
+        tree = ast.parse((REPO_ROOT / relative_path).read_text(encoding="utf-8"))
+        found: dict = {}
+        for node in tree.body:
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name) and target.id in names:
+                        found[target.id] = ast.literal_eval(node.value)
+        return found
+
+    amex = literal_assignments(
+        "models/default/contract.py",
+        {"CATEGORICAL_FEATURES", "FEATURES", "FEATURE_VERSION", "SOURCE"},
+    )
+    amex_contract = SOURCE_CONTRACTS["amex"]
+    assert len(amex["FEATURES"]) == 188
+    assert len(amex["CATEGORICAL_FEATURES"]) == 11
+    assert amex_contract.feature_version == amex["FEATURE_VERSION"] == "amex_default_features_v1"
+    assert amex_contract.categorical_features == tuple(amex["CATEGORICAL_FEATURES"])
+    assert amex_contract.numerical_features == ("n_statements",) + tuple(
+        name for name in amex["FEATURES"] if name not in amex["CATEGORICAL_FEATURES"]
+    )
+
+    telco = literal_assignments(
+        "models/survival/dataset.py",
+        {"NUMERIC_FEATURES", "CATEGORICAL_FEATURES", "HORIZONS_MONTHS", "FEATURE_VERSION", "SOURCE"},
+    )
+    telco_contract = SOURCE_CONTRACTS["telco"]
+    assert len(telco["NUMERIC_FEATURES"]) == 23
+    assert len(telco["CATEGORICAL_FEATURES"]) == 5
+    assert telco_contract.feature_version == telco["FEATURE_VERSION"] == "survival_features_v1"
+    assert telco_contract.numerical_features == tuple(telco["NUMERIC_FEATURES"])
+    assert telco_contract.categorical_features == tuple(telco["CATEGORICAL_FEATURES"])
+    for months in telco["HORIZONS_MONTHS"]:
+        kind = f"survival_{months}m"
+        assert resolve_score(kind, "telco").horizon == f"{months} mois"
+
+    kkbox_doc = (REPO_ROOT / "docs" / "contracts" / "kkbox-feast-v1.md").read_text(encoding="utf-8")
+    kkbox_contract = SOURCE_CONTRACTS["kkbox"]
+    assert kkbox_contract.numerical_features == FEATURE_COLUMNS
+    assert kkbox_contract.categorical_features == ()
+    for name in FEATURE_COLUMNS:
+        assert f"| `{name}` |" in kkbox_doc
+    assert kkbox_contract.feature_version == "kkbox_behavior_v1"
+
+    bank_doc = (REPO_ROOT / "docs" / "contracts" / "segmentation-v1.md").read_text(encoding="utf-8")
+    bank_contract = SOURCE_CONTRACTS["bank"]
+    assert bank_contract.numerical_features == (
+        "recency_days", "operations_30d", "active_days_30d", "categories_30d", "history_days",
+    )
+    assert bank_contract.feature_version == "bank_activity_v1"
+    for name in bank_contract.numerical_features:
+        assert f"`{name}`" in bank_doc
+    for segment in BANK_SEGMENTS:
+        assert f"`{segment}`" in bank_doc
+
+    # 3) Toutes les sources et tous les types restent contractualises.
+    assert set(SOURCE_CONTRACTS) == {"kkbox", "amex", "telco", "bank"}
+    assert resolve_score("default_probability", "amex").horizon == "120 jours"
+    assert resolve_score("churn_probability", "kkbox").horizon_days == 30
+    with pytest.raises(MonitoringInputError) as excinfo:
+        resolve_score("churn_probability", "amex")
+    assert excinfo.value.code == "source_incompatible"
+
+
+def test_metriques_adaptees_binaire_regression_multiclasse():
+    observed = np.array([0, 0, 1, 1, 1, 0], dtype=int)
+    probabilities = np.array([0.1, 0.4, 0.8, 0.6, 0.3, 0.9], dtype=float)
+    binary = _binary_metrics(observed, probabilities, 0.5)
+    assert binary["n"] == 6
+    assert binary["positives"] == 3
+    assert binary["negatives"] == 3
+    assert binary["confusion_matrix"] == {"tn": 2, "fp": 1, "fn": 1, "tp": 2}
+    assert binary["accuracy"] == round(4 / 6, 6)
+    assert binary["precision"] == round(2 / 3, 6)
+    assert binary["recall"] == round(2 / 3, 6)
+    assert binary["f1"] == round(2 / 3, 6)
+    assert binary["brier_score"] == round(float(np.mean((probabilities - observed) ** 2)), 6)
+    from sklearn.metrics import roc_auc_score
+
+    assert binary["roc_auc"] == round(float(roc_auc_score(observed, probabilities)), 6)
+
+    regression = _regression_metrics(
+        np.array([1.0, 2.0, 3.0]), np.array([1.0, 2.0, 4.0])
+    )
+    assert regression["n"] == 3
+    assert regression["mae"] == round(1 / 3, 6)
+    assert regression["rmse"] == round(math.sqrt(1 / 3), 6)
+    assert regression["r2"] == 0.5
+
+    multiclass = _multiclass_metrics(
+        ["a", "b", "a", "c"], ["a", "a", "b", "c"]
+    )
+    assert multiclass["n"] == 4
+    assert multiclass["accuracy"] == 0.5
+    assert multiclass["classes_observed"] == ["a", "b", "c"]
+    assert multiclass["per_class"]["a"]["support"] == 2
+    assert multiclass["macro_f1"] is not None
+
+
+def test_alert_id_stable_et_conforme_t24():
+    first = alert_id("derive_score", "kkbox", "monitoring_metrique", "lot:churn_probability")
+    second = alert_id("derive_score", "kkbox", "monitoring_metrique", "lot:churn_probability")
+    other = alert_id("derive_score", "kkbox", "monitoring_metrique", "autre:churn_probability")
+    assert first == second
+    assert first != other
+    assert re.fullmatch(r"[0-9a-f]{64}", first)
