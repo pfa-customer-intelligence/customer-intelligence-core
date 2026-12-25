@@ -43,6 +43,9 @@ class LabelsFile:
     data_origin_declare: str | None
     label_version: str | None
     row_count: int
+    expires_at_rule_applied: bool = False
+    expires_at_provided_rows: int = 0
+    expires_at_deduced_rows: int = 0
 
 
 def _round_metric(value: Any, digits: int = 6) -> float | None:
@@ -174,6 +177,38 @@ def load_labels(
             details={"role": "labels", "column": "prediction_at"},
         )
 
+    # Contrat KKBox churn_probability : prediction_at est la veille de
+    # l'expiration ciblee ; expires_at = prediction_at + 1 jour et le label
+    # n'est exploitable qu'a expires_at + horizon (J+31). Les autres sources
+    # et scores conservent leur regle generique inchangee.
+    kkbox_expiry_rule = source == "kkbox" and score.kind == "churn_probability"
+    expires_at_present = "expires_at" in frame.columns
+    expires_at_provided = 0
+    expires_at_deduced = 0
+    effective_expires: pd.Series | None = None
+    if kkbox_expiry_rule:
+        if expires_at_present:
+            parsed_expires = parse_utc_series(frame["expires_at"], role="labels", column="expires_at")
+        else:
+            parsed_expires = pd.Series(
+                [pd.NaT] * len(frame), index=frame.index, dtype="datetime64[ns, UTC]"
+            )
+        expected_expires = prediction_at + pd.to_timedelta(1, unit="D")
+        provided_mask = parsed_expires.notna()
+        contradictions = provided_mask & (parsed_expires != expected_expires)
+        if bool(contradictions.any()):
+            raise MonitoringInputError(
+                "expires_at_incoherente",
+                "Expiration incoherente dans le fichier de labels KKBox : expires_at doit valoir "
+                "prediction_at + 1 jour (veille de l'expiration ciblee).",
+                details={"role": "labels", "violations": int(contradictions.sum()),
+                         "relation": "expires_at == prediction_at + 1 jour",
+                         "column": "expires_at"},
+            )
+        expires_at_provided = int(provided_mask.sum())
+        expires_at_deduced = int((~provided_mask).sum())
+        effective_expires = parsed_expires.where(provided_mask, expected_expires)
+
     label_known_at_present = "label_known_at" in frame.columns
     if label_known_at_present:
         label_known_at = parse_utc_series(frame["label_known_at"], role="labels", column="label_known_at")
@@ -187,7 +222,22 @@ def load_labels(
                     details={"role": "labels", "violations": int(before.sum()),
                              "relation": "prediction_at <= label_known_at"},
                 )
-            if horizon_days > 0:
+            if kkbox_expiry_rule:
+                if horizon_days > 0:
+                    full_horizon = effective_expires + pd.to_timedelta(horizon_days, unit="D")
+                    too_early = known_mask & (label_known_at < full_horizon)
+                    if bool(too_early.any()):
+                        raise MonitoringInputError(
+                            "horizon_incompatible",
+                            "Label connu avant la fin de l'horizon contractuel apres expiration "
+                            f"({horizon_days} jours, soit J+{horizon_days + 1} apres prediction_at).",
+                            details={"role": "labels", "violations": int(too_early.sum()),
+                                     "horizon_days": horizon_days,
+                                     "relation": "expires_at + horizon <= label_known_at",
+                                     "expires_at_regle": "prediction_at + 1 jour",
+                                     "expires_at_deduites": expires_at_deduced},
+                        )
+            elif horizon_days > 0:
                 horizon_min = prediction_at + pd.to_timedelta(horizon_days, unit="D")
                 too_early = known_mask & (label_known_at < horizon_min)
                 if bool(too_early.any()):
@@ -199,7 +249,7 @@ def load_labels(
                                  "horizon_days": horizon_days,
                                  "relation": "prediction_at + horizon <= label_known_at"},
                     )
-        if "expires_at" in frame.columns:
+        if not kkbox_expiry_rule and expires_at_present:
             expires_at = parse_utc_series(frame["expires_at"], role="labels", column="expires_at")
             exp_mask = expires_at.notna()
             if exp_mask.any():
@@ -248,6 +298,8 @@ def load_labels(
     canonical["prediction_at"] = prediction_at
     canonical["label_known_at"] = label_known_at
     canonical["observed_value"] = observed
+    if kkbox_expiry_rule:
+        canonical["expires_at"] = effective_expires
     canonical = canonical.reset_index(drop=True)
     dupes = canonical.duplicated(subset=["customer_key", "prediction_at"], keep=False)
     if bool(dupes.any()):
@@ -265,6 +317,9 @@ def load_labels(
         data_origin_declare=data_origin_declare,
         label_version=label_version,
         row_count=len(canonical),
+        expires_at_rule_applied=kkbox_expiry_rule,
+        expires_at_provided_rows=expires_at_provided,
+        expires_at_deduced_rows=expires_at_deduced,
     )
 
 
@@ -568,6 +623,35 @@ def _evaluate_batch(
     )
 
 
+def _check_expires_coherence(batch: Batch, labels: LabelsFile) -> None:
+    """Verifie que l'expiration des labels concorde avec scores/variables (KKBox)."""
+    if not labels.expires_at_rule_applied:
+        return
+    if "expires_at" not in batch.frame.columns or "expires_at" not in labels.frame.columns:
+        return
+    batch_expires = batch.frame[["customer_key", "prediction_at", "expires_at"]]
+    label_expires = labels.frame[["customer_key", "prediction_at", "expires_at"]]
+    merged = batch_expires.merge(
+        label_expires,
+        on=["customer_key", "prediction_at"],
+        how="inner",
+        suffixes=("_lot", "_labels"),
+        validate="one_to_one",
+    )
+    if merged.empty:
+        return
+    both = merged["expires_at_lot"].notna() & merged["expires_at_labels"].notna()
+    contradictions = both & (merged["expires_at_lot"] != merged["expires_at_labels"])
+    if bool(contradictions.any()):
+        raise MonitoringInputError(
+            "expires_at_incoherente",
+            "Expiration des labels incoherente avec les scores/variables du lot "
+            f"{batch.role} pour la meme observation.",
+            details={"role": batch.role, "violations": int(contradictions.sum()),
+                     "relation": "expires_at labels == expires_at scores/variables"},
+        )
+
+
 def evaluate_performance(
     reference: Batch,
     current: Batch,
@@ -634,6 +718,8 @@ def evaluate_performance(
         score=score,
         horizon_days=reference.score_horizon_days,
     )
+    _check_expires_coherence(reference, labels)
+    _check_expires_coherence(current, labels)
     if labels.data_origin_declare is not None and labels.data_origin_declare != reference.data_origin:
         raise MonitoringInputError(
             "provenance_incompatible",
@@ -678,6 +764,24 @@ def evaluate_performance(
             or labels.label_version is not None
         ) else "absentes_verifiees_par_jointure_et_dates",
     }
+    if labels.expires_at_rule_applied:
+        base["provenance"]["verifications"].extend([
+            "expires_at_prediction_plus_un_jour",
+            "coherence_expires_at_scores_variables",
+        ])
+        base["provenance"]["expires_at"] = {
+            "regle": (
+                "expires_at = prediction_at + 1 jour "
+                "(veille de l'expiration ciblee, contrat kkbox-churn-v1)"
+            ),
+            "fournies": int(labels.expires_at_provided_rows),
+            "deduites": int(labels.expires_at_deduced_rows),
+            "horizon_jours": int(reference.score_horizon_days),
+            "date_connaissance_minimale": (
+                f"expires_at + {int(reference.score_horizon_days)} jours "
+                f"(J+{int(reference.score_horizon_days) + 1} apres prediction_at)"
+            ),
+        }
     union_keys = set(
         zip(reference.frame["customer_key"].astype(str), reference.frame["prediction_at"])
     ) | set(

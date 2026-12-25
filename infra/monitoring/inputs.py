@@ -878,6 +878,14 @@ def _prepare_scores_model_metrics(
     )
     normalized["predicted_label"] = predicted
     normalized["score_reason"] = selected["reason"] if "reason" in selected.columns else None
+    if "expires_at" in selected.columns:
+        normalized["expires_at"] = parse_utc_series(
+            selected["expires_at"], role=f"scores {role}", column="expires_at"
+        )
+    else:
+        normalized["expires_at"] = pd.Series(
+            [pd.NaT] * len(selected), index=selected.index, dtype="datetime64[ns, UTC]"
+        )
     normalized = normalized.reset_index(drop=True)
     dupes = normalized.duplicated(subset=list(KEY_COLUMNS), keep=False)
     if bool(dupes.any()):
@@ -1036,6 +1044,14 @@ def _prepare_scores_tuples(
     else:
         normalized["predicted_label"] = None
     normalized["score_reason"] = selected[reason_column] if reason_column else None
+    if "expires_at" in selected.columns:
+        normalized["expires_at"] = parse_utc_series(
+            selected["expires_at"], role=f"scores {role}", column="expires_at"
+        )
+    else:
+        normalized["expires_at"] = pd.Series(
+            [pd.NaT] * len(selected), index=selected.index, dtype="datetime64[ns, UTC]"
+        )
     normalized = normalized.reset_index(drop=True)
     dupes = normalized.duplicated(subset=list(KEY_COLUMNS), keep=False)
     if bool(dupes.any()):
@@ -1135,6 +1151,7 @@ def _merge_scores(
     scores: pd.DataFrame,
     *,
     role: str,
+    include_expires: bool = False,
 ) -> tuple[pd.DataFrame, int, int]:
     scores = scores.copy()
     scores["prediction_at"] = parse_utc_series(scores["prediction_at"], role=f"scores {role}", column="prediction_at")
@@ -1149,6 +1166,14 @@ def _merge_scores(
             details={"role": f"scores {role}", "rows": int(dupes.sum())},
         )
     payload_columns = ["score_value", "predicted_label", "score_reason"]
+    if include_expires:
+        if "expires_at" in scores.columns:
+            scores = scores.rename(columns={"expires_at": "_score_expires_at"})
+        else:
+            scores["_score_expires_at"] = pd.Series(
+                [pd.NaT] * len(scores), index=scores.index, dtype="datetime64[ns, UTC]"
+            )
+        payload_columns.append("_score_expires_at")
     base = features.drop(columns=[col for col in payload_columns if col in features.columns])
     merged = base.merge(
         scores[[*KEY_COLUMNS, *payload_columns]],
@@ -1178,6 +1203,7 @@ def load_batch(
 ) -> Batch:
     """Charge, selectionne, valide et joint un lot de reference ou courant."""
     score = resolve_score(score_kind, source)
+    kkbox_expiry_rule = source == "kkbox" and score.kind == "churn_probability"
     contract = source_contract(source)
     features_raw_all = read_table(path, role)
     if features_raw_all.empty:
@@ -1331,6 +1357,19 @@ def load_batch(
     _check_temporal_integrity(features_raw, role=role)
 
     canonical = _normalize_feature_frame(features_raw, role=role, source=source, contract=contract)
+    if kkbox_expiry_rule:
+        # Expiration portee par les variables (optionnelle) : conservee pour le
+        # controle de coherence avec les scores et les labels KKBox.
+        if "expires_at" in features_raw.columns:
+            parsed_feature_expires = parse_utc_series(
+                features_raw["expires_at"], role=role, column="expires_at"
+            )
+            parsed_feature_expires.index = canonical.index
+            canonical["expires_at"] = parsed_feature_expires
+        else:
+            canonical["expires_at"] = pd.Series(
+                [pd.NaT] * len(canonical), index=canonical.index, dtype="datetime64[ns, UTC]"
+            )
 
     canonical["predicted_label"], predicted_label_present = _predicted_from_features(features_raw, canonical.index)
     canonical["score_reason"] = pd.Series([None] * len(canonical), index=canonical.index, dtype="object")
@@ -1350,7 +1389,9 @@ def load_batch(
             score_missing_reason = prepared.missing_reason or "score_absent"
         else:
             score_frame = prepared.frame
-            merged, matched, unmatched = _merge_scores(canonical, score_frame, role=role)
+            merged, matched, unmatched = _merge_scores(
+                canonical, score_frame, role=role, include_expires=kkbox_expiry_rule
+            )
             score_rows_matched = matched
             resolved_score_column = scores_meta.get("score_column")
             dropped_scores = unmatched
@@ -1366,6 +1407,21 @@ def load_batch(
                         "matched_rows": 0,
                     },
                 )
+            if kkbox_expiry_rule:
+                feature_expires = merged["expires_at"]
+                score_expires = merged["_score_expires_at"]
+                both_expires = feature_expires.notna() & score_expires.notna()
+                contradictions = both_expires & (feature_expires != score_expires)
+                if bool(contradictions.any()):
+                    raise MonitoringInputError(
+                        "expires_at_incoherente",
+                        "Expiration incoherente entre variables et scores KKBox pour la meme observation.",
+                        details={"role": role, "violations": int(contradictions.sum()),
+                                 "relation": "expires_at variables == expires_at scores"},
+                    )
+                combined_expires = score_expires.where(score_expires.notna(), feature_expires)
+                combined_expires.index = canonical.index
+                canonical["expires_at"] = combined_expires
             if unmatched:
                 feature_keys_index = pd.MultiIndex.from_arrays(
                     [

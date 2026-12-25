@@ -25,7 +25,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from infra.monitoring import cli
+from infra.monitoring import cli, report as report_module
 from infra.monitoring.alerts import alert_id
 from infra.monitoring.config import RULES, RULES_FINGERPRINT, rule_fingerprint
 from infra.monitoring.contracts import (
@@ -158,8 +158,8 @@ def _batch_frames(
         paid[np.asarray(missing_mask, dtype=bool)] = np.nan
 
     keys = [f"{SOURCE}:{key_prefix}-{index:04d}" for index in range(1, n + 1)]
-    default_expires = prediction_at + pd.Timedelta(10, unit="D")
-    default_known = prediction_at + pd.Timedelta(40, unit="D")
+    default_expires = prediction_at + pd.Timedelta(1, unit="D")
+    default_known = prediction_at + pd.Timedelta(31, unit="D")
     expires_values = [default_expires] * n if expires_at is None else list(expires_at)
     known_values = [default_known] * n if label_known_at is None else list(label_known_at)
 
@@ -198,7 +198,7 @@ def _batch_frames(
         "decision_version": [DECISION_VERSION] * n,
         "expires_at": expires_values,
         "horizon_days_after_expiration": [30] * n,
-        "effective_horizon_days": [10.0] * n,
+        "effective_horizon_days": [1.0] * n,
         "eligibility_reason": [None] * n,
     })
     labels_frame = pd.DataFrame({
@@ -877,7 +877,7 @@ def test_06_labels_differes_maturite_et_une_seule_classe(tmp_path):
     as_of_ts = pd.Timestamp(as_of_partial)
     mature_count = 90
     known_dates = (
-        [CUR_PRED + pd.Timedelta(40, unit="D")] * mature_count
+        [CUR_PRED + pd.Timedelta(31, unit="D")] * mature_count
         + [as_of_ts + pd.Timedelta(5, unit="D")] * (N_ROWS - mature_count)
     )
     case = _make_case(result="stable", current_label_known_at=known_dates)
@@ -979,13 +979,22 @@ def test_06_labels_differes_maturite_et_une_seule_classe(tmp_path):
     paths = _write_case(tmp_path / "no_as_of", case)
     summary_default, _ = _run_case(tmp_path / "no_as_of", paths, as_of=None)
     assert summary_default["performance"]["as_of"] == "2026-02-20T00:00:00Z"
-    for side in ("reference", "current"):
-        block = summary_default["performance"][side]
-        assert block["as_of"] == "2026-02-20T00:00:00Z"
-        assert block["status"] == "non_evaluable"
-        assert block["reason"] == "horizon_non_atteint"
-        assert block["coverage"]["horizon_non_atteint"] == N_ROWS
-        assert block["coverage"]["matured_rows"] == 0
+    # Reference : label connu exactement a J+31 (2026-02-20) -> mature a as_of.
+    ref_default = summary_default["performance"]["reference"]
+    assert ref_default["as_of"] == "2026-02-20T00:00:00Z"
+    assert ref_default["status"] == "calcule"
+    assert ref_default["reason"] is None
+    assert ref_default["metrics"]["n"] == N_ROWS
+    assert ref_default["coverage"]["matured_rows"] == N_ROWS
+    assert ref_default["coverage"]["evaluated_rows"] == N_ROWS
+    # Courant : label connu a J+31 (2026-03-23) > as_of -> exclu.
+    cur_default = summary_default["performance"]["current"]
+    assert cur_default["as_of"] == "2026-02-20T00:00:00Z"
+    assert cur_default["status"] == "non_evaluable"
+    assert cur_default["reason"] == "horizon_non_atteint"
+    assert cur_default["coverage"]["horizon_non_atteint"] == N_ROWS
+    assert cur_default["coverage"]["matured_rows"] == 0
+    assert cur_default["metrics"] is None
     assert summary_default["performance"]["comparison"]["status"] == "non_evaluable"
     assert summary_default["performance"]["degradation"]["status"] == "non_evaluable"
     assert summary_default["performance"]["degradation"]["reason"] == "metriques_matures_insuffisantes"
@@ -3208,3 +3217,711 @@ def test_18_identifiants_complets_depot_tiers_et_regles_personnalisees(tmp_path)
         assert alert["alert_id"] == alert_id(
             alert["rule_id"], alert["source"], alert["resource_type"], alert["resource_id"]
         )
+
+
+# ---------------------------------------------------------------------------
+# Regression T26 : maturite KKBox J+31 et publication protegee.
+# ---------------------------------------------------------------------------
+
+
+def _null_utc_series(index: pd.Index) -> pd.Series:
+    return pd.Series([pd.NaT] * len(index), index=index, dtype="datetime64[ns, UTC]")
+
+
+def _apply_labels_variant(
+    case: dict,
+    variant: str,
+    *,
+    known_offset_days: int | None = None,
+) -> dict:
+    for side, prediction in (("reference", REF_PRED), ("current", CUR_PRED)):
+        features, scores, labels = case[side]
+        labels = labels.copy()
+        if known_offset_days is not None:
+            known = prediction + pd.Timedelta(known_offset_days, unit="D")
+            labels["label_known_at"] = pd.Series(
+                [known] * len(labels), index=labels.index, dtype="datetime64[ns, UTC]"
+            )
+        if variant == "sans_colonne_expires_at":
+            labels = labels.drop(columns=["expires_at"])
+        elif variant == "expires_at_nulle":
+            labels["expires_at"] = _null_utc_series(labels.index)
+        elif variant != "avec_expires_at":
+            raise ValueError(f"Variante inconnue : {variant}")
+        case[side] = (features, scores, labels)
+    return case
+
+
+def _expect_case_error(
+    tmp_path: Path,
+    name: str,
+    case: dict,
+    expected_code: str,
+    *,
+    as_of: str | None = DEFAULT_AS_OF,
+) -> MonitoringInputError:
+    paths = _write_case(tmp_path / name / "inputs", case)
+    with pytest.raises(MonitoringInputError) as excinfo:
+        _run_case(tmp_path / name, paths, as_of=as_of)
+    assert excinfo.value.code == expected_code
+    out = tmp_path / name / "out"
+    for filename in (HTML_FILENAME, SUMMARY_FILENAME, ALERTS_FILENAME):
+        assert not (out / filename).exists()
+    return excinfo.value
+
+
+def test_19_kkbox_horizon_j30_refuse_avec_et_sans_expires_at(tmp_path):
+    # (1) Label connu a J+30 (prediction_at + 30 jours, soit 1 jour avant J+31)
+    # -> refus horizon_incompatible, avec expires_at fournie, sans colonne
+    # expires_at ou avec expires_at nulle (deduite a prediction_at + 1 jour).
+    for variant in ("avec_expires_at", "sans_colonne_expires_at", "expires_at_nulle"):
+        case = _make_case()
+        _apply_labels_variant(case, variant, known_offset_days=30)
+        paths = _write_case(tmp_path / variant / "inputs", case)
+        with pytest.raises(MonitoringInputError) as excinfo:
+            _run_case(tmp_path / variant, paths)
+        assert excinfo.value.code == "horizon_incompatible", variant
+        assert excinfo.value.details["relation"] == "expires_at + horizon <= label_known_at"
+        assert excinfo.value.details["horizon_days"] == 30
+        assert excinfo.value.details["violations"] == 2 * N_ROWS
+        for filename in (HTML_FILENAME, SUMMARY_FILENAME, ALERTS_FILENAME):
+            assert not (tmp_path / variant / "out" / filename).exists()
+
+
+def test_20_kkbox_horizon_j31_admissible_avec_et_sans_expires_at(tmp_path):
+    # (2) Label connu exactement a J+31 (expires_at + 30 jours) : admissible
+    # des que as_of atteint J+31, avec deduction documentee si expires_at
+    # absente ou nulle.
+    components = _components()
+    aligned_labels = components["observed"][components["permutation"]]
+    aligned_probabilities = components["probability"][components["permutation"]]
+    as_of = "2026-03-23T00:00:00Z"  # J+31 du lot courant
+    expected_metrics = _expected_binary_metrics(aligned_labels, aligned_probabilities, THRESHOLD)
+    for variant in ("avec_expires_at", "sans_colonne_expires_at", "expires_at_nulle", "partielle"):
+        case = _make_case()
+        if variant == "partielle":
+            for side in ("reference", "current"):
+                features, scores, labels = case[side]
+                labels = labels.copy()
+                labels.loc[labels.index[:80], "expires_at"] = pd.NaT
+                case[side] = (features, scores, labels)
+            _apply_labels_variant(case, "avec_expires_at", known_offset_days=31)
+        else:
+            _apply_labels_variant(case, variant, known_offset_days=31)
+        paths = _write_case(tmp_path / variant / "inputs", case)
+        summary, out = _run_case(tmp_path / variant, paths, as_of=as_of)
+        assert summary["performance"]["as_of"] == as_of
+        for side in ("reference", "current"):
+            block = summary["performance"][side]
+            assert block["status"] == "calcule", (variant, side)
+            assert block["reason"] is None
+            assert block["metrics"]["n"] == N_ROWS
+            assert block["coverage"]["labeled_rows_matched"] == N_ROWS
+            assert block["coverage"]["matured_rows"] == N_ROWS
+            assert block["coverage"]["horizon_non_atteint"] == 0
+            assert block["coverage"]["evaluated_rows"] == N_ROWS
+            for key, expected in expected_metrics.items():
+                assert block["metrics"][key] == expected, (variant, side, key)
+        expires_prov = summary["performance"]["provenance"]["expires_at"]
+        expected_deduced = {
+            "avec_expires_at": 0,
+            "sans_colonne_expires_at": 2 * N_ROWS,
+            "expires_at_nulle": 2 * N_ROWS,
+            "partielle": 2 * 80,
+        }[variant]
+        assert expires_prov["deduites"] == expected_deduced, variant
+        assert expires_prov["fournies"] == 2 * N_ROWS - expected_deduced, variant
+        assert expires_prov["horizon_jours"] == 30
+        assert "prediction_at + 1 jour" in expires_prov["regle"]
+        assert summary["status"] == "sans_alerte"
+        for filename in (HTML_FILENAME, SUMMARY_FILENAME, ALERTS_FILENAME):
+            assert (out / filename).is_file()
+
+
+def test_21_kkbox_as_of_avant_puis_a_la_date_de_disponibilite(tmp_path):
+    # (3) --as-of juste avant puis exactement a la date de disponibilite
+    # (J+31) : exclusion puis inclusion, y compris avec expires_at deduite.
+    case = _make_case()
+    _apply_labels_variant(case, "sans_colonne_expires_at", known_offset_days=31)
+    paths = _write_case(tmp_path / "inputs", case)
+
+    before, _ = _run_case(tmp_path / "avant", paths, as_of="2026-03-22T23:59:59Z")
+    ref_before = before["performance"]["reference"]
+    cur_before = before["performance"]["current"]
+    assert ref_before["status"] == "calcule"
+    assert cur_before["status"] == "non_evaluable"
+    assert cur_before["status_label"] == "performance non évaluable"
+    assert cur_before["reason"] == "horizon_non_atteint"
+    assert cur_before["metrics"] is None
+    assert cur_before["coverage"]["horizon_non_atteint"] == N_ROWS
+    assert cur_before["coverage"]["matured_rows"] == 0
+    assert cur_before["coverage"]["evaluated_rows"] == 0
+    assert "degradation_performance" not in _alerts_by_rule(before)
+    assert before["performance"]["provenance"]["expires_at"]["deduites"] == 2 * N_ROWS
+
+    at, _ = _run_case(tmp_path / "exact", paths, as_of="2026-03-23T00:00:00Z")
+    cur_at = at["performance"]["current"]
+    assert cur_at["status"] == "calcule"
+    assert cur_at["reason"] is None
+    assert cur_at["metrics"]["n"] == N_ROWS
+    assert cur_at["coverage"]["horizon_non_atteint"] == 0
+    assert cur_at["coverage"]["matured_rows"] == N_ROWS
+    assert cur_at["coverage"]["evaluated_rows"] == N_ROWS
+
+
+def test_22_kkbox_label_connu_j35_respecte(tmp_path):
+    # (4) Date de disponibilite reelle > J+31 (J+35) : exclusion a J+31 et
+    # jusqu'a la veille de J+35, inclusion seulement a partir de J+35.
+    for variant in ("avec_expires_at", "sans_colonne_expires_at"):
+        case = _make_case()
+        _apply_labels_variant(case, variant, known_offset_days=35)
+        paths = _write_case(tmp_path / variant / "inputs", case)
+        for as_of in ("2026-03-23T00:00:00Z", "2026-03-26T23:59:59Z"):
+            summary, _ = _run_case(tmp_path / variant / f"avant-{as_of[:10]}", paths, as_of=as_of)
+            current = summary["performance"]["current"]
+            assert current["status"] == "non_evaluable", (variant, as_of)
+            assert current["reason"] == "horizon_non_atteint"
+            assert current["metrics"] is None
+            assert current["coverage"]["horizon_non_atteint"] == N_ROWS
+            assert current["coverage"]["matured_rows"] == 0
+        summary_late, _ = _run_case(
+            tmp_path / variant / "j35", paths, as_of="2026-03-27T00:00:00Z"
+        )
+        current_late = summary_late["performance"]["current"]
+        assert current_late["status"] == "calcule"
+        assert current_late["metrics"]["n"] == N_ROWS
+        assert current_late["coverage"]["matured_rows"] == N_ROWS
+        assert current_late["coverage"]["horizon_non_atteint"] == 0
+        assert summary_late["performance"]["reference"]["status"] == "calcule"
+
+
+def test_23_kkbox_expires_at_partiellement_nulle_et_incoherente(tmp_path):
+    # (5) expires_at partiellement nulle : deduction ligne a ligne correcte ;
+    # toute contradiction (prediction_at, scores/variables) est refusee.
+    # A) Moitie des labels sans expires_at : deduction comptee, evaluation OK.
+    case = _make_case()
+    for side in ("reference", "current"):
+        features, scores, labels = case[side]
+        labels = labels.copy()
+        labels.loc[labels.index[:80], "expires_at"] = pd.NaT
+        labels.loc[labels.index[80:], "expires_at"] = (
+            (REF_PRED if side == "reference" else CUR_PRED) + pd.Timedelta(1, unit="D")
+        )
+        case[side] = (features, scores, labels)
+    paths = _write_case(tmp_path / "partielle" / "inputs", case)
+    summary, _ = _run_case(tmp_path / "partielle", paths)
+    prov = summary["performance"]["provenance"]["expires_at"]
+    assert prov["deduites"] == 2 * 80
+    assert prov["fournies"] == 2 * 80
+    for side in ("reference", "current"):
+        assert summary["performance"][side]["status"] == "calcule"
+        assert summary["performance"][side]["metrics"]["n"] == N_ROWS
+
+    # B) Label avec expires_at fournie incoherente avec prediction_at (+2 j) :
+    # ancien code accepte si label_known_at est assez tardif -> refus explicite.
+    case = _make_case()
+    for side, prediction in (("reference", REF_PRED), ("current", CUR_PRED)):
+        features, scores, labels = case[side]
+        labels = labels.copy()
+        labels["expires_at"] = prediction + pd.Timedelta(2, unit="D")
+        labels["label_known_at"] = prediction + pd.Timedelta(32, unit="D")
+        case[side] = (features, scores, labels)
+    error = _expect_case_error(tmp_path, "label_incoherent", case, "expires_at_incoherente")
+    assert error.details["relation"] == "expires_at == prediction_at + 1 jour"
+    assert error.details["role"] == "labels"
+    assert error.details["violations"] == 2 * N_ROWS
+
+    # B') Un seul label avec expires_at incoherente (+10 j) : refus.
+    case = _make_case()
+    features, scores, labels = case["current"]
+    labels = labels.copy()
+    labels.loc[labels.index[0], "expires_at"] = CUR_PRED + pd.Timedelta(10, unit="D")
+    labels.loc[labels.index[0], "label_known_at"] = CUR_PRED + pd.Timedelta(40, unit="D")
+    case["current"] = (features, scores, labels)
+    error = _expect_case_error(tmp_path, "label_incoherent_un", case, "expires_at_incoherente")
+    assert error.details["violations"] == 1
+
+    # C) Label coherent (+1 j) mais score portant une autre expiration (+10 j)
+    # pour la meme observation : contradiction detectee.
+    case = _make_case()
+    features, scores, labels = case["current"]
+    scores = scores.copy()
+    scores.loc[scores.index[0], "expires_at"] = CUR_PRED + pd.Timedelta(10, unit="D")
+    case["current"] = (features, scores, labels)
+    error = _expect_case_error(tmp_path, "score_incoherent", case, "expires_at_incoherente")
+    assert error.details["relation"] == "expires_at labels == expires_at scores/variables"
+    assert error.details["role"] == "current"
+    assert error.details["violations"] == 1
+
+    # D) Labels sans expires_at (deduite +1 j) mais score +10 j : contradiction.
+    case = _make_case()
+    features, scores, labels = case["current"]
+    labels = labels.drop(columns=["expires_at"])
+    scores = scores.copy()
+    scores.loc[scores.index[0], "expires_at"] = CUR_PRED + pd.Timedelta(10, unit="D")
+    case["current"] = (features, scores, labels)
+    error = _expect_case_error(tmp_path, "deduite_vs_score", case, "expires_at_incoherente")
+    assert error.details["relation"] == "expires_at labels == expires_at scores/variables"
+
+    # E) Variables et scores portant des expirations contradictoires pour la
+    # meme observation : refus des le chargement du lot.
+    case = _make_case()
+    features, scores, labels = case["current"]
+    features = features.copy()
+    scores = scores.copy()
+    features["expires_at"] = [CUR_PRED + pd.Timedelta(1, unit="D")] * N_ROWS
+    features.loc[features.index[0], "expires_at"] = CUR_PRED + pd.Timedelta(2, unit="D")
+    scores["expires_at"] = [CUR_PRED + pd.Timedelta(1, unit="D")] * N_ROWS
+    case["current"] = (features, scores, labels)
+    error = _expect_case_error(tmp_path, "variables_vs_scores", case, "expires_at_incoherente")
+    assert error.details["relation"] == "expires_at variables == expires_at scores"
+    assert error.details["violations"] == 1
+
+
+def test_24_kkbox_classe_predite_sans_verite_terrain_non_evaluable(tmp_path):
+    # (6) La classe predite (colonne label / risk_class) n'est jamais une
+    # verite terrain : sans fichier --labels separe, performance non evaluable.
+    case = _make_case(result="drift_all")
+    paths = _write_case(tmp_path / "inputs", case, include_labels=False)
+    ref_features, ref_scores, _ = case["reference"]
+    cur_features, cur_scores, _ = case["current"]
+    for side, scores in (("reference", ref_scores), ("current", cur_scores)):
+        features = case[side][0].copy()
+        features["label"] = scores["risk_class"].astype(str).values
+        case[side] = (features, scores, case[side][2])
+    ref_export = _export_model_metrics(ref_scores)
+    cur_export = _export_model_metrics(cur_scores)
+    ref_export_path = tmp_path / "inputs" / "reference_model_metrics.parquet"
+    cur_export_path = tmp_path / "inputs" / "current_model_metrics.parquet"
+    ref_export.to_parquet(ref_export_path, index=False)
+    cur_export.to_parquet(cur_export_path, index=False)
+
+    out = tmp_path / "out"
+    summary = run_monitoring(
+        reference=paths["reference_features"],
+        current=paths["current_features"],
+        reference_scores=ref_export_path,
+        current_scores=cur_export_path,
+        reference_batch_id=REF_BATCH,
+        current_batch_id=CUR_BATCH,
+        source=SOURCE,
+        score_kind=SCORE_KIND,
+        labels=None,
+        as_of=None,
+        output_dir=out,
+    )
+    assert summary["batches"]["current"]["predicted_label_present"] is True
+    assert summary["batches"]["reference"]["predicted_label_present"] is True
+    assert "label" in summary["drift"]["columns"]
+    assert summary["drift"]["columns"]["label"]["role"] == "classe_predite_ou_segment"
+    for side in ("reference", "current"):
+        block = summary["performance"][side]
+        assert block["status"] == "non_evaluable"
+        assert block["status_label"] == "performance non évaluable"
+        assert block["reason"] == "verite_terrain_absente"
+        assert block["metrics"] is None
+        assert block["label_column"] is None
+        assert block["coverage"]["matured_rows"] == 0
+    assert summary["performance"]["comparison"]["status"] == "non_evaluable"
+    assert summary["performance"]["comparison"]["reason"] == "verite_terrain_absente"
+    degradation = summary["performance"]["degradation"]
+    assert degradation["status"] == "non_evaluable"
+    assert degradation["reason"] == "verite_terrain_absente"
+    assert degradation["triggered_metrics"] == []
+    assert "degradation_performance" not in _alerts_by_rule(summary)
+    assert summary["alerts"]
+    for alert in summary["alerts"]:
+        assert alert["rule_id"] != "degradation_performance"
+
+
+def test_25_kkbox_cli_bout_en_bout_maturite_effectifs_et_valeurs(tmp_path, capsys):
+    # (7) Verification bout en bout par la CLI sur un lot de 160 observations :
+    # effectifs retenus/exclus, motifs et valeurs publiees dans le JSON.
+    components = _components()
+    aligned_labels = components["observed"][components["permutation"]]
+    aligned_probabilities = components["probability"][components["permutation"]]
+    case = _make_case(result="stable")
+    ref_features, ref_scores, ref_labels = case["reference"]
+    cur_features, cur_scores, cur_labels = case["current"]
+    ref_labels = ref_labels.copy()
+    cur_labels = cur_labels.copy()
+    cur_known = [CUR_PRED + pd.Timedelta(31, unit="D")] * 100 + [
+        CUR_PRED + pd.Timedelta(35, unit="D")
+    ] * 40 + [pd.NaT] * 20
+    cur_labels["label_known_at"] = pd.Series(
+        cur_known, index=cur_labels.index, dtype="datetime64[ns, UTC]"
+    )
+    for labels in (ref_labels, cur_labels):
+        labels.loc[labels.index[:80], "expires_at"] = pd.NaT
+        for index in labels.index[80:]:
+            pred = labels.loc[index, "prediction_at"]
+            labels.loc[index, "expires_at"] = pred + pd.Timedelta(1, unit="D")
+    case["reference"] = (ref_features, ref_scores, ref_labels)
+    case["current"] = (cur_features, cur_scores, cur_labels)
+    paths = _write_case(tmp_path / "inputs", case)
+    out = tmp_path / "out"
+    as_of = "2026-03-23T00:00:00Z"
+    code, payload, stderr = _call_cli(capsys, _cli_argv(paths, out, as_of=as_of))
+    assert code == 0, stderr
+    assert stderr.strip() == ""
+    assert payload["status"] == "sans_alerte"
+    assert payload["exit_code"] == 0
+    assert payload["alerts"] == 0
+    summary, alerts_payload, html = _read_outputs(out)
+    assert summary["performance"]["as_of"] == as_of
+    assert summary["performance"]["label_known_at_policy"]
+
+    ref_block = summary["performance"]["reference"]
+    assert ref_block["status"] == "calcule"
+    assert ref_block["coverage"]["matured_rows"] == N_ROWS
+    assert ref_block["coverage"]["evaluated_rows"] == N_ROWS
+    assert ref_block["coverage"]["horizon_non_atteint"] == 0
+    assert ref_block["coverage"]["date_connaissance_label_absente"] == 0
+
+    cur_block = summary["performance"]["current"]
+    assert cur_block["status"] == "calcule"
+    assert cur_block["reason"] is None
+    coverage = cur_block["coverage"]
+    assert coverage["score_rows"] == N_ROWS
+    assert coverage["labels_file_rows"] == 2 * N_ROWS
+    assert coverage["labeled_rows_matched"] == N_ROWS
+    assert coverage["date_connaissance_label_absente"] == 20
+    assert coverage["horizon_non_atteint"] == 40
+    assert coverage["label_inconnu"] == 0
+    assert coverage["matured_rows"] == 100
+    assert coverage["score_absent_on_matured"] == 0
+    assert coverage["evaluated_rows"] == 100
+    assert coverage["coverage_rate_evaluated_vs_batch"] == 0.625
+    assert coverage["coverage_rate_matured_vs_matched"] == 0.625
+    assert coverage["coverage_rate_evaluated_vs_matured"] == 1.0
+    expected_metrics = _expected_binary_metrics(
+        aligned_labels[:100], aligned_probabilities[:100], THRESHOLD
+    )
+    assert cur_block["metrics"]["n"] == 100
+    for key, expected in expected_metrics.items():
+        assert cur_block["metrics"][key] == expected, key
+    expires_prov = summary["performance"]["provenance"]["expires_at"]
+    assert expires_prov["fournies"] == 2 * N_ROWS - 2 * 80
+    assert expires_prov["deduites"] == 2 * 80
+    assert expires_prov["horizon_jours"] == 30
+    assert "prediction_at + 1 jour" in expires_prov["regle"]
+
+    assert alerts_payload["alerts"] == summary["alerts"] == []
+    assert alerts_payload["status"] == "sans_alerte"
+    assert alerts_payload["counts"] == summary["alert_counts"]
+    assert html.lstrip().startswith("<!DOCTYPE html>")
+    assert "Value Drift" in html
+    assert "kkbox:t26-ref-" not in html
+    assert "kkbox:t26-cur-" not in html
+    summary_text = (out / SUMMARY_FILENAME).read_text(encoding="utf-8")
+    alerts_text = (out / ALERTS_FILENAME).read_text(encoding="utf-8")
+    assert "kkbox:t26-ref-" not in summary_text
+    assert "kkbox:t26-cur-" not in summary_text
+    assert "kkbox:t26-cur-" not in alerts_text
+
+
+_REPORT_FILENAMES = (HTML_FILENAME, SUMMARY_FILENAME, ALERTS_FILENAME)
+
+
+def _sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _directory_hashes(directory: Path, names: tuple[str, ...]) -> dict[str, str]:
+    return {name: _sha256_file(directory / name) for name in names}
+
+
+def _run_into_destination(
+    paths: dict[str, Path],
+    destination: Path,
+    **overrides,
+) -> dict:
+    kwargs: dict = {
+        "reference": paths["reference_features"],
+        "current": paths["current_features"],
+        "reference_scores": paths["reference_scores"],
+        "current_scores": paths["current_scores"],
+        "reference_batch_id": REF_BATCH,
+        "current_batch_id": CUR_BATCH,
+        "source": SOURCE,
+        "score_kind": SCORE_KIND,
+        "labels": paths["labels"],
+        "as_of": DEFAULT_AS_OF,
+        "output_dir": destination,
+    }
+    kwargs.update(overrides)
+    return run_monitoring(**kwargs)
+
+
+def _assert_publication_intact(
+    destination: Path,
+    initial_hashes: dict[str, str],
+    witness: Path,
+    witness_hash: str,
+    parent: Path,
+) -> None:
+    assert _directory_hashes(destination, _REPORT_FILENAMES) == initial_hashes
+    assert _sha256_file(witness) == witness_hash
+    assert witness.read_text(encoding="utf-8") == "temoin independant T26"
+    leftovers = list(parent.glob(".t26-monitoring-*"))
+    assert leftovers == []
+    assert not any(destination.glob(".t26-monitoring-*"))
+
+
+def test_26_publication_echecs_preservent_le_dernier_ensemble_valide(tmp_path, monkeypatch):
+    case_initial = _make_case(result="stable")
+    paths_initial = _write_case(tmp_path / "initial_inputs", case_initial)
+    destination = tmp_path / "destination"
+    destination.mkdir()
+    witness = destination / "temoin.txt"
+    witness.write_text("temoin independant T26", encoding="utf-8")
+    witness_hash = _sha256_file(witness)
+    summary_initial = _run_into_destination(paths_initial, destination)
+    assert summary_initial["status"] == "sans_alerte"
+    initial_hashes = _directory_hashes(destination, _REPORT_FILENAMES)
+    assert len(set(initial_hashes.values())) == 3
+
+    case_new = _make_case(result="drift_all")
+    paths_new = _write_case(tmp_path / "new_inputs", case_new)
+
+    # (1) Erreur de generation HTML : un HTML partiel est ecrit dans le
+    # dossier de staging puis l'erreur survient -> destination intacte.
+    real_evaluate_drift = report_module.evaluate_drift
+
+    def failing_evaluate_drift(*args, **kwargs):
+        evaluation = real_evaluate_drift(*args, **kwargs)
+
+        class FailingSnapshot:
+            def save_html(self, path):
+                Path(path).write_text("<html>rapport partiel rejete</html>", encoding="utf-8")
+                raise OSError("panne simulee de generation HTML")
+
+        evaluation.snapshot = FailingSnapshot()
+        return evaluation
+
+    with monkeypatch.context() as patch:
+        patch.setattr(report_module, "evaluate_drift", failing_evaluate_drift)
+        with pytest.raises(MonitoringEngineError) as excinfo:
+            _run_into_destination(paths_new, destination)
+    assert excinfo.value.code == "rapport_html_impossible"
+    _assert_publication_intact(destination, initial_hashes, witness, witness_hash, tmp_path)
+
+    # (2) Refus du controle de confidentialite : aucun rapport rejete accessible.
+    def refuse_identifiers(*args, **kwargs):
+        raise MonitoringEngineError(
+            "fuite_identifiant_client",
+            "Refus de confidentialite simule.",
+            details={"output": kwargs.get("target", "test"), "identifiers_checked": 1},
+        )
+
+    with monkeypatch.context() as patch:
+        patch.setattr(report_module, "_assert_no_identifiers", refuse_identifiers)
+        with pytest.raises(MonitoringEngineError) as excinfo:
+            _run_into_destination(paths_new, destination)
+    assert excinfo.value.code == "fuite_identifiant_client"
+    _assert_publication_intact(destination, initial_hashes, witness, witness_hash, tmp_path)
+    rejected_summary = json.loads((destination / SUMMARY_FILENAME).read_text(encoding="utf-8"))
+    assert rejected_summary["status"] == "sans_alerte"
+    assert rejected_summary["alerts"] == []
+
+    # (2b) Meme refus vers une destination vierge : aucun fichier rapport cree.
+    fresh_privacy = tmp_path / "destination_vierge_confidentialite"
+    fresh_privacy.mkdir()
+    fresh_witness = fresh_privacy / "temoin.txt"
+    fresh_witness.write_text("temoin independant T26", encoding="utf-8")
+    fresh_witness_hash = _sha256_file(fresh_witness)
+    with monkeypatch.context() as patch:
+        patch.setattr(report_module, "_assert_no_identifiers", refuse_identifiers)
+        with pytest.raises(MonitoringEngineError) as excinfo:
+            _run_into_destination(paths_new, fresh_privacy)
+    assert excinfo.value.code == "fuite_identifiant_client"
+    for name in _REPORT_FILENAMES:
+        assert not (fresh_privacy / name).exists()
+    assert _sha256_file(fresh_witness) == fresh_witness_hash
+    assert list(tmp_path.glob(".t26-monitoring-*")) == []
+
+    # (3a) Erreur de serialisation JSON.
+    def failing_serialize(payload):
+        raise ValueError("valeur non serialisable simulee")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(report_module, "_serialize", failing_serialize)
+        with pytest.raises(MonitoringEngineError) as excinfo:
+            _run_into_destination(paths_new, destination)
+    assert excinfo.value.code == "serialisation_impossible"
+    _assert_publication_intact(destination, initial_hashes, witness, witness_hash, tmp_path)
+
+    # (3b) Erreur d'ecriture du JSON dans le staging.
+    def failing_write(path, text):
+        raise MonitoringEngineError(
+            "ecriture_impossible",
+            "Ecriture JSON simulee impossible.",
+            details={"file": Path(path).name},
+        )
+
+    with monkeypatch.context() as patch:
+        patch.setattr(report_module, "_write_text", failing_write)
+        with pytest.raises(MonitoringEngineError) as excinfo:
+            _run_into_destination(paths_new, destination)
+    assert excinfo.value.code == "ecriture_impossible"
+    _assert_publication_intact(destination, initial_hashes, witness, witness_hash, tmp_path)
+
+    # (4) Erreur pendant la publication apres remplacement du premier fichier :
+    # restauration du dernier ensemble valide complet.
+    calls = {"count": 0}
+    real_replace = report_module._replace_file
+
+    def failing_after_first(source, target):
+        calls["count"] += 1
+        if calls["count"] == 2:
+            raise OSError("panne simulee pendant la publication")
+        return real_replace(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(report_module, "_replace_file", failing_after_first)
+        with pytest.raises(MonitoringEngineError) as excinfo:
+            _run_into_destination(paths_new, destination)
+    assert excinfo.value.code == "publication_impossible"
+    assert calls["count"] == 2
+    assert excinfo.value.details["published_before_echec"] == [HTML_FILENAME]
+    assert excinfo.value.details["restauration_ok"] is True
+    _assert_publication_intact(destination, initial_hashes, witness, witness_hash, tmp_path)
+
+    # (4b) Meme panne vers une destination initialement sans rapport :
+    # le premier fichier remplace est retire, aucun ensemble partiel ne reste.
+    fresh_publish = tmp_path / "destination_vierge_publication"
+    fresh_publish.mkdir()
+    fresh_publish_witness = fresh_publish / "temoin.txt"
+    fresh_publish_witness.write_text("temoin independant T26", encoding="utf-8")
+    fresh_publish_witness_hash = _sha256_file(fresh_publish_witness)
+    fresh_calls = {"count": 0}
+
+    def failing_after_first_fresh(source, target):
+        fresh_calls["count"] += 1
+        if fresh_calls["count"] == 2:
+            raise OSError("panne simulee pendant la publication")
+        return real_replace(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(report_module, "_replace_file", failing_after_first_fresh)
+        with pytest.raises(MonitoringEngineError) as excinfo:
+            _run_into_destination(paths_new, fresh_publish)
+    assert excinfo.value.code == "publication_impossible"
+    assert fresh_calls["count"] == 2
+    for name in _REPORT_FILENAMES:
+        assert not (fresh_publish / name).exists()
+    assert _sha256_file(fresh_publish_witness) == fresh_publish_witness_hash
+    assert list(tmp_path.glob(".t26-monitoring-*")) == []
+
+    # Nouvelle execution reussie : ensemble coherent publie, temoin preserve.
+    summary_new = _run_into_destination(paths_new, destination)
+    assert summary_new["status"] == "alerte"
+    new_hashes = _directory_hashes(destination, _REPORT_FILENAMES)
+    for name in _REPORT_FILENAMES:
+        assert new_hashes[name] != initial_hashes[name], name
+    assert _sha256_file(witness) == witness_hash
+    summary_published = json.loads((destination / SUMMARY_FILENAME).read_text(encoding="utf-8"))
+    alerts_published = json.loads((destination / ALERTS_FILENAME).read_text(encoding="utf-8"))
+    assert summary_published == summary_new
+    assert summary_published["status"] == "alerte"
+    assert alerts_published["alerts"] == summary_published["alerts"]
+    assert alerts_published["counts"] == summary_published["alert_counts"]
+    assert alerts_published["status"] == summary_published["status"]
+    html_published = (destination / HTML_FILENAME).read_text(encoding="utf-8")
+    assert html_published.lstrip().startswith("<!DOCTYPE html>")
+    assert "Value Drift" in html_published
+    assert "kkbox:t26-cur-" not in html_published
+    assert list(tmp_path.glob(".t26-monitoring-*")) == []
+
+
+def test_27_publication_concurrente_meme_destination(tmp_path):
+    case_a = _make_case(result="stable")
+    case_b = _make_case(result="drift_all")
+    paths_a = _write_case(tmp_path / "inputs_a", case_a)
+    paths_b = _write_case(tmp_path / "inputs_b", case_b)
+
+    solo_a = tmp_path / "solo_a"
+    solo_b = tmp_path / "solo_b"
+    summary_a = _run_into_destination(paths_a, solo_a)
+    summary_b = _run_into_destination(paths_b, solo_b)
+    assert summary_a["status"] == "sans_alerte"
+    assert summary_b["status"] == "alerte"
+    solo_hashes_a = _directory_hashes(solo_a, (SUMMARY_FILENAME, ALERTS_FILENAME))
+    solo_hashes_b = _directory_hashes(solo_b, (SUMMARY_FILENAME, ALERTS_FILENAME))
+    assert solo_hashes_a != solo_hashes_b
+
+    destination = tmp_path / "destination_concurrente"
+    destination.mkdir()
+    witness = destination / "temoin.txt"
+    witness.write_text("temoin independant T26", encoding="utf-8")
+    witness_hash = _sha256_file(witness)
+
+    script = tmp_path / "run_concurrent.py"
+    script.write_text(
+        "import json, sys, time\n"
+        "from pathlib import Path\n"
+        f"sys.path.insert(0, {str(REPO_ROOT)!r})\n"
+        "from infra.monitoring import report as report_module\n"
+        "out_dir = Path(sys.argv[1])\n"
+        "args = json.loads(sys.argv[2])\n"
+        "real_replace = getattr(report_module, '_replace_file', None)\n"
+        "if real_replace is not None:\n"
+        "    def slow_replace(source, target):\n"
+        "        time.sleep(0.35)\n"
+        "        return real_replace(source, target)\n"
+        "    report_module._replace_file = slow_replace\n"
+        "args['output_dir'] = out_dir\n"
+        "summary = report_module.run_monitoring(**args)\n"
+        "print(json.dumps({'status': summary['status']}))\n",
+        encoding="utf-8",
+    )
+
+    def build_args(paths: dict[str, Path]) -> dict:
+        return {
+            "reference": str(paths["reference_features"]),
+            "current": str(paths["current_features"]),
+            "reference_scores": str(paths["reference_scores"]),
+            "current_scores": str(paths["current_scores"]),
+            "reference_batch_id": REF_BATCH,
+            "current_batch_id": CUR_BATCH,
+            "source": SOURCE,
+            "score_kind": SCORE_KIND,
+            "labels": str(paths["labels"]),
+            "as_of": DEFAULT_AS_OF,
+        }
+
+    processes = [
+        subprocess.Popen(
+            [sys.executable, str(script), str(destination), json.dumps(build_args(paths))],
+            cwd=str(REPO_ROOT),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        for paths in (paths_a, paths_b)
+    ]
+    outputs = []
+    for process in processes:
+        stdout, stderr = process.communicate(timeout=180)
+        assert process.returncode == 0, stderr
+        lines = [line for line in stdout.splitlines() if line.strip()]
+        assert lines
+        outputs.append(json.loads(lines[-1]))
+    assert {item["status"] for item in outputs} <= {"sans_alerte", "alerte"}
+
+    final_hashes = _directory_hashes(destination, (SUMMARY_FILENAME, ALERTS_FILENAME))
+    assert final_hashes in (solo_hashes_a, solo_hashes_b)
+    summary_final = json.loads((destination / SUMMARY_FILENAME).read_text(encoding="utf-8"))
+    alerts_final = json.loads((destination / ALERTS_FILENAME).read_text(encoding="utf-8"))
+    assert alerts_final["alerts"] == summary_final["alerts"]
+    assert alerts_final["counts"] == summary_final["alert_counts"]
+    assert alerts_final["status"] == summary_final["status"]
+    winner = "sans_alerte" if final_hashes == solo_hashes_a else "alerte"
+    assert summary_final["status"] == winner
+    html_final = (destination / HTML_FILENAME).read_text(encoding="utf-8")
+    assert html_final.lstrip().startswith("<!DOCTYPE html>")
+    assert "Value Drift" in html_final
+    assert _sha256_file(witness) == witness_hash
+    assert list(tmp_path.glob(".t26-monitoring-*")) == []

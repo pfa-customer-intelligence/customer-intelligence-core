@@ -58,8 +58,8 @@ def _future_labels_frame(
     return pd.DataFrame({
         "customer_key": keys,
         "prediction_at": [prediction_at] * n,
-        "expires_at": [prediction_at + pd.Timedelta(10, unit="D")] * n,
-        "label_known_at": [prediction_at + pd.Timedelta(40, unit="D")] * n,
+        "expires_at": [prediction_at + pd.Timedelta(1, unit="D")] * n,
+        "label_known_at": [prediction_at + pd.Timedelta(31, unit="D")] * n,
         "is_churn": labels.astype(int),
     })
 
@@ -129,7 +129,7 @@ def _batch_frames(
         paid_amount = np.asarray(paid_amount, dtype=float)
 
     observed_through = prediction_at
-    expires_at = prediction_at + pd.Timedelta(10, unit="D")
+    expires_at = prediction_at + pd.Timedelta(1, unit="D")
     features = pd.DataFrame({
         "customer_key": keys,
         "prediction_at": [prediction_at] * n,
@@ -165,7 +165,7 @@ def _batch_frames(
         "decision_version": [DECISION_VERSION] * n,
         "expires_at": [expires_at] * n,
         "horizon_days_after_expiration": [30] * n,
-        "effective_horizon_days": [10.0] * n,
+        "effective_horizon_days": [1.0] * n,
         "eligibility_reason": [None] * n,
     })
     label_frame = _future_labels_frame(keys, prediction_at, labels)

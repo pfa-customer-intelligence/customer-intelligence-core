@@ -8,9 +8,15 @@ aucun identifiant client ni ligne brute.
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
+import os
+import shutil
+import tempfile
+import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 import pandas as pd
 
@@ -39,6 +45,9 @@ from .registry import verify_registry_model
 HTML_FILENAME = "evidently_report.html"
 SUMMARY_FILENAME = "monitoring_summary.json"
 ALERTS_FILENAME = "monitoring_alerts.json"
+PUBLICATION_FILENAMES = (HTML_FILENAME, SUMMARY_FILENAME, ALERTS_FILENAME)
+STAGING_PREFIX = ".t26-monitoring-"
+LOCK_TIMEOUT_SECONDS = 300.0
 
 
 def _git_root_from(start: Path) -> Path | None:
@@ -159,6 +168,233 @@ def _write_text(path: Path, text: str) -> None:
             f"Impossible d'ecrire le fichier {path.name} ({type(exc).__name__}).",
             details={"file": path.name, "error": type(exc).__name__},
         ) from exc
+
+
+def _replace_file(source: Path, target: Path) -> None:
+    """Remplace un fichier de destination par sa version preparee dans le staging."""
+    os.replace(source, target)
+
+
+def _restore_previous_file(target: Path, backup: Path | None, restore_dir: Path) -> None:
+    """Restaure un fichier de destination sans repasser par ``_replace_file``."""
+    if backup is None:
+        try:
+            target.unlink()
+        except FileNotFoundError:
+            pass
+        return
+    restored = restore_dir / ("restore-" + target.name)
+    shutil.copyfile(backup, restored)
+    os.replace(restored, target)
+
+
+@contextlib.contextmanager
+def _destination_lock(out_dir: Path) -> Iterator[None]:
+    """Verrou inter-processus par destination, stocke hors destination et hors depot.
+
+    Le fichier de verrou est keye par le chemin resolu de la destination dans le
+    dossier temporaire systeme : il ne laisse aucun artefact dans la destination
+    ni dans son parent, et deux executions vers la meme destination publient en
+    serie sans melanger leurs trois rapports.
+    """
+    lock_root = Path(tempfile.gettempdir()) / "t26-monitoring-locks"
+    try:
+        lock_root.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise MonitoringEngineError(
+            "publication_impossible",
+            f"Impossible de preparer le verrou de publication ({type(exc).__name__}).",
+            details={"step": "verrou", "error": type(exc).__name__},
+        ) from exc
+    key = hashlib.sha256(
+        os.path.normcase(str(out_dir.resolve())).encode("utf-8")
+    ).hexdigest()
+    lock_path = lock_root / f"{key}.lock"
+    try:
+        handle = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError as exc:
+        raise MonitoringEngineError(
+            "publication_impossible",
+            f"Impossible d'ouvrir le verrou de publication ({type(exc).__name__}).",
+            details={"step": "verrou", "error": type(exc).__name__},
+        ) from exc
+    locked = False
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            if os.fstat(handle).st_size == 0:
+                os.write(handle, b"\0")
+            deadline = time.monotonic() + LOCK_TIMEOUT_SECONDS
+            while True:
+                try:
+                    os.lseek(handle, 0, os.SEEK_SET)
+                    msvcrt.locking(handle, msvcrt.LK_NBLCK, 1)
+                    locked = True
+                    break
+                except OSError as exc:
+                    if time.monotonic() >= deadline:
+                        raise MonitoringEngineError(
+                            "publication_impossible",
+                            "Delai d'attente depasse pour le verrou de publication.",
+                            details={"step": "verrou", "error": type(exc).__name__},
+                        ) from exc
+                    time.sleep(0.05)
+        else:  # pragma: no cover - chemin POSIX
+            import fcntl
+
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            locked = True
+        yield
+    finally:
+        if locked:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    os.lseek(handle, 0, os.SEEK_SET)
+                    msvcrt.locking(handle, msvcrt.LK_UNLCK, 1)
+                else:  # pragma: no cover - chemin POSIX
+                    import fcntl
+
+                    fcntl.flock(handle, fcntl.LOCK_UN)
+            except OSError:
+                pass
+        os.close(handle)
+
+
+def _validate_staged_outputs(
+    staging: Path,
+    *,
+    html_text: str,
+    summary_text: str,
+    alerts_text: str,
+) -> None:
+    """Relit et valide les trois fichiers prepares avant toute publication."""
+
+    def invalid(reason: str) -> MonitoringEngineError:
+        return MonitoringEngineError(
+            "publication_impossible",
+            "Les sorties preparees sont invalides ; publication refusee.",
+            details={"step": "validation", "raison": reason},
+        )
+
+    try:
+        staged_html = (staging / HTML_FILENAME).read_text(encoding="utf-8", errors="ignore")
+        staged_summary = (staging / SUMMARY_FILENAME).read_text(encoding="utf-8")
+        staged_alerts = (staging / ALERTS_FILENAME).read_text(encoding="utf-8")
+    except OSError as exc:
+        raise invalid("lecture_impossible") from exc
+    if not staged_html.strip() or staged_html != html_text:
+        raise invalid("html_vide_ou_incoherent")
+    if not staged_html.lstrip().lower().startswith("<!doctype html>"):
+        raise invalid("html_sans_doctype")
+    if staged_summary != summary_text or staged_alerts != alerts_text:
+        raise invalid("json_incoherent_avec_la_serialisation")
+    try:
+        parsed_summary = json.loads(staged_summary)
+        parsed_alerts = json.loads(staged_alerts)
+    except (TypeError, ValueError) as exc:
+        raise invalid("json_illisible") from exc
+    if parsed_summary != json.loads(summary_text) or parsed_alerts != json.loads(alerts_text):
+        raise invalid("json_illisible")
+    if parsed_summary.get("alerts") != parsed_alerts.get("alerts"):
+        raise invalid("alertes_incoherentes")
+    if parsed_summary.get("alert_counts") != parsed_alerts.get("counts"):
+        raise invalid("compteurs_incoherents")
+    if parsed_summary.get("status") != parsed_alerts.get("status"):
+        raise invalid("statuts_incoherents")
+
+
+def _publish_staged_outputs(staging: Path, out_dir: Path) -> None:
+    """Publie les trois rapports sous verrou, avec sauvegarde et rollback.
+
+    Le remplacement se fait fichier par fichier depuis le staging (meme volume).
+    Une sauvegarde des trois rapports existants est prise avant le premier
+    remplacement ; en cas d'erreur, tous les noms cibles sont restaures a partir
+    de cette sauvegarde (ou retires s'ils n'existaient pas) avant de lever une
+    erreur ``publication_impossible``. Les autres fichiers de la destination ne
+    sont jamais touches.
+    """
+    backup_dir = staging / "backup"
+    restore_dir = staging / "restore"
+    try:
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        restore_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise MonitoringEngineError(
+            "publication_impossible",
+            f"Impossible de preparer la publication ({type(exc).__name__}).",
+            details={"step": "preparation", "error": type(exc).__name__},
+        ) from exc
+
+    with _destination_lock(out_dir):
+        previous_exists: dict[str, bool] = {}
+        backups: dict[str, Path | None] = {}
+        try:
+            for name in PUBLICATION_FILENAMES:
+                target = out_dir / name
+                exists = target.is_file()
+                previous_exists[name] = exists
+                if exists:
+                    backup_path = backup_dir / name
+                    shutil.copyfile(target, backup_path)
+                    backups[name] = backup_path
+                else:
+                    backups[name] = None
+        except OSError as exc:
+            raise MonitoringEngineError(
+                "publication_impossible",
+                "Impossible de sauvegarder les rapports existants avant publication "
+                f"({type(exc).__name__}).",
+                details={"step": "sauvegarde", "error": type(exc).__name__},
+            ) from exc
+
+        published: list[str] = []
+        failure: tuple[str, BaseException] | None = None
+        for name in PUBLICATION_FILENAMES:
+            try:
+                _replace_file(staging / name, out_dir / name)
+            except BaseException as exc:  # rollback aussi sur interruption
+                failure = (name, exc)
+                break
+            published.append(name)
+        if failure is not None:
+            failed_name, failure_error = failure
+            restore_errors: list[str] = []
+            for name in PUBLICATION_FILENAMES:
+                target = out_dir / name
+                try:
+                    if previous_exists.get(name, False):
+                        _restore_previous_file(target, backups.get(name), restore_dir)
+                    elif target.exists():
+                        target.unlink()
+                except OSError as restore_exc:
+                    restore_errors.append(f"{name}:{type(restore_exc).__name__}")
+            restauration_ok = not restore_errors
+            if not isinstance(failure_error, Exception):
+                raise failure_error
+            message = (
+                f"Publication interrompue lors du remplacement de {failed_name} "
+                f"({type(failure_error).__name__}) ; "
+                + (
+                    "le dernier ensemble valide a ete restaure."
+                    if restauration_ok
+                    else "la restauration du dernier ensemble valide est incomplete."
+                )
+            )
+            raise MonitoringEngineError(
+                "publication_impossible",
+                message,
+                details={
+                    "step": "publication",
+                    "file": failed_name,
+                    "error": type(failure_error).__name__,
+                    "published_before_echec": published,
+                    "restauration_ok": restauration_ok,
+                    "restauration_erreurs": restore_errors,
+                },
+            ) from failure_error
 
 
 def _rules_snapshot(rules: dict[str, Any]) -> dict[str, Any]:
@@ -384,39 +620,64 @@ def run_monitoring(
             details={"error": type(exc).__name__},
         ) from exc
 
-    html_path = out_dir / HTML_FILENAME
-    summary_path = out_dir / SUMMARY_FILENAME
-    alerts_path = out_dir / ALERTS_FILENAME
-    snapshot = drift_evaluation.snapshot
+    # Toutes les sorties sont preparees, controlees et validees dans un dossier
+    # temporaire dedie situe dans le parent de la destination (meme volume,
+    # hors depot Git) avant le moindre remplacement dans la destination.
     try:
-        snapshot.save_html(str(html_path))
-    except Exception as exc:
-        raise MonitoringEngineError(
-            "rapport_html_impossible",
-            f"Impossible d'ecrire le rapport EvidentlyAI HTML ({type(exc).__name__}).",
-            details={"error": type(exc).__name__},
-        ) from exc
-    identifiers = _sample_identifiers(reference_batch, current_batch)
-    try:
-        html_text = html_path.read_text(encoding="utf-8", errors="ignore")
+        staging = Path(
+            tempfile.mkdtemp(prefix=STAGING_PREFIX, dir=str(out_dir.parent))
+        )
     except OSError as exc:
         raise MonitoringEngineError(
             "ecriture_impossible",
-            f"Impossible de relire le rapport HTML genere ({type(exc).__name__}).",
+            f"Impossible de creer le dossier temporaire de publication ({type(exc).__name__}).",
+            details={"error": type(exc).__name__},
         ) from exc
+
     try:
+        staged_html = staging / HTML_FILENAME
+        staged_summary = staging / SUMMARY_FILENAME
+        staged_alerts = staging / ALERTS_FILENAME
+        snapshot = drift_evaluation.snapshot
+        try:
+            snapshot.save_html(str(staged_html))
+        except Exception as exc:
+            raise MonitoringEngineError(
+                "rapport_html_impossible",
+                f"Impossible d'ecrire le rapport EvidentlyAI HTML ({type(exc).__name__}).",
+                details={"error": type(exc).__name__},
+            ) from exc
+        identifiers = _sample_identifiers(reference_batch, current_batch)
+        try:
+            html_text = staged_html.read_text(encoding="utf-8", errors="ignore")
+        except OSError as exc:
+            raise MonitoringEngineError(
+                "ecriture_impossible",
+                f"Impossible de relire le rapport HTML genere ({type(exc).__name__}).",
+                details={"error": type(exc).__name__},
+            ) from exc
         _assert_no_identifiers(html_text, identifiers, target=HTML_FILENAME)
-        summary_text = _serialize(summary)
-        alerts_text = _serialize(alerts_payload)
+        try:
+            summary_text = _serialize(summary)
+            alerts_text = _serialize(alerts_payload)
+        except Exception as exc:
+            raise MonitoringEngineError(
+                "serialisation_impossible",
+                f"Impossible de serialiser les resumes JSON ({type(exc).__name__}).",
+                details={"error": type(exc).__name__},
+            ) from exc
         _assert_no_identifiers(summary_text, identifiers, target=SUMMARY_FILENAME)
         _assert_no_identifiers(alerts_text, identifiers, target=ALERTS_FILENAME)
-    except MonitoringEngineError:
-        for candidate in (html_path, summary_path, alerts_path):
-            try:
-                candidate.unlink()
-            except OSError:
-                pass
-        raise
-    _write_text(summary_path, summary_text)
-    _write_text(alerts_path, alerts_text)
+        _write_text(staged_summary, summary_text)
+        _write_text(staged_alerts, alerts_text)
+        _validate_staged_outputs(
+            staging,
+            html_text=html_text,
+            summary_text=summary_text,
+            alerts_text=alerts_text,
+        )
+        _publish_staged_outputs(staging, out_dir)
+    finally:
+        # Nettoyage limite au dossier temporaire de l'execution en cours.
+        shutil.rmtree(staging, ignore_errors=True)
     return summary

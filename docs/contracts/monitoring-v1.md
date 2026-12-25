@@ -1,7 +1,10 @@
 # Contrat T26 — Surveillance des données et modèles (v1)
 
-Statut : proposition à valider par le chef d'équipe. Ce contrat fixe les entrées,
-les contrôles, les paramètres versionnés, les sorties et le format attendu par T27.
+Statut : proposition à valider par le chef d'équipe (révision du 25/12/2026 :
+règle de maturité KKBox J+31 et publication protégée des trois rapports :
+staging, validation préalable, verrou par destination, sauvegarde et rollback).
+Ce contrat fixe les entrées, les contrôles, les paramètres versionnés, les
+sorties et le format attendu par T27.
 Le module `infra/monitoring/` est isolé du backend (ni FastAPI, ni DuckDB) ; ses
 dépendances sont dans `infra/monitoring/requirements.txt` (`evidently==0.7.23`,
 API vérifiée par exécution réelle sur Python 3.12.10). Le registre T25
@@ -42,16 +45,16 @@ en lecture.
 | `infra/monitoring/monitoring_rules.json` | Paramètres centralisés `monitoring_rules_v1` (seuils, méthodes, sens des métriques, catalogue des 9 règles d'alerte, bloc `performance.degradation`) |
 | `infra/monitoring/config.py` | Chargement, validation et empreinte SHA-256 canonique des règles |
 | `infra/monitoring/contracts.py` | Contrats des 4 sources, des 10 types de score et des alias de labels |
-| `infra/monitoring/inputs.py` | Lecture Parquet/CSV/JSON, sélection de lot, validation, jointure variables/scores, compatibilité des populations ; normalisation des variables en une passe |
+| `infra/monitoring/inputs.py` | Lecture Parquet/CSV/JSON, sélection de lot, validation, jointure variables/scores, compatibilité des populations ; normalisation des variables en une passe ; pour KKBox `churn_probability`, propagation optionnelle d'`expires_at` et contrôle de cohérence variables/scores |
 | `infra/monitoring/quality.py` | Qualité, distributions, disponibilité du score, alertes qualité |
 | `infra/monitoring/drift.py` | Moteur Evidently `ValueDrift` + `DataSummaryPreset`, statuts par colonne, règle globale, fallback rapport vide |
-| `infra/monitoring/performance.py` | Labels séparés, maturité, couverture, métriques binaires/régression/multiclasse, comparaison et dégradation de performance |
+| `infra/monitoring/performance.py` | Labels séparés, maturité (dont règle KKBox `expires_at = prediction_at + 1 jour` et J+31), couverture, métriques binaires/régression/multiclasse, provenance, comparaison et dégradation de performance |
 | `infra/monitoring/registry.py` | Vérification en lecture seule du registre T25 (`verify_registry_model`, `disabled_registry`) |
 | `infra/monitoring/alerts.py` | Alertes compatibles T24 + champs T26/T27, identifiant stable |
-| `infra/monitoring/report.py` | Orchestration, validation du dossier de sortie (y compris dépôt Git tiers englobant), écriture HTML/JSON, contrôle exhaustif d'absence d'identifiants |
+| `infra/monitoring/report.py` | Orchestration, validation du dossier de sortie (y compris dépôt Git tiers englobant), préparation et validation des trois sorties dans un staging dédié, verrou par destination, sauvegarde/rollback, contrôle exhaustif d'absence d'identifiants |
 | `infra/monitoring/cli.py` | CLI `python -m infra.monitoring.cli`, codes de sortie 0/1/2 |
-| `infra/monitoring/demo.py` | Démonstration déterministe `python -m infra.monitoring.demo` (5 scénarios) |
-| `infra/monitoring/test_monitoring.py` | 24 tests automatisés (scénarios 1 à 8, dégradation, registre T25, 4 sources, régression CLV, intégration Evidently réelle, contrats, métriques, alertes, colonne de score, seuils exacts, identifiants) |
+| `infra/monitoring/demo.py` | Démonstration déterministe `python -m infra.monitoring.demo` (5 scénarios, dates KKBox alignées sur `expires_at = prediction_at + 1 jour` et `label_known_at = prediction_at + 31 jours`) |
+| `infra/monitoring/test_monitoring.py` | 33 tests automatisés (scénarios 1 à 8, dégradation, registre T25, 4 sources, régression CLV, intégration Evidently réelle, contrats, métriques, alertes, colonne de score, seuils exacts, identifiants, régressions KKBox J+31 et publication protégée) |
 
 ## 3. Contrats des sources et des scores
 
@@ -74,23 +77,36 @@ Couverture des preuves :
 
 - **Tests bout en bout sur lots synthétiques** (`data_origin=synthetic`, 160
   lignes par lot, labels séparés matures) pour les quatre sources et les trois
-  types d'évaluation : `kkbox/churn_probability` (démo et tests),
+  types d'évaluation : `kkbox/churn_probability` (démo et tests, dont la règle
+  de maturité J+31 couverte par les tests `test_19` à `test_25`),
   `bank/segment` (multiclasse), `telco/survival_3m` (binaire, horizon 3 mois),
   `telco/revenue_clv` (régression, horizon `12 mois`, labels `observed_outcome`
   à J+370, RMSE/MAE/R² indépendamment vérifiés) et `amex/default_probability`
   (binaire, 178 variables numériques + 11 catégorielles). Les seuils de
   dégradation (toutes évaluations) sont en outre couverts par des tests
-  unitaires.
+  unitaires. La publication des rapports est couverte par `test_26` (échecs de
+  génération, confidentialité, sérialisation, écriture et publication après
+  premier remplacement, avec conservation des trois empreintes initiales et
+  d'un témoin) et `test_27` (deux exécutions concurrentes vers la même
+  destination).
 - **Recette locale Banque T15 observée** (`data_origin=observed`, 2 lots de
   50 000 lignes, `segment`, horizon 30 jours) : documents de scores sans labels
   de vérité terrain, donc performance et dégradation `non_evaluable`
   (`verite_terrain_absente`) ; une alerte de dérive `history_days`.
-- **Recette locale KKBox synthétique** (`data_origin=synthetic`, 60 lignes par
-  lot) : trois cas (mature, labels précoces, dérive du score) ; la dégradation
-  est `non_evaluable` (`effectif_mature_insuffisant`, 60 < 100).
-- Aucun lot local AmEx ou Telco observé n'est disponible ; aucun chiffre réel ne
-  leur est attribué. Les contrats CLV sont alignés sur `docs/contracts/clv-v1.md`
-  (horizon mensuel optionnel, unité `source`, aucune CLV bancaire ni AmEx).
+- **KKBox synthétique local historique** (`C:\Users\eibar\code\pfa-ci\data\churn`,
+  `data_origin=synthetic`, 60 lignes par lot, 6 lots) : ses labels portent les
+  anciennes hypothèses (`expires_at - prediction_at = 10 jours`,
+  `label_known_at - expires_at = 30 jours`) et sont donc refusés par la règle
+  stricte KKBox (`expires_at_incoherente`, code 2, 360 lignes en violation) ;
+  les fichiers sources n'ont pas été modifiés. Les cas matures/précoces/dérive
+  ne sont plus rejouables sur ces données legacy ; la règle J+31 est prouvée
+  par les tests `test_19` à `test_25` et par la démo alignée.
+- Aucun lot local AmEx ou Telco **observé** n'est disponible ; aucun chiffre
+  réel ne leur est attribué. Les contrats CLV sont alignés sur
+  `docs/contracts/clv-v1.md` (horizon mensuel optionnel, unité `source`, aucune
+  CLV bancaire ni AmEx). Des lots synthétiques locaux de travail (Banque/Telco
+  CLV/AmEx) peuvent être rejoués hors dépôt à titre de contrôle de
+  non-régression, sans valeur de preuve observée.
 
 ## 4. Entrées
 
@@ -177,19 +193,57 @@ optionnellement `expires_at`, `source`, `data_origin`, `label_version`.
 refus technique). Doublons, clé sans préfixe, ou métadonnées déclarées
 contradictoires avec les lots (`source`, `data_origin`) : refus (code 2).
 
-Contrôles temporels : `label_known_at >= prediction_at`, `label_known_at >=
+Contrôles temporels génériques (toutes sources autres que KKBox
+`churn_probability`) : `label_known_at >= prediction_at`, `label_known_at >=
 expires_at`, et si `expires_at` et un horizon contractuel en jours sont connus,
-`label_known_at >= expires_at + horizon` (ex. KKBox : 30 jours après
-expiration) ; pour Telco, l'horizon contractuel est en jours (`survival_3m` :
-90 jours, `survival_6m` : 180 jours, `survival_12m` : 365 jours) et une date
-`expires_at` éventuelle s'y ajoute. Toute violation est refusée
-(`fuite_temporelle`, `horizon_incompatible`). La maturité est évaluée ligne à
-ligne : `label_known_at <= as_of`, valeur observée renseignée. `--as-of` doit
-porter un fuseau (`date_sans_fuseau`). Lorsque `--labels` est fourni sans
-`--as-of`, la date de fin de période du lot courant (`max(prediction_at)`) est
-utilisée. Sans `--labels`, la performance reste `non_evaluable`
-(`verite_terrain_absente`) et `--as-of` n'est que recopié dans
-`performance.as_of` (ou `null` s'il est omis).
+`label_known_at >= expires_at + horizon` ; pour Telco, l'horizon contractuel est
+en jours (`survival_3m` : 90 jours, `survival_6m` : 180 jours,
+`survival_12m` : 365 jours) et une date `expires_at` éventuelle s'y ajoute.
+Toute violation est refusée (`fuite_temporelle`, `horizon_incompatible`).
+
+**Règle KKBox `churn_probability` (contrat `docs/contracts/kkbox-churn-v1.md`).**
+`prediction_at` est la veille de l'expiration ciblée : `expires_at =
+prediction_at + 1 jour`, et le label n'est connu qu'à `expires_at + 30 jours`,
+soit J+31 après `prediction_at`. Cette règle ne s'applique qu'à
+`source="kkbox"` avec `score_kind="churn_probability"` ; Telco, AmEx, Banque et
+CLV conservent la règle générique.
+
+- Si `expires_at` est fournie (non nulle) sur une ligne de labels, elle doit
+  être égale à `prediction_at + 1 jour` ; toute ligne contradictoire est
+  refusée par `expires_at_incoherente` (`role="labels"`, `violations`,
+  `relation="expires_at == prediction_at + 1 jour"`, `column="expires_at"`).
+- Si `expires_at` est absente du fichier ou nulle sur une ligne, elle est
+  déduite à `prediction_at + 1 jour` pour cette ligne ; la déduction est
+  documentée par les compteurs `performance.provenance.expires_at.fournies`,
+  `deduites`, `horizon_jours` (30) et `regle`, et par
+  `performance.provenance.verifications` (`expires_at_prediction_plus_un_jour`,
+  `coherence_expires_at_scores_variables`).
+- Pour KKBox, l'horizon contractuel est contrôlé sur l'expiration effective
+  (fournie ou déduite) : `label_known_at >= expires_at + 30 jours`
+  (`relation="expires_at + horizon <= label_known_at"`), sinon refus
+  `horizon_incompatible`. Un label connu à J+30 est donc refusé ; à J+31 il est
+  admissible dès que `--as-of` atteint J+31 ; si `label_known_at` est
+  postérieure (ex. J+35), la ligne reste exclue (`horizon_non_atteint`) jusqu'à
+  cette date réelle. `label_known_at` absente reste classée
+  `date_connaissance_label_absente` (pas de refus technique) et un label
+  postérieur à `--as-of` est exclu (`horizon_non_atteint`).
+- Cohérence croisée : pour KKBox `churn_probability`, `expires_at` portée par
+  les variables et/ou les scores est propagée (valeurs optionnelles ; si les
+  deux sont non nulles et différentes → `expires_at_incoherente`,
+  `relation="expires_at variables == expires_at scores"`). Après jointure avec
+  les labels `(customer_key, prediction_at)`, toute contradiction avec
+  l'expiration des labels (fournie ou déduite) est refusée
+  (`expires_at_incoherente`,
+  `relation="expires_at labels == expires_at scores/variables"`). Les autres
+  sources ne changent pas ; la trame canonique KKBox expose `expires_at` dans
+  `quality.*.schema.observed_columns`.
+
+La maturité est évaluée ligne à ligne : `label_known_at <= as_of`, valeur
+observée renseignée. `--as-of` doit porter un fuseau (`date_sans_fuseau`).
+Lorsque `--labels` est fourni sans `--as-of`, la date de fin de période du lot
+courant (`max(prediction_at)`) est utilisée. Sans `--labels`, la performance
+reste `non_evaluable` (`verite_terrain_absente`) et `--as-of` n'est que recopié
+dans `performance.as_of` (ou `null` s'il est omis).
 
 ### 4.4 Registre T25 (optionnel, lecture seule)
 
@@ -393,6 +447,15 @@ Statuts et motifs de `non_evaluable` : `verite_terrain_absente` (aucun
 `effectif_mature_insuffisant`, `une_seule_classe`. Libellé imposé dans ces cas :
 `performance non évaluable` (`status_label`).
 
+Provenance (`performance.provenance`) : en KKBox `churn_probability`, le bloc
+`expires_at` expose `regle`, `fournies`, `deduites`, `horizon_jours` et
+`date_connaissance_minimale` (`expires_at + 30 jours (J+31 apres
+prediction_at)`), et `verifications` inclut
+`expires_at_prediction_plus_un_jour` et
+`coherence_expires_at_scores_variables`. Pour les autres sources, le bloc
+`expires_at` est absent et `verifications` reste inchangé. En l'absence de
+`--labels`, `performance.provenance` vaut `null`.
+
 ### 5.4 Dégradation de performance (`performance.degradation`)
 
 Règle `degradation_performance` (sévérité `haute`, `enabled=true`,
@@ -462,17 +525,63 @@ rappelle qu'aucun réentraînement ni promotion automatique n'est déclenché.
 ## 6. Sorties
 
 Dossier `--output-dir` obligatoire, refusé sous tout dépôt Git, y compris un
-dépôt tiers englobant le chemin (`sortie_dans_depot`) ; écrit après toutes les
-validations (y compris le registre T25). Aucun horodatage d'exécution n'est
-injecté : un rejeu produit les mêmes mesures, conclusions et identifiants
-d'alerte ; `monitoring_summary.json` et `monitoring_alerts.json` sont
-déterministes octet pour octet. Le HTML Evidently, lui, n'est pas déterministe
-octet pour octet (son hash change entre deux exécutions à contenu et taille
-équivalents). Les fichiers sont en UTF-8, fins de ligne LF.
+dépôt tiers englobant le chemin (`sortie_dans_depot`). Aucun horodatage
+d'exécution n'est injecté : un rejeu produit les mêmes mesures, conclusions et
+identifiants d'alerte ; `monitoring_summary.json` et `monitoring_alerts.json`
+sont déterministes octet pour octet. Le HTML Evidently, lui, n'est pas
+déterministe octet pour octet (son hash change entre deux exécutions à contenu
+et taille équivalents). Les fichiers sont en UTF-8, fins de ligne LF.
+
+**Préparation et publication (garanties).** Une fois toutes les validations
+d'entrée, le registre T25 et les calculs terminés, le dossier de sortie est créé
+et un dossier de staging dédié à l'exécution est ouvert dans le parent de la
+destination (`tempfile.mkdtemp(prefix=".t26-monitoring-", dir=out_dir.parent)`,
+même volume que la destination, hors dépôt Git). Les trois sorties y sont
+entièrement produites puis contrôlées avant toute publication :
+
+1. HTML Evidently écrit dans le staging (`snapshot.save_html`), relu, puis
+   contrôlé avec le résumé et les alertes sérialisés par `_assert_no_identifiers`
+   (aucun identifiant client des deux lots) ; une erreur HTML lève
+   `rapport_html_impossible`, un refus de confidentialité
+   `fuite_identifiant_client`, une erreur de sérialisation JSON
+   `serialisation_impossible`, une erreur d'écriture `ecriture_impossible` ; la
+   destination n'est pas modifiée et le staging est supprimé.
+2. `_validate_staged_outputs` relit les trois fichiers du staging et vérifie :
+   HTML non vide, commençant par `<!DOCTYPE html>`, identique au texte relu ;
+   JSON identiques à la sérialisation, relisibles, avec `alerts`, `counts` et
+   `status` cohérents entre résumé et alertes. Tout écart lève
+   `publication_impossible` (`details={"step": "validation", "raison": ...}`).
+3. `_publish_staged_outputs` prend un verrou inter-processus par destination
+   (fichier `t26-monitoring-locks/<sha256(normcase(chemin résolu))>.lock` dans
+   le dossier temporaire système, hors destination et hors dépôt ; `msvcrt`
+   sous Windows, `flock` sous POSIX ; attente bornée à 300 s). Sous ce verrou,
+   les trois fichiers existants éventuels sont sauvegardés dans
+   `staging/backup` (échec → `publication_impossible`, `step="sauvegarde"`),
+   puis remplacés séquentiellement dans l'ordre HTML, résumé, alertes via
+   `os.replace` depuis le staging (même volume). En cas d'erreur pendant les
+   remplacements, y compris après le premier fichier remplacé, tous les noms
+   cibles sont restaurés depuis la sauvegarde (ou supprimés s'ils n'existaient
+   pas avant) sans repasser par le remplacement faillible, puis
+   `publication_impossible` est levée avec `step="publication"`, `file`,
+   `error`, `published_before_echec`, `restauration_ok`,
+   `restauration_erreurs` ; les autres fichiers de la destination (témoin, etc.)
+   ne sont jamais modifiés.
+4. Dans tous les cas, seul le staging de l'exécution courante est supprimé
+   (`shutil.rmtree(staging, ignore_errors=True)` en `finally`) ; aucun dossier
+   temporaire ne reste dans la destination ni dans son parent.
+
+Deux exécutions concurrentes vers la même destination sont sérialisées par le
+verrou : chaque ensemble publié (HTML + résumé + alertes) est cohérent et
+correspond intégralement à l'une des deux exécutions, sans mélange. Limites :
+la publication reste séquentielle fichier par fichier (pas d'atomicité
+transactionnelle multi-fichiers au niveau du système de fichiers) ; une panne
+totale de la machine ou un verrou externe (antivirus, sauvegarde) entre deux
+remplacements peut nécessiter une relance ; le rollback suppose que la
+destination reste accessible en écriture.
 
 | Fichier | Schéma | Contenu |
 |---|---|---|
-| `evidently_report.html` | Rapport EvidentlyAI 0.7.23 | Rapport HTML autonome : `Dataset Summary` (statistiques par colonne via `DataSummaryPreset`) et `Value Drift` (Wasserstein / Jensen-Shannon), ouvrable dans un navigateur ; tailles mesurées : 3 891 024 à 3 891 623 octets pour 6 colonnes (démo KKBox, 240 lignes), 3 945 041 octets pour 7 colonnes et 50 000 lignes (Banque observée), 4 790 829 octets pour 29 colonnes (Telco CLV, 160 lignes), 11 479 648 octets pour 191 colonnes (AmEx, 160 lignes) ; aucune ligne client |
+| `evidently_report.html` | Rapport EvidentlyAI 0.7.23 | Rapport HTML autonome : `Dataset Summary` (statistiques par colonne via `DataSummaryPreset`) et `Value Drift` (Wasserstein / Jensen-Shannon), ouvrable dans un navigateur ; tailles mesurées : 3 891 024 à 3 891 623 octets pour 6 colonnes (démo KKBox, 240 lignes), 3 945 041 octets pour 7 colonnes et 50 000 lignes (Banque observée), 4 790 829 octets pour 29 colonnes (Telco CLV, 160 lignes), 10 853 559 octets pour 191 colonnes (AmEx synthétique local, 60 lignes par lot ; > 5 Mo pour 160 lignes dans `test_14`) ; aucune ligne client |
 | `monitoring_summary.json` | `monitoring_summary_v1` | `status` (`sans_alerte|alerte`), `rule_version`, `rule_fingerprint`, `source`, `score_kind`, `data_origin`, `model_version`, `feature_version`, `period`, `population`, `batches`, `registry`, `rules_snapshot`, `quality`, `distributions`, `drift`, `performance` (dont `degradation`), `engine` (dont `summary_preset: true`), `alerts`, `alert_counts`, `outputs` |
 | `monitoring_alerts.json` | `monitoring_alerts_v1` | `schema_version`, `rule_version`, `rule_fingerprint`, `status`, `source`, `score_kind`, `counts`, `alerts` |
 
@@ -544,7 +653,12 @@ Principaux codes d'erreur : `lot_vide`, `colonne_obligatoire_absente`,
 `modele_absent_registre`, `registre_ambigu`, `registre_incompatible`,
 `calcul_derive_impossible`, `evidently_indisponible`,
 `rapport_evidently_impossible`, `rapport_html_impossible`,
-`fuite_identifiant_client`, `ecriture_impossible`.
+`fuite_identifiant_client`, `ecriture_impossible`, `expires_at_incoherente`,
+`serialisation_impossible`, `publication_impossible`. Les erreurs de
+publication (`serialisation_impossible`, `publication_impossible`, cette
+dernière avec `details.step` = `validation|preparation|verrou|sauvegarde|publication`)
+sortent en code 2 via `MonitoringEngineError` ; les noms de fichiers, formats
+JSON et codes CLI `0/1/2` sont inchangés.
 
 ## 7. Contrat de sortie pour T27 (Prometheus/Grafana)
 
@@ -586,9 +700,16 @@ registre T25 (`models/lifecycle`) ; T26 n'écrit jamais dans MLflow.
   synthétiques (KKBox, Banque, Telco, AmEx), y compris la régression CLV
   (`telco/revenue_clv`, lot synthétique, horizon `12 mois`). En preuve locale
   réelle, seule la Banque T15 observée est disponible (50 000 lignes par lot,
-  sans labels de vérité terrain) avec KKBox synthétique local (60 lignes par
-  lot, sous le plancher de 100 labels matures pour la dégradation) ; aucun lot
-  local AmEx, Telco ou CLV observé n'a été exécuté.
+  sans labels de vérité terrain). Le lot KKBox synthétique local historique
+  (`C:\Users\eibar\code\pfa-ci\data\churn`, 60 lignes par lot, 360 labels)
+  porte les anciennes hypothèses (`expires_at - prediction_at = 10 jours`,
+  `label_known_at - expires_at = 30 jours`) et est refusé par la règle stricte
+  (`expires_at_incoherente`, 360 violations, code 2, aucune sortie) ; il n'a
+  pas été modifié. Les parcours KKBox matures/précoces/dérive sont couverts par
+  les tests `test_19` à `test_25` et par la démo alignée. Aucun lot local
+  AmEx, Telco ou CLV **observé** n'a été exécuté (des lots synthétiques locaux
+  de contrôle de non-régression existent hors dépôt et ne constituent pas des
+  preuves observées).
 - Le registre T25 est vérifié uniquement en lecture depuis une base SQLite locale
   (`mlflow_sqlite`) ; pas de serveur MLflow distant, pas d'accès aux artefacts,
   pas de contrôle d'historique. La résolution exige `run_id == model_version` et
@@ -604,10 +725,25 @@ registre T25 (`models/lifecycle`) ; T26 n'écrit jamais dans MLflow.
 - Le rapport HTML Evidently combine `DataSummaryPreset` et `ValueDrift` ; la
   qualité détaillée, les distributions, la performance et la dégradation sont
   dans le résumé JSON. Sa taille croît avec le nombre de colonnes (3,9 Mo
-  environ pour 6 à 7 colonnes, 4 790 829 octets pour 29 colonnes, 11 479 648
-  octets pour 191 colonnes). Il n'est pas déterministe octet pour octet
-  (hash différent à taille égale) ; le déterminisme contractuel porte sur
-  `monitoring_summary.json` et `monitoring_alerts.json`.
+  environ pour 6 à 7 colonnes, 4 790 829 octets pour 29 colonnes, 10 853 559
+  octets pour 191 colonnes en local sur 60 lignes par lot). Il n'est pas
+  déterministe octet pour octet (hash différent à taille égale) ; le
+  déterminisme contractuel porte sur `monitoring_summary.json` et
+  `monitoring_alerts.json`. Le rendu a été contrôlé dans le navigateur intégré
+  (Chromium) sur les 7 rapports de la recette du 25/12/2026 (5 démo, Banque
+  observée, Telco CLV ; le HTML AmEx local de 10,8 Mo n'a pas été ouvert) :
+  chargement complet, DOM rendu, `Dataset Summary` et widgets de dérive
+  visibles, seule erreur console un 404 `favicon.ico` ; aucun contrôle pixel ni
+  accessibilité.
+- Publication multi-fichiers : le staging, la validation préalable, le verrou
+  par destination et le rollback protègent le dernier ensemble valide en cas
+  d'échec applicatif ou d'erreur de remplacement (testés dans `test_26`) et
+  empêchent le mélange de deux exécutions concurrentes (`test_27`). Il ne
+  s'agit pas d'une transaction atomique multi-fichiers du système de
+  fichiers : un arrêt brutal de la machine entre deux remplacements, ou une
+  impossibilité de restaurer la destination (droits, verrou externe), peut
+  laisser un ensemble incomplet ; le verrou est local à la machine
+  (dossier temporaire système) et n'orchestre pas plusieurs machines.
 - Les seuils sont calibrés pour des lots d'au moins 50 lignes (minimum 30
   labels matures pour les métriques, 100 observations évaluées par lot pour
   l'alerte de dégradation) ; sur des lots plus petits, les mesures sont marquées
