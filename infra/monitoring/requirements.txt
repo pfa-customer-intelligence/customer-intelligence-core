@@ -1,0 +1,9 @@
+# Dependances isolees de la surveillance T26 (EvidentlyAI).
+# A installer dans un environnement dedie, sans modifier app/backend/requirements.txt.
+evidently==0.7.23
+pandas==2.3.3
+numpy==2.5.5
+scipy==1.18.1
+scikit-learn==1.10.0
+pyarrow==25.0.1
+pytest==8.3.4
