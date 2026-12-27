@@ -53,6 +53,8 @@
     "min_rows_severity": "moyenne",
     "max_missing_rate": 0.05,
     "missing_rate_comparison": ">",
+    "max_missing_rate_increase": 0.05,
+    "missing_rate_increase_comparison": ">",
     "missing_rate_direction": "higher_is_worse",
     "missing_rate_severity": "moyenne",
     "all_null_rate": 1.0,
@@ -131,7 +133,7 @@
       "rule_id": "taux_valeurs_manquantes_depasse",
       "origin": "T26",
       "severity": "moyenne",
-      "description": "Taux de valeurs manquantes d'une colonne surveillee superieur au seuil configure."
+      "description": "Taux de valeurs manquantes d'une colonne du lot courant superieur au seuil configure et en hausse, par rapport au lot de reference, de plus que l'ecart autorise."
     },
     {
       "rule_id": "colonne_entierement_nulle",

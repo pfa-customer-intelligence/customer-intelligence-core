@@ -419,6 +419,8 @@ def _rules_snapshot(rules: dict[str, Any]) -> dict[str, Any]:
             "min_rows_comparison": quality.get("min_rows_comparison", "<"),
             "max_missing_rate": quality["max_missing_rate"],
             "missing_rate_comparison": quality.get("missing_rate_comparison", ">"),
+            "max_missing_rate_increase": quality["max_missing_rate_increase"],
+            "missing_rate_increase_comparison": quality.get("missing_rate_increase_comparison", ">"),
             "all_null_rate": quality.get("all_null_rate", 1.0),
         },
         "performance": {
@@ -574,6 +576,7 @@ def run_monitoring(
             "thresholds": {
                 "min_rows": active_rules["quality"]["min_rows"],
                 "max_missing_rate": active_rules["quality"]["max_missing_rate"],
+                "max_missing_rate_increase": active_rules["quality"]["max_missing_rate_increase"],
                 "all_null_rate": active_rules["quality"].get("all_null_rate", 1.0),
             },
         },

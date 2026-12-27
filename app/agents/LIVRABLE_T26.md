@@ -8,7 +8,8 @@ du code, des tests, des sorties et du patch effectué le 25/12/2026, puis
 corrections des deux constats de l'audit indépendant le 25/12/2026 : maturité
 KKBox J+31 avec `expires_at = prediction_at + 1 jour` et publication protégée
 des trois rapports — staging, validation, verrou, sauvegarde, rollback — sans
-perte du dernier ensemble valide).
+perte du dernier ensemble valide ; correction du 27/12/2026 : manquants comparés
+à la référence et lecture des sorties natives T14 et T15).
 Contrat proposé : [monitoring-v1](../../docs/contracts/monitoring-v1.md).
 Module : [infra/monitoring](../../infra/monitoring/README.md).
 
@@ -23,9 +24,18 @@ Module : [infra/monitoring](../../infra/monitoring/README.md).
   score (0 = mesure réelle, distinct d'`indisponible`).
 - Dérive EvidentlyAI `ValueDrift` par variable, score et classe prédite/segment,
   paramètres centralisés et versionnés (`monitoring_rules_v1`, empreinte
-  SHA-256 `659df7a8671993a3f25c3f8c3ae30d3c1e1582de5ab33c1cf5fa32b489f73508`),
+  SHA-256 `4bfecce1cab38720f270e9337672fd934bd4246506f964d34b04bf0b60a283bc`),
   règle globale d'alerte. Le rapport HTML est enrichi par un `DataSummaryPreset`
   Evidently (section `Dataset Summary`) en plus des `ValueDrift`.
+- **Manquants comparés à la référence** : `taux_valeurs_manquantes_depasse` ne se
+  déclenche que pour le lot courant, si son taux dépasse 5 % **et** s'il a
+  augmenté de plus de 5 points (`max_missing_rate_increase`). Des colonnes
+  structurellement incomplètes (AmEx) ne produisent plus d'alerte quand les deux
+  lots sont identiques.
+- **Sorties natives T14 et T15 lues telles quelles** : une date sans fuseau est
+  lue comme UTC ; `as_of` sert de `prediction_at` et `rule_version` de version du
+  modèle quand ces colonnes manquent. `--as-of` et l'export
+  `app_read.model_metrics` exigent toujours un fuseau.
 - Performance observée uniquement depuis des labels séparés, datés
   (`label_known_at`) et matures à `--as-of` ; sinon « performance non évaluable »
   avec motif. La colonne `label` d'un lot ou d'un export `app_read.model_metrics`
@@ -78,8 +88,8 @@ Module : [infra/monitoring](../../infra/monitoring/README.md).
 | `infra/monitoring/monitoring_rules.json` | Seuils, méthodes, sens des métriques, statuts, bloc `performance.degradation` et catalogue des 9 règles d'alerte T26 |
 | `infra/monitoring/config.py` | Chargement/validation des règles (dont `performance.degradation`), empreinte canonique SHA-256 |
 | `infra/monitoring/contracts.py` | 4 sources (`kkbox`, `amex`, `telco`, `bank`), 10 types de score alignés sur `MODEL_KINDS`, alias de labels |
-| `infra/monitoring/inputs.py` | Lecture Parquet/CSV/JSON, sélection de lot, validation, jointure, compatibilité des populations, refus explicites ; normalisation des variables en une passe (moins de fragmentation pandas sur AmEx) ; `--score-column` physique (repli `label` catégoriel si `value` toute nulle sans option), `score_column` et `score_rows_matched` ; pour KKBox `churn_probability`, propagation optionnelle d'`expires_at` (variables et scores) et refus `expires_at_incoherente` en cas de contradiction (`expires_at variables == expires_at scores`) |
-| `infra/monitoring/quality.py` | Schéma, qualité par colonne, distributions (colonne toute nulle `indisponible` sans moyenne/quantiles), disponibilité du score, findings qualité (seuil de manquants comparé exactement) |
+| `infra/monitoring/inputs.py` | Lecture Parquet/CSV/JSON, dates sans fuseau lues en UTC, correspondances `as_of` → `prediction_at` et `rule_version` → `model_version` appliquées une fois après la lecture, sélection de lot, validation, jointure, compatibilité des populations, refus explicites ; normalisation des variables en une passe (moins de fragmentation pandas sur AmEx) ; `--score-column` physique (repli `label` catégoriel si `value` toute nulle sans option), `score_column` et `score_rows_matched` ; pour KKBox `churn_probability`, propagation optionnelle d'`expires_at` (variables et scores) et refus `expires_at_incoherente` en cas de contradiction (`expires_at variables == expires_at scores`) |
+| `infra/monitoring/quality.py` | Schéma, qualité par colonne, distributions (colonne toute nulle `indisponible` sans moyenne/quantiles), disponibilité du score, findings qualité (manquants du lot courant comparés exactement au seuil et à la référence) |
 | `infra/monitoring/drift.py` | `DataSummaryPreset` + `ValueDrift` Evidently par colonne, statuts/motifs, règle globale, rapport vide de repli ; parsing JSON limité aux métriques `ValueDrift` |
 | `infra/monitoring/performance.py` | Labels séparés, maturité/as_of (défaut : fin de période du lot courant), couverture, métriques binaires/régression/multiclasse (F1 = 0.0 si précision ou rappel indéfini), provenance ; règle KKBox `expires_at = prediction_at + 1 jour`, déduction des `expires_at` absentes/nulles avec compteurs de provenance, contrôle d'horizon `expires_at + 30 jours <= label_known_at` et cohérence croisée labels/lots (`_check_expires_coherence`) ; comparaison (`macro_f1` inclus) et `evaluate_performance_degradation` |
 | `infra/monitoring/registry.py` | Vérification en lecture seule du registre T25 (`verify_registry_model`, `disabled_registry`), codes d'erreur `registre_*`, bloc `registry` sans horodatage |
@@ -87,19 +97,21 @@ Module : [infra/monitoring](../../infra/monitoring/README.md).
 | `infra/monitoring/report.py` | Orchestration, registre vérifié avant Evidently, dégradation ajoutée aux alertes, refus de sortie dans tout dépôt Git (y compris tiers englobant), empreinte/snapshot/alertes dérivés des règles actives, contrôle exhaustif d'absence d'identifiants ; **publication** : staging `.t26-monitoring-*` dans le parent de la destination, sérialisation contrôlée (`serialisation_impossible`), validation des trois fichiers avant publication (`_validate_staged_outputs`), verrou inter-processus par destination (`t26-monitoring-locks/<sha256>.lock` en dossier temporaire système), sauvegarde des trois rapports existants, remplacement séquentiel (`os.replace`), rollback en cas d'échec (`publication_impossible`), nettoyage limité au staging de l'exécution |
 | `infra/monitoring/cli.py` | CLI et codes de sortie 0/1/2, options `--registry-uri`/`--registry-model`, `monitoring_cli_result_v1` / `monitoring_error_v1` |
 | `infra/monitoring/demo.py` | Démo reproductible 5 scénarios + `demo_result.json` (blocs `degradation` et `registry_status` inclus) ; dates KKBox alignées : `expires_at = prediction_at + 1 jour`, `label_known_at = prediction_at + 31 jours`, `effective_horizon_days = 1.0` |
-| `infra/monitoring/test_monitoring.py` | 33 tests automatisés (dont `test_19` à `test_25` régressions KKBox J+31 et `test_26`/`test_27` publication) |
+| `infra/monitoring/test_monitoring.py` | 48 tests automatisés (dont `test_19` à `test_25` régressions KKBox J+31, `test_26`/`test_27` publication, `test_28` à `test_32` manquants comparés à la référence, `test_33` à `test_37` sorties natives T14/T15 et dates) |
 | `infra/monitoring/requirements.txt` | Dépendances isolées : `evidently==0.7.23`, `pandas==2.3.3`, `numpy==2.5.5`, `scipy==1.18.1`, `scikit-learn==1.10.0`, `pyarrow==25.0.1`, `pytest==8.3.4` |
 | `infra/monitoring/README.md` | Guide court d'installation, commandes, registre, sorties, limites |
 | `docs/contracts/monitoring-v1.md` | Contrat T26 : entrées, registre T25, seuils, dégradation, statuts, sorties, contrat T27 |
 
-## Installation et commandes (PowerShell, racine du dépôt)
+## Installation et commandes (racine du dépôt)
 
-```powershell
-python -m venv C:\Users\eibar\code\pfa-ci\.venv-t26
-C:\Users\eibar\code\pfa-ci\.venv-t26\Scripts\python.exe -m pip install -r infra\monitoring\requirements.txt
+Créer l'environnement hors du dépôt, puis l'activer :
+
+```bash
+python -m venv <dossier-hors-depot>/cic-t26
+python -m pip install -r infra/monitoring/requirements.txt
 ```
 
-Environnement vérifié : Python `3.12.10`, Evidently `0.7.23`, pandas `2.3.3`,
+Environnement vérifié : Python `3.12.3` (Linux), Evidently `0.7.23`, pandas `2.3.3`,
 numpy `2.5.5`, scipy `1.18.1`, scikit-learn `1.10.0`, pyarrow `25.0.1`,
 pytest `8.3.4`. API Evidently vérifiée par exécution réelle :
 `Report(metrics=[DataSummaryPreset(columns=[...]), *[ValueDrift(...)]], include_tests=True)`,
@@ -108,40 +120,39 @@ pytest `8.3.4`. API Evidently vérifiée par exécution réelle :
 
 Tests :
 
-```powershell
-cd C:\Users\eibar\.codex\worktrees\t26-monitoring-evidently\customer-intelligence-core
-C:\Users\eibar\code\pfa-ci\.venv-t26\Scripts\python.exe -m pytest -q infra\monitoring\test_monitoring.py
+```bash
+python -m pytest -q infra/monitoring/test_monitoring.py
 ```
 
-Démonstration (sortie hors dépôt ; recette du 25/12/2026) :
+Démonstration (sortie hors dépôt) :
 
-```powershell
-C:\Users\eibar\code\pfa-ci\.venv-t26\Scripts\python.exe -m infra.monitoring.demo --output-dir C:\Users\eibar\AppData\Local\Temp\opencode\t26-relecture-20261225-092954\demo-1
-C:\Users\eibar\code\pfa-ci\.venv-t26\Scripts\python.exe -m infra.monitoring.demo --output-dir C:\Users\eibar\AppData\Local\Temp\opencode\t26-relecture-20261225-092954\demo-2
+```bash
+python -m infra.monitoring.demo --output-dir <dossier-hors-depot>/demo-1
+python -m infra.monitoring.demo --output-dir <dossier-hors-depot>/demo-2
 ```
 
 Surveillance d'un lot — exemple de commande KKBox (lot `2016-12` contre
 `2017-01`, `--as-of 2017-07-31T00:00:00Z`) : cette commande est conservée pour
-la forme, mais le lot local historique `C:\Users\eibar\code\pfa-ci\data\churn`
+la forme, mais le lot local historique `<dossier-hors-depot>/churn`
 porte des labels `expires_at = prediction_at + 10 jours` et est désormais refusé
 par la règle contractuelle (`expires_at_incoherente`, code 2, aucune sortie).
 
-```powershell
-C:\Users\eibar\code\pfa-ci\.venv-t26\Scripts\python.exe -m infra.monitoring.cli `
-  --reference C:\Users\eibar\code\pfa-ci\data\churn\extraction.parquet `
-  --current C:\Users\eibar\code\pfa-ci\data\churn\extraction.parquet `
-  --reference-scores C:\Users\eibar\code\pfa-ci\data\churn\scores.parquet `
-  --current-scores C:\Users\eibar\code\pfa-ci\data\churn\scores.parquet `
-  --reference-batch-id kkbox-synthetic-2016-12 `
-  --current-batch-id kkbox-synthetic-2017-01 `
-  --source kkbox --score-kind churn_probability `
-  --labels C:\Users\eibar\code\pfa-ci\data\churn\labels.parquet `
-  --as-of 2017-07-31T00:00:00Z --data-origin synthetic `
-  --output-dir C:\Users\eibar\AppData\Local\Temp\opencode\t26-relecture-20261225-092954\kkbox-local-legacy\mature
+```bash
+python -m infra.monitoring.cli \
+  --reference <dossier-hors-depot>/churn/extraction.parquet \
+  --current <dossier-hors-depot>/churn/extraction.parquet \
+  --reference-scores <dossier-hors-depot>/churn/scores.parquet \
+  --current-scores <dossier-hors-depot>/churn/scores.parquet \
+  --reference-batch-id kkbox-synthetic-2016-12 \
+  --current-batch-id kkbox-synthetic-2017-01 \
+  --source kkbox --score-kind churn_probability \
+  --labels <dossier-hors-depot>/churn/labels.parquet \
+  --as-of 2017-07-31T00:00:00Z --data-origin synthetic \
+  --output-dir <dossier-hors-depot>/kkbox-mature
 ```
 
 Variante registre T25 (lecture seule, base SQLite locale) : ajouter
-`--registry-uri C:\chemin\hors\depot\tracking.db` (et éventuellement
+`--registry-uri <dossier-hors-depot>/tracking.db` (et éventuellement
 `--registry-model kkbox-churn`).
 
 Variantes KKBox rejouées sur ce lot historique (25/12/2026) : `mature`
@@ -162,7 +173,7 @@ contradictions, classe prédite seule et CLI bout en bout sont couverts par
 | Dérive catégorielle / classe prédite | `jensen_shannon`, seuil `0,15`, min 50, `>=` | `ValueDrift` Evidently | `derive_variable` (moyenne) / `derive_classe_predite` (moyenne) |
 | Dérive globale | part des colonnes `variable`+`score` évaluées dérivées `>= 0,5`, min 2 colonnes | `part_colonnes_derivees` | `derive_globale` (haute) |
 | Effectif | `row_count < 50` | contrôle qualité | `effectif_insuffisant` (moyenne) |
-| Manquants | taux `> 0,05` (5 %) | par colonne surveillée | `taux_valeurs_manquantes_depasse` (moyenne) |
+| Manquants | taux courant `> 0,05` (`max_missing_rate`) et hausse sur la référence `> 0,05` (`max_missing_rate_increase`), comparaisons exactes | par colonne surveillée, lot courant uniquement | `taux_valeurs_manquantes_depasse` (moyenne) |
 | Colonne tout nulle | taux `== 1,0` | score : alerte ; variable obligatoire : refus code 2 | `colonne_entierement_nulle` (haute) |
 | Score absent | aucun score fourni / trouvé | statut `indisponible` | `score_absent` (haute) |
 | Performance | labels matures `>= 30`, 2 classes observées | labels séparés uniquement | `calcule` ou `non_evaluable` + motif, libellé « performance non évaluable » |
@@ -282,17 +293,14 @@ Publication des trois sorties (`report.py`) :
 
 ## Recette — preuves synthétiques (démo reproductible, 5 scénarios)
 
-Commandes (recette du 25/12/2026) :
-`C:\Users\eibar\code\pfa-ci\.venv-t26\Scripts\python.exe -m infra.monitoring.demo --output-dir C:\Users\eibar\AppData\Local\Temp\opencode\t26-relecture-20261225-092954\demo-1`
-puis le même appel avec `demo-2` (journaux `demo-1.log` et `demo-2.log` dans le
-même dossier). Résultat des deux exécutions : code sortie `0`, `status=ok`,
-`all_expected=true`, 5 checks `true`, Evidently `0.7.23`, graine `20261224`,
-240 lignes par lot, empreinte des règles
-`659df7a8671993a3f25c3f8c3ae30d3c1e1582de5ab33c1cf5fa32b489f73508`.
-`demo_result.json` : 21 905 octets ; son SHA-256 diffère entre `demo-1`
-(`3b0a99c0839dd257746cb7cfe551a570f97ff6cad57f6c9d82bc746e6cc735ba`) et
-`demo-2` (`e3bf6b5d548d529b57925ad19e27d372ddda3f7e29ddd592668b88b2bce69394`)
-car il contient le chemin de sortie. Pour chacun des 5 scénarios,
+Commandes (recette du 27/12/2026) :
+`python -m infra.monitoring.demo --output-dir <dossier-hors-depot>/demo-1`
+puis le même appel avec `demo-2`. Résultat des deux exécutions : code sortie
+`0`, `status=ok`, `all_expected=true`, 5 checks `true`, Evidently `0.7.23`,
+graine `20261224`, 240 lignes par lot, empreinte des règles
+`4bfecce1cab38720f270e9337672fd934bd4246506f964d34b04bf0b60a283bc`.
+`demo_result.json` contient le chemin de sortie : sa taille et son SHA-256
+dépendent donc du dossier choisi. Pour chacun des 5 scénarios,
 `monitoring_summary.json` et `monitoring_alerts.json` sont identiques octet pour
 octet entre `demo-1` et `demo-2` ; le HTML diffère d'un tirage à l'autre à
 taille égale (Evidently non déterministe).
@@ -301,7 +309,7 @@ taille égale (Evidently non déterministe).
 |---|---|---|---|
 | `temoin_stable` (lots identiques, labels matures) | Code 0, 0 alerte, dérive nulle, performance calculée, dégradation non détectée | Code 0, `sans_alerte`, 0 alerte ; 6 colonnes `calcule` à `0.0`, part globale `0.0` ; performance référence et courante `calcule` (n=240, accuracy 0.566667, precision 0.524390, recall 0.767857, f1 0.623188, ROC AUC 0.628697, Brier 0.252206) ; `performance.degradation.status="non_detectee"`, 4 checks à `0.0` ; `registry.status="non_configure"` | Conforme |
 | `derive_variable_et_score` (`transaction_count_30d` +5, score +0.18 borné dans [0,1]) | Code 1, alertes dérive variable et score, pas de dérive globale (2/5 < 0.5), pas d'alerte de dégradation | Code 1, `alerte`, 3 alertes : `derive_score` haute `churn_probability` Wasserstein `1.15471056 >= 0.2` (`a060ab83c129a6e7c46cfd53313a8f7f0d195da95e91da5f423ba99d8f3dcb58`) ; `derive_classe_predite` moyenne `label` Jensen-Shannon `0.35317156 >= 0.15` (`488c85bbe79b47d644a498f917111533c98ddd9868010c7a6b4ce5f4438c2277`) ; `derive_variable` moyenne `transaction_count_30d` Wasserstein `1.73206584 >= 0.2` (`818e7349d73ad905f5ef1578a20374562b53b958308e8a697fdb77bd569814b8`) ; part globale `0.4 < 0.5` ; performance courante calculée (accuracy 0.466667, ROC AUC 0.628697) ; dégradation `non_detectee` (ampleurs 0.0, 0.1, -0.013176, -0.0096 sous seuils) | Conforme |
-| `qualite_et_sans_verite_terrain` (12 % manquants sur `paid_amount_30d`, aucun `--labels`) | Code 1, alerte manquants, performance « non évaluable » motif vérité terrain absente, aucune baisse de précision | Code 1, `alerte`, 1 alerte `taux_valeurs_manquantes_depasse` moyenne `paid_amount_30d` `0.120833` (29/240) `> 0.05` (`393d4b4d57316aed1842b18988b8d511cdac7a70006f805b4b44b41f9756fa34`) ; performance référence et courante `non_evaluable` motif `verite_terrain_absente` ; dégradation `non_evaluable` motif `verite_terrain_absente`, aucune alerte ; `label` classé `classe_predite_ou_segment` | Conforme |
+| `qualite_et_sans_verite_terrain` (12 % manquants sur `paid_amount_30d`, aucun `--labels`) | Code 1, alerte manquants, performance « non évaluable » motif vérité terrain absente, aucune baisse de précision | Code 1, `alerte`, 1 alerte `taux_valeurs_manquantes_depasse` moyenne `paid_amount_30d` `0.120833` (29/240) `> 0.05`, référence `0.0`, hausse `0.120833 > 0.05` (`393d4b4d57316aed1842b18988b8d511cdac7a70006f805b4b44b41f9756fa34`) ; performance référence et courante `non_evaluable` motif `verite_terrain_absente` ; dégradation `non_evaluable` motif `verite_terrain_absente`, aucune alerte ; `label` classé `classe_predite_ou_segment` | Conforme |
 | `labels_differes` (`--as-of 2026-03-15`) | Code 0, référence mature calculée, courant exclu (horizon non atteint), dégradation non évaluable | Code 0, `sans_alerte`, 0 alerte ; performance référence `calcule` (n=240, accuracy 0.566667), courante `non_evaluable` motif `horizon_non_atteint` (240 lignes exclues) ; dégradation `non_evaluable` motif `metriques_matures_insuffisantes` | Conforme |
 | `degradation_performance_sans_derive` (variables et score identiques au témoin, labels observés inversés) | Code 1, aucune dérive, performance dégradée, alertes `degradation_performance` | Code 1, `alerte`, 2 alertes haute `degradation_performance` : `brier_score` `0.252206 -> 0.341393` (ampleur `0.089187 >= 0.05`, `dd428ea18272878d45b679edeb501d5f1f29d9cb8580a2887850c02c92e63e6f`) ; `roc_auc` `0.628697 -> 0.371303` (ampleur `0.257394 >= 0.05`, `4854652821efe5b04dad17a05d6ed168d433f010bcb19647e36419c285d99a88`) ; accuracy `0.133334 < 0.15` et f1 `0.088941 < 0.15` non déclenchées ; dérive globale `0.0`, 0 dérive ; `is_simulated=true`, `report_ref.section="performance"` | Conforme |
 
@@ -309,20 +317,18 @@ Empreintes mesurées dans `demo-1` (JSON identiques dans `demo-2`) :
 
 | Scénario | Taille résumé / alertes | SHA-256 résumé | SHA-256 alertes | Taille HTML | SHA-256 HTML demo-1 / demo-2 |
 |---|---:|---|---|---:|---|
-| `temoin_stable` | 37 677 / 363 o | `dda358f9bb9acc573e43e1e6c1f2d03a940d9decf8985c9c2e626473c98ec277` | `b94c0e5a656cb85194f5affd172d168ecc53d4b5626f64737666149cd523463f` | 3 891 024 o | `0769b909…` / `04ecfd13…` |
-| `derive_variable_et_score` | 48 400 / 11 105 o | `eb5516c8d62192bf7d1644471cd5e2413460d38ae1ee4315d499c765d73bee77` | `b3666cb97b7c67604a0d2b40b8c220fd8b68f1f8fa98f9ffaf71a129d2c8a8a5` | 3 891 455 o | `b87a89d9…` / `9ef5c2e2…` |
-| `qualite_et_sans_verite_terrain` | 36 013 / 3 406 o | `a655a7b6065d25e08b4aefa8f87db9f32519b4513ae258020f41f0a1b4b521db` | `b38ad98b39aaf9ebbd65f5a949163d876c00cef0158ffbd9b635aab9f2851359` | 3 891 623 o | `92b9fa1f…` / `7c0f7e63…` |
-| `labels_differes` | 34 645 / 363 o | `c0a10c1a8b04a99076b8e5d637f123704e5a998ca8382ab55c7226ebf9f90c47` | `b94c0e5a656cb85194f5affd172d168ecc53d4b5626f64737666149cd523463f` | 3 891 024 o | `589ee988…` / `5a8bc5f3…` |
-| `degradation_performance_sans_derive` | 45 309 / 7 876 o | `e3962a8c23e6ead8ec8f997c9707f2fc86313ea4e7f90e73ff4d3dddcac8d641` | `b7b05198c6427223d77ea023eeaa9ddb418d7169642cfd5debb334a94295f680` | 3 891 024 o | `dd911c64…` / `73d8d80f…` |
+| `temoin_stable` | 37 806 / 363 o | `2fac479108bafc20c79dfa8e836567cd2cf4dd7ab378e1dec17bedb59bdc8b9d` | `e2a6fd56817bce0bd2ccff1887bf672430e35ed40da89407d27c9f83c77e7a2e` | 3 890 164 o | `603f20fe…` / `64d7502d…` |
+| `derive_variable_et_score` | 48 529 / 11 105 o | `8d6f27b235df8214a7b9db68925b4606bc35c2339820e7e564c9833e5c74763f` | `b791adf37c59071a12fcd0e9992794e592d7deb396dfb1999d59fc57b687d7f7` | 3 890 595 o | `a3c136af…` / `ff335809…` |
+| `qualite_et_sans_verite_terrain` | 36 441 / 3 705 o | `f51ab5bbbc6e2daacf5a779a2492caadb78eedb56538024c9b3d9fdf99f9dbe7` | `460e2de929fba30e2e8962f0292cefae8930fb43ae787a0f5bcfa6f8f06eb522` | 3 890 763 o | `82e4d2d1…` / `7df67776…` |
+| `labels_differes` | 34 774 / 363 o | `799c745d0ac060712ccf187d8f28bfb99a46ee07fd3c563b7700a14b65f0836c` | `e2a6fd56817bce0bd2ccff1887bf672430e35ed40da89407d27c9f83c77e7a2e` | 3 890 164 o | `d22f78ba…` / `e8e7e4ff…` |
+| `degradation_performance_sans_derive` | 45 438 / 7 876 o | `f03b6ff5436f736290af03343f4e9c0e8d111852998a0606c8d2b911eb352b6f` | `b5380790d7b5c43ec1c94ce461e765c17fc7c1569ff1a3d4808c451395387fa4` | 3 890 164 o | `b4c647fb…` / `1834b4f3…` |
 
-Les mesures, seuils, alertes et `alert_id` sont inchangés par rapport aux
-preuves antérieures ; les résumés diffèrent uniquement par l'ajout de
-`expires_at` dans `quality.<lot>.schema.observed_columns` et, pour les quatre
-scénarios avec labels, par `performance.provenance.expires_at` (`regle`,
-`fournies=480`, `deduites=0`, `horizon_jours=30`,
-`date_connaissance_minimale="expires_at + 30 jours (J+31 apres prediction_at)"`)
-et les deux vérifications `expires_at_prediction_plus_un_jour`,
-`coherence_expires_at_scores_variables`. Dates KKBox de la démo : lots
+Les mesures de dérive et de performance, les alertes et les `alert_id` de la démo
+sont inchangés par rapport à la recette du 25/12/2026. Les empreintes changent
+avec celle des règles, le nouveau paramètre dans `rules_snapshot` et
+`quality.thresholds`, et les nouveaux champs de l'alerte de manquants. Pour les
+quatre scénarios avec labels, `performance.provenance.expires_at` indique
+`fournies=480`, `deduites=0`, `horizon_jours=30`. Dates KKBox de la démo : lots
 `2026-01-20` et `2026-02-20`, `expires_at` = +1 jour, `label_known_at` = +31
 jours (`2026-02-20` et `2026-03-23`) ; `labels_differes` (`--as-of
 2026-03-15`) garde la référence mature (n=240) et exclut les 240 lignes du lot
@@ -330,88 +336,66 @@ courant (`horizon_non_atteint`), dégradation `metriques_matures_insuffisantes`.
 
 Rapports HTML Evidently (ouvrables, `<!DOCTYPE html>`, `Dataset Summary`,
 `Value Drift`, Wasserstein, Jensen-Shannon, aucune clé client ni valeur brute
-de ligne ; 3 891 024 à 3 891 623 octets selon le scénario, hash non déterministe
-d'un tirage à l'autre ; ouverts dans le navigateur intégré Chromium : 3 462 à
-3 484 nœuds DOM selon le scénario, `Dataset Summary` et widgets de dérive
-visibles, seule erreur console un 404 `favicon.ico`) :
+de ligne ; 3 890 164 à 3 890 763 octets selon le scénario, hash non déterministe
+d'un tirage à l'autre). Le rendu dans Chromium a été contrôlé le 25/12/2026,
+avant la correction des manquants (`Dataset Summary` et widgets de dérive
+visibles, seule erreur console un 404 `favicon.ico`) ; il n'a pas été recontrôlé
+depuis.
 
-- `C:\Users\eibar\AppData\Local\Temp\opencode\t26-relecture-20261225-092954\demo-1\temoin_stable\evidently_report.html`
-- `C:\Users\eibar\AppData\Local\Temp\opencode\t26-relecture-20261225-092954\demo-1\derive_variable_et_score\evidently_report.html`
-- `C:\Users\eibar\AppData\Local\Temp\opencode\t26-relecture-20261225-092954\demo-1\qualite_et_sans_verite_terrain\evidently_report.html`
-- `C:\Users\eibar\AppData\Local\Temp\opencode\t26-relecture-20261225-092954\demo-1\labels_differes\evidently_report.html`
-- `C:\Users\eibar\AppData\Local\Temp\opencode\t26-relecture-20261225-092954\demo-1\degradation_performance_sans_derive\evidently_report.html`
-
-Résumés et alertes JSON correspondants dans chaque sous-dossier
-(`monitoring_summary.json`, `monitoring_alerts.json`), plus
-`C:\Users\eibar\AppData\Local\Temp\opencode\t26-relecture-20261225-092954\demo-1\demo_result.json`.
+Chaque scénario a son sous-dossier dans `<dossier-hors-depot>/demo-1`, avec
+`evidently_report.html`, `monitoring_summary.json` et `monitoring_alerts.json` ;
+`demo_result.json` est à la racine de `demo-1`.
 Les mêmes fichiers existent dans `demo-2` (JSON identiques octet pour octet,
 HTML de même taille mais hash différent).
 
 ## Recette — preuve réelle locale : Banque T15 observée (50 000 lignes/lot)
 
-Source : affectations Banque T15 `C:\Users\eibar\AppData\Local\Temp\opencode\t26-bank-raw\assign-20200201.parquet`
-et `assign-20200301.parquet`, normalisées en entrées hors dépôt dans
-`C:\Users\eibar\AppData\Local\Temp\opencode\t26-bank-observed\inputs`
+Recette du 25/12/2026, **antérieure à la correction des manquants** et non
+rejouée depuis (les fichiers ne sont pas disponibles ici). Ses empreintes et
+tailles, liées à l'ancienne empreinte de règles, ne sont plus reprises.
+
+Source : deux affectations Banque T15 (`assign-20200201.parquet` et
+`assign-20200301.parquet`), normalisées en entrées hors dépôt
 (`data_origin=observed`, `feature_version=bank_activity_v1`,
 `decision_version=bank_activity_v1`, `model_version=bank_activity_segment_v1`,
 scores export `model_metrics` `kind=segment`, `unit=catégorie`,
 `horizon=30 jours`, lots `bank-activity-20200201` et `bank-activity-20200301`,
 `--as-of 2020-03-01T00:00:00Z`, aucun fichier `--labels`). Aucun identifiant
-client ni donnée brute n'est copié dans le dépôt ; sorties rejouées le
-25/12/2026 dans
-`C:\Users\eibar\AppData\Local\Temp\opencode\t26-relecture-20261225-092954\bank-observed`
-(journal CLI : `bank-observed.cli.json` dans le dossier de recette).
+client ni donnée brute n'est copié dans le dépôt.
 
 | Essai | Résultat attendu | Résultat observé | Verdict |
 |---|---|---|---|
-| Banque observée, 2 lots de 50 000 lignes, `segment`, sans labels terrain | Code 1 (dérive `history_days` attendue), aucune performance inventée, aucune dégradation, rapport HTML enrichi, 0 identifiant | Code 1, `alerte`, 1 alerte `derive_variable` moyenne `history_days` Wasserstein `0.30329392 >= 0.2` (`d77795970004d37928d15b79360807d5bea945c57a1c2a3092e9ba072edd8aaf`) ; autres dérives : `recency_days` `0.06164502`, `operations_30d` `0.0403249`, `active_days_30d` `0.03268241`, `categories_30d` `0.01460781`, `segment` et `label` `0.00713259` (< 0.15) ; part globale `0.16666667` (1/6) non dérivée ; `batches.*.score_column="value"` et `score_rows_matched=50000` (colonne physique lue dans l'export `model_metrics`, format `model_metrics`, `score_present=true`) ; performance référence et courante `non_evaluable` motif `verite_terrain_absente` ; `performance.degradation` `non_evaluable` motif `verite_terrain_absente`, 0 check ; `registry.status="non_configure"` ; HTML 3 945 041 octets avec `Dataset Summary` et `Value Drift` ; 0 occurrence de `bank:ttrs` dans les 3 sorties | Conforme |
+| Banque observée, 2 lots de 50 000 lignes, `segment`, sans labels terrain | Code 1 (dérive `history_days` attendue), aucune performance inventée, aucune dégradation, rapport HTML enrichi, 0 identifiant | Code 1, `alerte`, 1 alerte `derive_variable` moyenne `history_days` Wasserstein `0.30329392 >= 0.2` ; autres dérives : `recency_days` `0.06164502`, `operations_30d` `0.0403249`, `active_days_30d` `0.03268241`, `categories_30d` `0.01460781`, `segment` et `label` `0.00713259` (< 0.15) ; part globale `0.16666667` (1/6) non dérivée ; `batches.*.score_column="value"` et `score_rows_matched=50000` (colonne physique lue dans l'export `model_metrics`, format `model_metrics`, `score_present=true`) ; performance référence et courante `non_evaluable` motif `verite_terrain_absente` ; `performance.degradation` `non_evaluable` motif `verite_terrain_absente`, 0 check ; `registry.status="non_configure"` ; HTML avec `Dataset Summary` et `Value Drift` ; 0 occurrence de `bank:ttrs` dans les 3 sorties | Conforme |
 
-Contrôle de non-régression après les correctifs du 25/12/2026 : les JSON
-`monitoring_summary.json` (39 540 o, SHA-256
-`33064749b36e2a45f9abbbf8d72a808767149d4cbb7969facd60f3aa8c667bf1`) et
-`monitoring_alerts.json` (3 941 o, SHA-256
-`937d4e4fa43ed07c2cca397384e4400d50391f1337b05d9eff44668af06b99cb`) sont
-identiques octet pour octet aux preuves finales antérieures ; même `alert_id`
-`d7779597...`. Le HTML conserve sa taille (3 945 041 octets) et son SHA-256 de
-ce tirage est
-`4695bbe314ac532aef327cf3c16c9f6a8c482fc369ea81fb545cf70763da3eb5` (non
-déterministe d'un tirage à l'autre). Le rapport a été ouvert dans le navigateur
-intégré Chromium (4 273 nœuds DOM, hauteur rendue 9 629 px). Limite : ces
+Limite : ces
 données sont observées mais sans labels de vérité terrain ; la performance
 observée et la dégradation restent donc non évaluables.
 
 ## Recette — contrôles locaux synthétiques de non-régression (hors dépôt)
 
-- **Telco CLV synthétique** (`revenue_clv`, 160 lignes/lot) rejoué dans
-  `C:\Users\eibar\AppData\Local\Temp\opencode\t26-relecture-20261225-092954\telco-clv`
-  (`telco-clv.cli.json`) : code 1, 3 alertes `degradation_performance` haute
-  (mêmes `alert_id` : `mae` `92e7ce0f…`, `r2` `6966344d…`, `rmse` `ef0af2a5…`),
-  `monitoring_summary.json` 111 734 o SHA-256
-  `11bfe8208c99440439886d7de4f4a47f75e2c4101ddc96c972b708fd6202664b` et
-  `monitoring_alerts.json` 11 472 o SHA-256
-  `0a7f2344788c01579cc1b937f1df51b671e5cacb9a19f6d3a6f4106f01b55b64`
-  identiques aux preuves antérieures ; HTML 4 790 829 o SHA-256
-  `1f7b1acf9b1ce5cc6996050f2f4b9790c3afb4d957418383424d78278a3293f6`
-  (16 279 nœuds DOM dans Chromium) ; 29 colonnes à `0.0`, mesures inchangées.
+Contrôles du 25/12/2026, **antérieurs à la correction des manquants** et non
+rejoués depuis. Leurs empreintes et tailles ne sont plus reprises.
+
+- **Telco CLV synthétique** (`revenue_clv`, 160 lignes/lot) : code 1, 3 alertes
+  `degradation_performance` haute (`mae`, `r2`, `rmse`) ; 29 colonnes sans
+  dérive (`0.0`).
 - **AmEx synthétique local** (`default_probability`, 60 lignes/lot, 191
-  colonnes ; entrées hors dépôt `t26-amex-exp-0520h9zg\inputs`) rejoué dans
-  `...\t26-relecture-20261225-092954\amex-local` (`amex-local.cli.json`) :
-  code 1, 109 alertes (2 haute : `derive_globale` `0.56842105 >= 0.5`,
-  `derive_score` `0.20141732 >= 0.2` ; 107 moyenne `derive_variable`),
-  performance calculée (accuracy 0.5 → 0.533333), dégradation `non_evaluable`
-  (`effectif_mature_insuffisant`) ; `monitoring_summary.json` 896 300 o SHA-256
-  `9e3abc9d5e08bd7aaae246269188b5a2d64377900bcaefb6491ac19f68726559` et
-  `monitoring_alerts.json` 379 510 o SHA-256
-  `8f6df3034acad70bea350ca4a24699d267474c0615f4a44bd0a7c225e2382937`
-  identiques aux preuves antérieures ; HTML 10 853 559 o. Ces lots
-  synthétiques locaux sont des contrôles de non-régression, pas des preuves
-  observées.
+  colonnes) : code 1, `derive_globale` `0.56842105 >= 0.5`, `derive_score`
+  `0.20141732 >= 0.2` et des alertes `derive_variable` ; performance calculée
+  (accuracy 0.5 → 0.533333), dégradation `non_evaluable`
+  (`effectif_mature_insuffisant`). Le nombre total d'alertes est à remesurer avec
+  les règles actuelles.
+
+Ces lots synthétiques locaux sont des contrôles de non-régression, pas des
+preuves observées.
 
 Aucun lot local AmEx ou Telco **observé** n'est disponible.
 
 ## Recette — KKBox synthétique local historique : blocage attendu par la règle J+1/J+31
 
-Source locale : `C:\Users\eibar\code\pfa-ci\data\churn\`
+Recette du 25/12/2026, antérieure à la correction des manquants.
+
+Source locale : `<dossier-hors-depot>/churn/`
 (`extraction.parquet`, `scores.parquet`, `labels.parquet`),
 `data_origin=synthetic`, 360 lignes de labels, lots `kkbox-synthetic-2016-12` à
 `kkbox-synthetic-2017-05`. Les fichiers n'ont **pas** été modifiés. Leurs labels
@@ -422,7 +406,7 @@ donc explicitement.
 
 | Essai rejoué le 25/12/2026 | Résultat attendu | Résultat observé | Verdict |
 |---|---|---|---|
-| `mature` (`2016-12` vs `2017-01`, `--as-of 2017-07-31`), `early` (`--as-of 2017-02-01`), `derive` (`2016-12` vs `2017-05`) | Refus code 2, `expires_at_incoherente`, aucune sortie | Les 3 essais : code `2`, `monitoring_error_v1`, `status="invalide"`, `error.code="expires_at_incoherente"`, `details={"role": "labels", "violations": 360, "relation": "expires_at == prediction_at + 1 jour", "column": "expires_at"}` ; dossier de sortie non créé ; journaux `kkbox-local-{mature,early,derive}.cli.json` | Conforme (blocage contractuel attendu) |
+| `mature` (`2016-12` vs `2017-01`, `--as-of 2017-07-31`), `early` (`--as-of 2017-02-01`), `derive` (`2016-12` vs `2017-05`) | Refus code 2, `expires_at_incoherente`, aucune sortie | Les 3 essais : code `2`, `monitoring_error_v1`, `status="invalide"`, `error.code="expires_at_incoherente"`, `details={"role": "labels", "violations": 360, "relation": "expires_at == prediction_at + 1 jour", "column": "expires_at"}` ; dossier de sortie non créé | Conforme (blocage contractuel attendu) |
 
 Les anciennes preuves KKBox matures/précoces/dérive sur ce lot ne sont plus
 valides sous le contrat corrigé : elles ne sont pas reprises comme preuves de
@@ -461,20 +445,24 @@ preuves sur données observées.
 | `test_12_source_banque_segment_bout_en_bout` | `bank` / `segment` (5 variables numériques, export `model_metrics`, unité `catégorie`, horizon `30 jours`) | CLI code 1, 7 colonnes `calcule` à `0.0`, performance multiclasse sur labels matures (référence accuracy 1.0 / macro F1 1.0 ; courant 0.0 / 0.0), dégradation `detectee` sur `accuracy` et `macro_f1` (ampleur 1.0 chacune), 2 alertes `degradation_performance` section `performance`, HTML avec `Dataset Summary`, 0 identifiant |
 | `test_13_source_telco_survie_bout_en_bout` | `telco` / `survival_3m` (23 numériques + 5 catégorielles, scores natifs, horizon `3 mois` = 90 jours) | Orientation `probabilite_survie_inversee`, 30 colonnes évaluées dont `label` (29 colonnes `variable`+`score` dans la règle globale), performance référence accuracy/ROC AUC 1.0 → courant 0.0, dégradation `detectee` sur les 4 métriques binaires, 4 alertes haute, HTML avec `Value Drift` et `Dataset Summary`, 0 identifiant |
 | `test_14_source_amex_defaut_bout_en_bout` | `amex` / `default_probability` (178 numériques + 11 catégorielles = 189 features, horizon `120 jours`) | 191 colonnes `ValueDrift` (`metrics_computed=191`), 190 colonnes dans la règle globale (hors `label`), labels `target` matures, performance calculée (accuracy 1.0), dégradation `non_detectee`, 0 alerte, HTML > 5 Mo avec `Dataset Summary` et `Value Drift`, 0 identifiant |
-| `test_15_source_telco_clv_regression_bout_en_bout` | `telco` / `revenue_clv` (23 numériques + 5 catégorielles, score natif unité `source`, horizon `12 mois` = 365 jours, labels `observed_outcome` à J+370) | 29 colonnes `ValueDrift` (`metrics_computed=29`) toutes à `0.0`, part globale `0.0`/29, aucune dérive ; performance de régression vérifiée indépendamment (numpy) : référence RMSE `12.269985`, MAE `9.76303`, R² `0.998119` ; courante (scores permutés, même distribution) RMSE `393.685929`, MAE `324.362675`, R² `-0.936641` ; dégradation `detectee` : `rmse` relatif `31.085282 >= 0.25`, `mae` relatif `32.223566 >= 0.25`, `r2` absolu `1.93476 >= 0.1` ; 3 alertes `degradation_performance` haute (`mae` `92e7ce0fa8ec4ded0d4d1f2ec7447e230caf87394eb72eb9839ee987bdafd76b`, `r2` `6966344d2b48b68b56c4b3233536053e68cb2f839e31afe181e0293aee194944`, `rmse` `ef0af2a55ddb4cef0eda659821d460226b14b706a657149ee237f2b3b95189bf`) ; HTML 4 790 829 octets avec `Dataset Summary` et `Value Drift` ; 0 identifiant |
+| `test_15_source_telco_clv_regression_bout_en_bout` | `telco` / `revenue_clv` (23 numériques + 5 catégorielles, score natif unité `source`, horizon `12 mois` = 365 jours, labels `observed_outcome` à J+370) | 29 colonnes `ValueDrift` (`metrics_computed=29`) toutes à `0.0`, part globale `0.0`/29, aucune dérive ; performance de régression vérifiée indépendamment (numpy) : référence RMSE `12.269985`, MAE `9.76303`, R² `0.998119` ; courante (scores permutés, même distribution) RMSE `393.685929`, MAE `324.362675`, R² `-0.936641` ; dégradation `detectee` : `rmse` relatif `31.085282 >= 0.25`, `mae` relatif `32.223566 >= 0.25`, `r2` absolu `1.93476 >= 0.1` ; 3 alertes `degradation_performance` haute (`mae` `92e7ce0fa8ec4ded0d4d1f2ec7447e230caf87394eb72eb9839ee987bdafd76b`, `r2` `6966344d2b48b68b56c4b3233536053e68cb2f839e31afe181e0293aee194944`, `rmse` `ef0af2a55ddb4cef0eda659821d460226b14b706a657149ee237f2b3b95189bf`) ; HTML avec `Dataset Summary` et `Value Drift` ; 0 identifiant |
 
 ## Tests automatisés
 
-Commande : `C:\Users\eibar\code\pfa-ci\.venv-t26\Scripts\python.exe -m pytest -q infra\monitoring\test_monitoring.py`
-Résultat du rejeu complet du 25/12/2026 (journal
-`C:\Users\eibar\AppData\Local\Temp\opencode\t26-relecture-20261225-092954\pytest-full.log`) :
-**33 passed, 0 failed, 0 skipped**, 10 warnings tiers, 313,87 s. `pip check` :
-code 0, « No broken requirements found. » (journal `pip-check.log`).
+Commande : `python -m pytest -q infra/monitoring/test_monitoring.py`
+Résultat du 27/12/2026 : **48 passed, 0 failed, 0 skipped**, suite complète
+exécutée en groupes parallèles. `pip check` : « No broken requirements found. »
 Warnings : `DeprecationWarning` `numpy.core` et `LitestarDeprecationWarning`
 `Dependency`/`DependencyKwarg` émis par les dépendances internes d'Evidently ;
 aucun avertissement du code T26.
 
-Régressions avant/après correction : sur le code audité (`f0e9ffe4...`), les
+Correction du 27/12/2026 : sur le code précédent (`ce85443`), les nouveaux tests
+échouaient tous sauf `test_36`, qui protège un comportement déjà en place
+(`--as-of` sans fuseau refusé). Seul test existant modifié : `test_17`, dont le
+petit lot est chargé comme lot courant, car la règle des manquants ne s'applique
+plus au lot de référence.
+
+Régressions de la correction du 25/12/2026 : sur le code audité (`f0e9ffe4...`), les
 9 nouveaux tests `test_19` à `test_27` donnaient **6 failed / 3 passed**
 (`FFF.F.FF.` : `test_19` `DID NOT RAISE`, `test_20`, `test_21`, `test_23`,
 `test_25` `KeyError: 'expires_at'`, `test_26` assertion de publication ; `test_22`,
@@ -489,7 +477,7 @@ précédent comptait 24 tests ; aucun test existant n'a été supprimé.
 | `test_02_derive_variable_numerique` | 2 — dérive d'une variable numérique, alerte `derive_variable`, seuil et sens |
 | `test_03_derive_score_dans_intervalle_zero_un` | 3 — dérive du score `churn_probability` dans [0,1], alerte `derive_score` |
 | `test_03b_regle_globale_derive` | Règle globale `derive_globale` (part >= 0,5, 5 colonnes évaluées) |
-| `test_04_qualite_taux_valeurs_manquantes` | 4 — taux de manquants 12,5 % > 5 %, alerte qualité |
+| `test_04_qualite_taux_valeurs_manquantes` | 4 — taux de manquants 12,5 % > 5 % et hausse de 12,5 points sur la référence, alerte qualité |
 | `test_05_absence_verite_terrain_label_classe_predite` | 5 — export `model_metrics` sans labels (`score_input_format="model_metrics"`, `score_column="value"`, `score_rows_matched=160`), forte dérive, performance « non évaluable » (`verite_terrain_absente`), dégradation `non_evaluable` (`verite_terrain_absente`), aucune baisse de précision ; `--score-column colonne_inexistante` refusé (`colonne_obligatoire_absente`) sans sortie |
 | `test_06_labels_differes_maturite_et_une_seule_classe` | 6 — labels différés (90 matures / 70 exclus, dégradation `effectif_mature_insuffisant`), métriques comparées à un calcul sklearn indépendant, horizon non atteint (`metriques_matures_insuffisantes`), une seule classe, `label_known_at` absent, `--as-of` omis avec labels → `performance.as_of="2026-02-20T00:00:00Z"` (fin de période du lot courant) et les deux lots `horizon_non_atteint` |
 | `test_07_entrees_invalides_et_codes_sortie` | 7 — lot vide, colonne absente, colonne obligatoire toute nulle, domaine, doublons, probabilité hors [0,1], source/version/clé incompatibles, jointure incompatible, `--score-column` explicite absente (avec fichier de scores et en score inline), fuites temporelles, horizon, provenance, mélange de lots, sortie dans le dépôt (code 2) |
@@ -504,10 +492,10 @@ précédent comptait 24 tests ; aucun test existant n'a été supprimé.
 | `test_11_registre_t25_lecture_seule_et_contrats` | Registre T25 sur base SQLite temporaire (DDL MLflow minimal, `ModelRegistry.register_version` / `promote`) : succès CLI (`registry_status=verifie`, bloc `registry` complet, alias `champion`, `is_champion=true`), `--registry-model` optionnel, `non_configure`, erreurs code 2 (`registre_invalide`, `registre_indisponible`, `modele_absent_registre`, `registre_ambigu`, `registre_incompatible` avec `blocking_reasons` dont `data_origin` déclarée divergente), avertissements `decision_version` divergente et `data_origin` absente (`data_origin_compatible=null`), résolution explicite d'un run ambigu, SHA-256 et mtime de la base inchangés |
 | `test_12_source_banque_segment_bout_en_bout` | Parcours Banque synthétique complet (drift, performance multiclasse, dégradation, alertes, HTML enrichi, absence d'identifiants ; `score_column="value"`, `score_rows_matched=160`, `rows_without_score=0` pour l'export `model_metrics`) |
 | `test_13_source_telco_survie_bout_en_bout` | Parcours Telco synthétique complet (orientation survie inversée, 30 colonnes évaluées dont `label` ; règle globale sur 29 colonnes `variable`+`score`, dégradation binaire, 4 alertes, HTML) |
-| `test_14_source_amex_defaut_bout_en_bout` | Parcours AmEx synthétique complet (189 features, 191 mesures `ValueDrift`, performance binaire, dégradation non détectée, HTML > 5 Mo avec `Dataset Summary` et `Value Drift` ; 10 853 559 octets mesurés sur le lot local AmEx à 60 lignes/lot) |
-| `test_15_source_telco_clv_regression_bout_en_bout` | Parcours Telco CLV synthétique complet : 29 colonnes `ValueDrift` sans dérive, performance de régression (`revenue_clv`, horizon `12 mois`, labels `observed_outcome` séparés) comparée à un calcul numpy indépendant, dégradation `detectee` sur `rmse`/`mae` (relatifs) et `r2` (absolu), 3 alertes `degradation_performance` section `performance`, HTML enrichi (4 790 829 octets), 0 identifiant |
+| `test_14_source_amex_defaut_bout_en_bout` | Parcours AmEx synthétique complet (189 features, 191 mesures `ValueDrift`, performance binaire, dégradation non détectée, HTML > 5 Mo avec `Dataset Summary` et `Value Drift`) |
+| `test_15_source_telco_clv_regression_bout_en_bout` | Parcours Telco CLV synthétique complet : 29 colonnes `ValueDrift` sans dérive, performance de régression (`revenue_clv`, horizon `12 mois`, labels `observed_outcome` séparés) comparée à un calcul numpy indépendant, dégradation `detectee` sur `rmse`/`mae` (relatifs) et `r2` (absolu), 3 alertes `degradation_performance` section `performance`, HTML enrichi, 0 identifiant |
 | `test_16_score_column_explicite_et_physique_modele_metrics` | `--score-column` explicite existant honoré sur export `model_metrics` (colonne alternative lue, `score_column` reflétée, valeurs utilisées) ; export sans ligne pour le lot courant → `score_absent`, `score_column="churn_probability"`, `score_rows_matched=0` ; colonne explicite absente refusée avant filtre de lot (tuples) et sans fichier de scores (inline) ; score catégoriel Banque avec `value` toute nulle sans option → repli `label` (`score_present=true`, `score_rows_matched=160`) ; `--score-column value` explicite honoré même toute-nul (`colonne_entierement_nulle`) |
-| `test_17_f1_distributions_nulles_et_seuil_exact` | F1 binaire `0.0` sans prédiction positive (`precision=null`, `recall=0.0`) et sans positif observé (`precision=null`, `recall=null`, `roc_auc=null`) ; distribution d'une colonne `label` entièrement nulle (`status="indisponible"`, `reason="colonne_entierement_nulle"`, `count=0`, `missing_rate=1.0`, `availability_rate=0.0`, finding `colonne_entierement_nulle` de rôle `classe_predite_ou_segment`) ; seuil de manquants comparé exactement (`1/3 > 0.333333` déclenche malgré l'arrondi à 6 décimales) |
+| `test_17_f1_distributions_nulles_et_seuil_exact` | F1 binaire `0.0` sans prédiction positive (`precision=null`, `recall=0.0`) et sans positif observé (`precision=null`, `recall=null`, `roc_auc=null`) ; distribution d'une colonne `label` entièrement nulle (`status="indisponible"`, `reason="colonne_entierement_nulle"`, `count=0`, `missing_rate=1.0`, `availability_rate=0.0`, finding `colonne_entierement_nulle` de rôle `classe_predite_ou_segment`) ; seuil de manquants comparé exactement sur le lot courant (`1/3 > 0.333333` déclenche malgré l'arrondi à 6 décimales) |
 | `test_18_identifiants_complets_depot_tiers_et_regles_personnalisees` | `_sample_identifiers` retourne les 120 identifiants uniques (pas seulement tête/queue) ; `_assert_no_identifiers` détecte un identifiant au-delà de 600 caractères et ne déclenche pas sur un préfixe sans clé connue ; `validate_output_dir` refuse un sous-dossier d'un dépôt Git tiers (`.git` créé dans `tmp_path`) et accepte un dossier hors dépôt ; règles personnalisées (`min_rows=500`) → empreinte `rule_fingerprint(custom)` dans résumé, `rules_snapshot`, alertes JSON et alertes, différente de `RULES_FINGERPRINT`, avec `alert_id` T24 inchangé car `schema_version` inchangé |
 | `test_19_kkbox_horizon_j30_refuse_avec_et_sans_expires_at` | (1) Label connu à J+30, avec `expires_at` fournie, colonne absente ou `expires_at` nulle (déduite) → `horizon_incompatible`, `relation="expires_at + horizon <= label_known_at"`, `horizon_days=30`, `violations=320` (2 lots × 160), aucune sortie créée |
 | `test_20_kkbox_horizon_j31_admissible_avec_et_sans_expires_at` | (2) J+31 avec `expires_at` fournie / colonne absente / nulle / partiellement nulle (80 lignes par lot) → `calcule`, n=160, métriques attendues identiques, compteurs `fournies`/`deduites` exacts (`0`/`320` ou `160`/`160`), `horizon_jours=30`, règle mentionnant `prediction_at + 1 jour`, 3 sorties produites |
@@ -518,16 +506,26 @@ précédent comptait 24 tests ; aucun test existant n'a été supprimé.
 | `test_25_kkbox_cli_bout_en_bout_maturite_effectifs_et_valeurs` | (7) CLI sur 160 observations/lot, labels courants 100 à J+31, 40 à J+35, 20 sans date, `expires_at` à moitié nulle : code 0 sans alerte ; référence 160 matures/évaluées ; courant 160 appariés, 20 `date_connaissance_label_absente`, 40 `horizon_non_atteint`, 100 matures/évalués, taux 0.625/0.625/1.0, métriques conformes au calcul indépendant ; provenance 160 fournies / 160 déduites ; JSON et HTML cohérents, aucun identifiant client |
 | `test_26_publication_echecs_preservent_le_dernier_ensemble_valide` | Publication : premier ensemble valide + témoin, puis échecs séparés (HTML partiel, refus confidentialité sur destination existante et vierge, sérialisation JSON, écriture JSON, panne au 2ᵉ remplacement sur destination existante et vierge) → 3 SHA-256 et témoin intacts après chaque échec, aucun staging résiduel, aucun rapport rejeté dans la destination, rollback sans `_replace_file` (`restauration_ok=true`, `published_before_echec=[HTML]`), puis succès publié cohérent |
 | `test_27_publication_concurrente_meme_destination` | Deux sous-processus concurrents (`drift` ralenti à 0,35 s par remplacement) vers la même destination : les deux réussissent, les 2 JSON finaux (SHA-256) correspondent exactement à l'un des deux résultats solo, alertes/résumé cohérents, HTML valide, témoin intact, aucun `.t26-monitoring-*` résiduel |
+| `test_28_amex_manquants_structurels_identiques_sans_alerte` | AmEx, 200 lignes/lot, colonnes à 96 %, 30 % et 20 % de manquants dans les deux lots : code 0, 0 alerte, taux visibles dans le résumé, nouveau paramètre dans `rules_snapshot` et `quality.thresholds` |
+| `test_29_amex_hausse_des_manquants_une_seule_alerte` | Même cas, une colonne de 30 % à 45 % : exactement 1 alerte, sur cette colonne, avec `reference_missing_rate`, `missing_rate_increase` et `max_missing_rate_increase` |
+| `test_30_hausse_de_cinq_points_exacte_puis_juste_au_dessus` | 10 % → 15 % et 15 % → 20 % : aucune alerte ; une ligne de plus : une alerte ; 0 % → 5 % pile : aucune alerte |
+| `test_31_manquants_seulement_dans_la_reference` | Manquants dans la référence seule : aucune alerte ; série de référence indisponible : taux de référence 0 |
+| `test_32_parametre_hausse_manquants_obligatoire_et_valide` | 6 cas : paramètre absent, booléen, négatif, `NaN`, infini ou texte refusé au chargement des règles |
+| `test_33_sortie_native_t14_sans_fuseau` | CLI sur les colonnes de `score_frame` (T14), `prediction_at` sans fuseau dans les variables et les scores : code 0, périodes en UTC, un client non éligible |
+| `test_34_sortie_native_t15_fichier_unique` | CLI sur les colonnes de `segment_bank` (T15), `as_of` de type date et `rule_version`, un seul fichier par lot : code 0, `model_version="bank_activity_v1"` |
+| `test_35_priorite_prediction_at_et_model_version` | `prediction_at` et `model_version`/`version` gardent la priorité ; sinon `as_of` et `rule_version` sont utilisées |
+| `test_36_as_of_sans_fuseau_toujours_refuse` | `--as-of` sans fuseau : code 2, `date_sans_fuseau`, aucune sortie |
+| `test_37_dates_sans_fuseau_lues_en_utc_et_dates_invalides_refusees` | Dates sans fuseau lues en UTC ; texte non ISO et nombres refusés (`date_invalide`) ; export `model_metrics` sans fuseau toujours refusé |
 
 ## Audit et non-régression
 
-- Modifications limitées à 21 fichiers : `infra/__init__.py`, 17 fichiers sous
+- Modifications limitées à 22 fichiers : `infra/__init__.py`, 17 fichiers sous
   `infra/monitoring/` (`README.md`, `__init__.py`, `alerts.py`, `cli.py`,
   `config.py`, `contracts.py`, `demo.py`, `drift.py`, `errors.py`, `inputs.py`,
   `monitoring_rules.json`, `performance.py`, `quality.py`, `registry.py`,
   `report.py`, `requirements.txt`, `test_monitoring.py`, plus suppression de
-  `.gitkeep`) et les deux livrables `docs/contracts/monitoring-v1.md` et
-  `app/agents/LIVRABLE_T26.md` ; aucun fichier backend, frontend, modèle,
+  `.gitkeep`) et les documents `docs/contracts/monitoring-v1.md`,
+  `app/agents/LIVRABLE_T26.md` et `app/agents/LIVRABLE_T25.md` (chemins) ; aucun fichier backend, frontend, modèle,
   `models/lifecycle`, Docker, `alerts_rules.json` T24 ou
   `app/backend/requirements.txt` n'est modifié. Aucune dépendance DuckDB ajoutée.
 - Le refactor de `_normalize_feature_frame` (construction du DataFrame en une
@@ -536,8 +534,8 @@ précédent comptait 24 tests ; aucun test existant n'a été supprimé.
   de `batches.*.score_column` (`segment` → `value`) provient du correctif
   d'audit, pas du refactor. Le contrôle ciblé après les correctifs d'audit est
   décrit dans la recette Banque ci-dessus.
-- Correctifs d'audit intégrés (aucun changement de seuil ni de l'empreinte
-  `659df7a8...` des règles par défaut) :
+- Premiers correctifs d'audit (sans changement de seuil ni d'empreinte des règles
+  à cette date) :
   - `inputs.py` : `--score-column` explicite validé avant filtre de lot (fichier
     de scores, export `model_metrics`, score inline) ; repli documenté sur
     `label` pour un score catégoriel dont `value` est entièrement nulle sans
@@ -600,6 +598,13 @@ précédent comptait 24 tests ; aucun test existant n'a été supprimé.
   - documentation alignée : règle J+31 et déduction `expires_at`, compteurs de
     provenance, garanties et limites de publication, nouveaux codes d'erreur,
     recette du 25/12/2026, blocage attendu du lot KKBox legacy.
+- **Correction du 27/12/2026** (code précédent `ce85443`) : `monitoring_rules.json`
+  et `config.py` (paramètre `max_missing_rate_increase` obligatoire, version
+  `monitoring_rules_v1` conservée, nouvelle empreinte), `quality.py` (manquants du
+  lot courant comparés à la référence), `report.py` (paramètre reporté dans le
+  résumé), `inputs.py` (dates sans fuseau et correspondances T15), `demo.py`
+  (dossier par défaut), `test_monitoring.py`, et documentation. Dans
+  `LIVRABLE_T25.md`, seuls les chemins de la commande de démonstration changent.
 - `git diff --check` et `git diff --cached --check` : propres.
 - Sorties de démo, de tests et d'essais toutes hors dépôt ; le contrôle
   `validate_output_dir` refuse tout chemin sous un dépôt Git, y compris un
@@ -609,14 +614,14 @@ précédent comptait 24 tests ; aucun test existant n'a été supprimé.
   `18b9097352f6b60483a9bff16640553b72e69de4` (« T26: surveillance des donnees
   et modeles avec EvidentlyAI (OPS-03) »), `f0e9ffe45e320e8f0f01051810bc5d9a84e73730`
   (correctifs et livrable du premier audit), puis commit local des corrections
-  de l'audit indépendant (KKBox J+31 et publication) — HEAD de la branche, hash
-  reporté dans le compte rendu de remise. Aucun push, merge ni PR.
+  de l'audit indépendant (KKBox J+31 et publication) — `ce85443`. La correction du 27/12/2026
+  s'ajoute dans un commit distinct de la même branche.
 
 ## Limites et points à valider
 
 - Preuves locales : Banque T15 observée (2 lots de 50 000 lignes/lot, sans
   labels de vérité terrain : performance et dégradation non évaluables). Le lot
-  KKBox synthétique local historique (`C:\Users\eibar\code\pfa-ci\data\churn`,
+  KKBox synthétique local historique (`<dossier-hors-depot>/churn`,
   60 lignes/lot, 360 labels, `expires_at - prediction_at = 10 jours`) est refusé
   par la règle contractuelle (`expires_at_incoherente`, 360 violations, code 2,
   aucune sortie) et n'a pas été modifié : il n'est plus une preuve jouable des
@@ -640,10 +645,9 @@ précédent comptait 24 tests ; aucun test existant n'a été supprimé.
   destination non accessible en écriture peut empêcher le rollback ; le verrou
   (dossier temporaire système `t26-monitoring-locks`) est local à la machine.
   Contrôle navigateur : rendu réel des 7 HTML de la recette (5 démo, Banque
-  observée, Telco CLV) dans Chromium (chargement complet, DOM, `Dataset
+  observée, Telco CLV) le 25/12/2026, avant la correction des manquants, dans Chromium (chargement complet, DOM, `Dataset
   Summary`, widgets de dérive, aucune erreur hors `favicon.ico` 404), sans
-  inspection pixel ni accessibilité ; le HTML AmEx local (10,8 Mo) n'a pas été
-  ouvert.
+  inspection pixel ni accessibilité ; le HTML AmEx local n'a pas été ouvert.
 - Registre T25 : optionnel, lecture seule, SQLite local uniquement ; pas de
   serveur MLflow distant ni d'accès aux artefacts ; `model_version` doit être un
   `run_id` enregistré une seule fois (sinon `registre_ambigu` ou
@@ -658,11 +662,9 @@ précédent comptait 24 tests ; aucun test existant n'a été supprimé.
   significativité, exige au moins 100 observations évaluées par lot et ne
   déclenche jamais de réentraînement ni de promotion ; elle signale une
   dégradation observée à investiguer.
-- Le rapport HTML Evidently pèse 3,89 à 3,95 Mo environ pour 6 à 7 colonnes
-  (3 891 024 à 3 945 041 octets), 4 790 829 octets pour 29 colonnes (Telco CLV)
-  et 10 853 559 octets pour 191 colonnes (AmEx synthétique local, 60 lignes par
-  lot ; > 5 Mo pour 160 lignes dans `test_14`) ; il ne contient que des
-  agrégats, sans identifiant client. Il n'est pas déterministe octet pour octet
+- Le rapport HTML Evidently pèse 3 890 164 à 3 890 763 octets pour les 6 colonnes
+  de la démo et plus de 5 Mo pour les 191 colonnes AmEx (160 lignes par lot,
+  `test_14`) ; il ne contient que des agrégats, sans identifiant client. Il n'est pas déterministe octet pour octet
   (hash différent à taille égale) ; le déterminisme contractuel porte sur
   `monitoring_summary.json` et `monitoring_alerts.json`.
 - Aucun blocage technique du module. Seule limite de rejeu : le lot KKBox
@@ -683,10 +685,11 @@ l'alerte de dégradation `degradation_performance` ; 4 sources et 10 types de
 score contractualisés ; vérification optionnelle en lecture seule du registre
 T25 (`--registry-uri`, `--registry-model`) ; seuils versionnés
 `monitoring_rules_v1` (9 règles) ; sorties HTML/JSON/alertes hors dépôt ; CLI
-codes 0/1/2 ; démo déterministe 5 scénarios ; **33 tests** couvrant les 8
+codes 0/1/2 ; démo déterministe 5 scénarios ; **48 tests** couvrant les 8
 scénarios, la dégradation (binaire, multiclasse, régression CLV), le registre
 T25, les 4 sources, les contrôles d'audit (score, seuils exacts, identifiants,
 règles personnalisées), la maturité KKBox J+1/J+31 (`test_19` à `test_25`) et
-la publication sûre des trois rapports (`test_26`/`test_27`) ; documentation et
-contrat T27.
-Aucun changement backend/frontend/modèles. Refs #26.
+la publication sûre des trois rapports (`test_26`/`test_27`), les manquants comparés
+à la référence et les sorties natives T14/T15 (`test_28` à `test_37`) ;
+documentation et contrat T27.
+Aucun changement backend/frontend/modèles. Closes #26.

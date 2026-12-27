@@ -14,12 +14,14 @@ label connu à J+31).
 
 ## Installation (environnement dédié, hors dépôt)
 
-```powershell
-python -m venv C:\Users\eibar\code\pfa-ci\.venv-t26
-C:\Users\eibar\code\pfa-ci\.venv-t26\Scripts\python.exe -m pip install -r infra\monitoring\requirements.txt
+Créer l'environnement hors du dépôt, l'activer, puis depuis la racine du dépôt :
+
+```bash
+python -m venv <dossier-hors-depot>/cic-t26
+python -m pip install -r infra/monitoring/requirements.txt
 ```
 
-Version vérifiée par exécution réelle : Python 3.12.10, `evidently==0.7.23`
+Version vérifiée par exécution réelle : Python 3.12.3, `evidently==0.7.23`
 (API `Report(metrics=[DataSummaryPreset(...), ValueDrift(...)], include_tests=True)`,
 `Dataset.from_pandas(..., data_definition=DataDefinition(...))`,
 `snapshot.dict()`, `snapshot.save_html()`).
@@ -28,58 +30,56 @@ Version vérifiée par exécution réelle : Python 3.12.10, `evidently==0.7.23`
 
 Depuis la racine du dépôt :
 
-```powershell
-C:\Users\eibar\code\pfa-ci\.venv-t26\Scripts\python.exe -m pip check
-C:\Users\eibar\code\pfa-ci\.venv-t26\Scripts\python.exe -m pytest -q infra\monitoring\test_monitoring.py
-C:\Users\eibar\code\pfa-ci\.venv-t26\Scripts\python.exe -m infra.monitoring.demo --output-dir C:\Users\eibar\AppData\Local\Temp\opencode\t26-relecture-20261225-092954\demo-1
-C:\Users\eibar\code\pfa-ci\.venv-t26\Scripts\python.exe -m infra.monitoring.demo --output-dir C:\Users\eibar\AppData\Local\Temp\opencode\t26-relecture-20261225-092954\demo-2
+```bash
+python -m pip check
+python -m pytest -q infra/monitoring/test_monitoring.py
+python -m infra.monitoring.demo --output-dir <dossier-hors-depot>/demo-1
+python -m infra.monitoring.demo --output-dir <dossier-hors-depot>/demo-2
 ```
 
-La suite compte 33 tests (scénarios 1 à 8, dégradation de performance, registre
+Sans `--output-dir`, la démo écrit dans
+`<dossier temporaire système>/t26-monitoring-demo`.
+
+La suite compte 48 tests (scénarios 1 à 8, dégradation de performance, registre
 T25 en lecture seule, parcours bout en bout Banque/Telco (survie et CLV
 `revenue_clv`)/AmEx sur lots synthétiques, intégration Evidently réelle,
 colonne de score physique, F1 et distributions nulles, seuil de manquants
 exact, identifiants complets, règles personnalisées, régressions KKBox
-`test_19` à `test_25` et publication `test_26`/`test_27`). La démo est
+`test_19` à `test_25`, publication `test_26`/`test_27`, manquants comparés à la
+référence `test_28` à `test_32`, sorties natives T14/T15 et dates
+`test_33` à `test_37`). La démo est
 déterministe (graine `20261224`, 240 lignes synthétiques KKBox,
 `churn_probability`) et rejoue cinq scénarios via la vraie CLI : témoin stable,
 dérive variable + score, qualité (manquants) sans vérité terrain, labels
 différés et dégradation de performance sans dérive (labels observés inversés).
 Elle produit `demo_result.json` avec `all_expected`.
 
-Résultats mesurés du 25/12/2026 (rejeu de la recette dans
-`C:\Users\eibar\AppData\Local\Temp\opencode\t26-relecture-20261225-092954`) :
-`pip check` → « No broken requirements found. » (code 0) ; `pytest -q` →
-**33 passed, 0 failed, 0 skipped, 10 warnings tiers en 313,87 s** (les
-avertissements viennent d'Evidently : `DeprecationWarning` `numpy.core` et
-`LitestarDeprecationWarning` `Dependency`/`DependencyKwarg`, aucun du code T26).
-Après correction, les tests de régression échouaient sur le code audité
-(`6 failed / 3 passed`) et passent tous. Démonstration : code sortie `0`,
+Résultats mesurés le 27/12/2026 (Linux, Python 3.12.3) : `pip check` → « No
+broken requirements found. » ; suite complète → **48 passed, 0 failed,
+0 skipped**, exécutée en groupes parallèles (les avertissements viennent
+d'Evidently, aucun du code T26). Démonstration : code de sortie `0`,
 `all_expected=true`, 5 checks `true`, Evidently `0.7.23`, empreinte des règles
-`659df7a8671993a3f25c3f8c3ae30d3c1e1582de5ab33c1cf5fa32b489f73508` ; les JSON
+`4bfecce1cab38720f270e9337672fd934bd4246506f964d34b04bf0b60a283bc` ; les JSON
 `monitoring_summary.json` et `monitoring_alerts.json` sont identiques octet
 pour octet entre `demo-1` et `demo-2` (le HTML diffère d'un tirage à l'autre à
 taille égale). Dans les scénarios avec labels, `performance.provenance.expires_at`
-indique `fournies=480`, `deduites=0`, `horizon_jours=30`. Les 7 rapports HTML
-de la recette (5 démo, Banque observée, Telco CLV) ont été ouverts dans le
-navigateur intégré (Chromium) : chargement complet, DOM rendu, `Dataset
-Summary` et widgets de dérive visibles, aucun identifiant client, seule erreur
-console un 404 `favicon.ico` (contrôle de rendu, pas pixel ni accessibilité) ;
-le HTML AmEx local (10,8 Mo) n'a pas été ouvert dans le navigateur.
+indique `fournies=480`, `deduites=0`, `horizon_jours=30`. Le rendu des rapports
+HTML dans un navigateur (démo, Banque observée, Telco CLV) a été contrôlé le
+25/12/2026, avant la correction des manquants ; il n'a pas été recontrôlé depuis.
 
 ## Commande de surveillance
 
-```powershell
-C:\Users\eibar\code\pfa-ci\.venv-t26\Scripts\python.exe -m infra.monitoring.cli `
-  --reference <variables_reference.parquet> `
-  --current <variables_courant.parquet> `
-  --reference-scores <scores_reference.parquet> `
-  --current-scores <scores_courant.parquet> `
-  --reference-batch-id <lot_reference> `
-  --current-batch-id <lot_courant> `
-  --source kkbox --score-kind churn_probability `
-  --labels <labels.parquet> --as-of 2017-07-31T00:00:00Z `
-  --output-dir C:\Users\eibar\AppData\Local\Temp\opencode\t26-monitoring
+```bash
+python -m infra.monitoring.cli \
+  --reference variables_reference.parquet \
+  --current variables_courant.parquet \
+  --reference-scores scores_reference.parquet \
+  --current-scores scores_courant.parquet \
+  --reference-batch-id lot_reference \
+  --current-batch-id lot_courant \
+  --source kkbox --score-kind churn_probability \
+  --labels labels.parquet --as-of 2017-07-31T00:00:00Z \
+  --output-dir <dossier-hors-depot>/t26-monitoring
 ```
 
 Options principales : `--reference`, `--current`, `--source`, `--score-kind`,
@@ -100,6 +100,17 @@ Avec `--labels` sans `--as-of`, la fin de période du lot courant
 performance reste `non_evaluable` et `--as-of` est seulement recopié dans
 `performance.as_of`.
 
+Sorties natives T14 et T15 : elles sont lues telles quelles, sans conversion
+préalable. Une date sans fuseau est lue comme UTC (T14 publie `prediction_at`
+sans fuseau) ; une date avec fuseau est convertie en UTC ; une date invalide est
+refusée. Dans un fichier de variables ou de scores natif, `as_of` sert de
+`prediction_at` si cette colonne est absente, et `rule_version` sert de version
+du modèle si `model_version` et `version` sont absentes (cas T15) ; sinon
+`prediction_at` et `model_version`/`version` gardent la priorité. Une sortie T15
+porte variables et segment : un seul fichier par lot suffit, sans fichier de
+scores. `--as-of` et l'export `app_read.model_metrics` exigent toujours un fuseau
+(`date_sans_fuseau`).
+
 Règle KKBox `churn_probability` (contrat `docs/contracts/kkbox-churn-v1.md`) :
 `prediction_at` est la veille de l'expiration ciblée, `expires_at =
 prediction_at + 1 jour`, et le label n'est connu qu'à `expires_at + 30 jours`
@@ -116,7 +127,7 @@ effective (`label_known_at >= expires_at + 30 jours`, sinon
 est propagée et confrontée aux labels pour la même observation
 (`expires_at_incoherente` en cas de contradiction). Les autres sources et
 scores (Telco, AmEx, Banque, CLV) gardent la règle générique. Le lot KKBox
-synthétique local historique `C:\Users\eibar\code\pfa-ci\data\churn` (labels à
+synthétique local historique, hors dépôt (`<dossier-hors-depot>/churn`) (labels à
 `expires_at - prediction_at = 10 jours`) est refusé par cette règle stricte :
 3 essais `mature`/`early`/`derive` → code 2, `expires_at_incoherente`,
 `violations=360`, aucune sortie.
@@ -142,9 +153,8 @@ aucun horodatage.
 
 `monitoring_summary.json` et `monitoring_alerts.json` sont déterministes octet
 pour octet ; le HTML Evidently ne l'est pas (hash différent à taille égale).
-Tailles HTML mesurées : 3,89 à 3,95 Mo pour 6 à 7 colonnes, 4 790 829 octets
-pour 29 colonnes (Telco CLV), 10 853 559 octets pour 191 colonnes (AmEx
-synthétique local, 60 lignes par lot).
+Tailles HTML mesurées sur la démo : 3 890 164 à 3 890 763 octets pour
+6 colonnes. La taille croît avec le nombre de colonnes.
 
 Publication : après validation complète (entrées, registre T25, calculs), un
 staging `.t26-monitoring-*` est créé dans le parent de la destination (même
@@ -178,13 +188,14 @@ inchangés.
 ## Paramètres et statuts
 
 Tous les seuils par défaut sont dans `infra/monitoring/monitoring_rules.json`
-(`monitoring_rules_v1`, empreinte SHA-256 `659df7a8...` reportée dans chaque
+(`monitoring_rules_v1`, empreinte SHA-256 `4bfecce1...` reportée dans chaque
 sortie et chaque alerte) ; l'empreinte, la version et le catalogue des alertes
 sont dérivés des règles actives : dérive numérique/probabilité Wasserstein
 >= 0,2 (min 50), catégorielle Jensen-Shannon >= 0,15 (min 50), règle globale
 part de colonnes dérivées >= 0,5 (min 2 colonnes évaluées), effectif minimal 50,
-taux de manquants comparé exactement `missing / rows > 5 %` (jamais sur le taux
-arrondi), colonne toute nulle == 100 %, performance >= 30 labels matures.
+taux de manquants du lot courant `> 5 %` et en hausse de plus de 5 points sur la
+référence (comparaisons exactes sur les effectifs ; un écart de 5 points pile ne
+déclenche rien ; référence indisponible = 0), colonne toute nulle == 100 %, performance >= 30 labels matures.
 Statuts de mesure : `calcule` (0 est une mesure réelle), `indisponible` (score
 absent ou colonne toute nulle), `non_evaluable` (effectif insuffisant ou
 conditions manquantes). Une distribution de colonne entièrement nulle est
@@ -225,7 +236,7 @@ ou `verifie`. Erreurs code 2 : `registre_invalide`, `registre_indisponible`,
   d'un run distinct.
 - Preuves locales : Banque T15 observée (2 lots de 50 000 lignes, sans labels
   de vérité terrain : performance et dégradation `non_evaluable`). Le lot KKBox
-  synthétique local historique (`C:\Users\eibar\code\pfa-ci\data\churn`, 60
+  synthétique local historique (`<dossier-hors-depot>/churn`, 60
   lignes/lot, 360 labels, `expires_at - prediction_at = 10 jours`) est refusé
   par la règle KKBox J+1/J+31 (`expires_at_incoherente`, 360 violations, code
   2) et n'a pas été modifié ; les scénarios KKBox sont couverts par les tests
@@ -234,11 +245,10 @@ ou `verifie`. Erreurs code 2 : `registre_invalide`, `registre_indisponible`,
   Telco, horizon `12 mois`), sont couvertes par les tests bout en bout sur lots
   synthétiques (des lots synthétiques locaux Banque/Telco CLV/AmEx servent
   uniquement de contrôle de non-régression, sans valeur de preuve observée).
-- Le rapport HTML Evidently pèse 3 891 024 à 3 945 041 octets pour 6 à 7
-  colonnes, 4 790 829 octets pour 29 colonnes (Telco CLV) et 10 853 559 octets
-  pour les 191 colonnes AmEx (60 lignes/lot en local ; > 5 Mo pour 160 lignes
-  dans `test_14`) ; il ne contient que des agrégats, sans identifiant client,
-  et n'est pas déterministe octet pour octet.
+- Le rapport HTML Evidently pèse 3 890 164 à 3 890 763 octets pour les
+  6 colonnes de la démo et plus de 5 Mo pour les 191 colonnes AmEx
+  (160 lignes par lot, `test_14`) ; il ne contient que des agrégats, sans
+  identifiant client, et n'est pas déterministe octet pour octet.
 - Publication : verrou et staging locaux à la machine ; pas d'atomicité
   transactionnelle multi-fichiers (un arrêt brutal entre deux remplacements ou
   une destination non inscriptible peut empêcher le rollback) ; le dossier de
@@ -248,28 +258,28 @@ ou `verifie`. Erreurs code 2 : `registre_invalide`, `registre_indisponible`,
   la colonne `label` surveillée est alors la classe prédite ou le segment
   publié par le lot de scores.
 
-## Recette du 25/12/2026 — empreintes mesurées
+## Recette du 27/12/2026 — empreintes mesurées
 
-Dossier de recette :
-`C:\Users\eibar\AppData\Local\Temp\opencode\t26-relecture-20261225-092954`.
 SHA-256 de `monitoring_summary.json` / `monitoring_alerts.json` (identiques
 entre `demo-1` et `demo-2`) et taille du HTML :
 
 | Scénario | Taille résumé / alertes | SHA-256 résumé | SHA-256 alertes | Taille HTML |
 |---|---:|---|---|---:|
-| `temoin_stable` | 37 677 / 363 o | `dda358f9bb9acc573e43e1e6c1f2d03a940d9decf8985c9c2e626473c98ec277` | `b94c0e5a656cb85194f5affd172d168ecc53d4b5626f64737666149cd523463f` | 3 891 024 o |
-| `derive_variable_et_score` | 48 400 / 11 105 o | `eb5516c8d62192bf7d1644471cd5e2413460d38ae1ee4315d499c765d73bee77` | `b3666cb97b7c67604a0d2b40b8c220fd8b68f1f8fa98f9ffaf71a129d2c8a8a5` | 3 891 455 o |
-| `qualite_et_sans_verite_terrain` | 36 013 / 3 406 o | `a655a7b6065d25e08b4aefa8f87db9f32519b4513ae258020f41f0a1b4b521db` | `b38ad98b39aaf9ebbd65f5a949163d876c00cef0158ffbd9b635aab9f2851359` | 3 891 623 o |
-| `labels_differes` | 34 645 / 363 o | `c0a10c1a8b04a99076b8e5d637f123704e5a998ca8382ab55c7226ebf9f90c47` | `b94c0e5a656cb85194f5affd172d168ecc53d4b5626f64737666149cd523463f` | 3 891 024 o |
-| `degradation_performance_sans_derive` | 45 309 / 7 876 o | `e3962a8c23e6ead8ec8f997c9707f2fc86313ea4e7f90e73ff4d3dddcac8d641` | `b7b05198c6427223d77ea023eeaa9ddb418d7169642cfd5debb334a94295f680` | 3 891 024 o |
+| `temoin_stable` | 37 806 / 363 o | `2fac479108bafc20c79dfa8e836567cd2cf4dd7ab378e1dec17bedb59bdc8b9d` | `e2a6fd56817bce0bd2ccff1887bf672430e35ed40da89407d27c9f83c77e7a2e` | 3 890 164 o |
+| `derive_variable_et_score` | 48 529 / 11 105 o | `8d6f27b235df8214a7b9db68925b4606bc35c2339820e7e564c9833e5c74763f` | `b791adf37c59071a12fcd0e9992794e592d7deb396dfb1999d59fc57b687d7f7` | 3 890 595 o |
+| `qualite_et_sans_verite_terrain` | 36 441 / 3 705 o | `f51ab5bbbc6e2daacf5a779a2492caadb78eedb56538024c9b3d9fdf99f9dbe7` | `460e2de929fba30e2e8962f0292cefae8930fb43ae787a0f5bcfa6f8f06eb522` | 3 890 763 o |
+| `labels_differes` | 34 774 / 363 o | `799c745d0ac060712ccf187d8f28bfb99a46ee07fd3c563b7700a14b65f0836c` | `e2a6fd56817bce0bd2ccff1887bf672430e35ed40da89407d27c9f83c77e7a2e` | 3 890 164 o |
+| `degradation_performance_sans_derive` | 45 438 / 7 876 o | `f03b6ff5436f736290af03343f4e9c0e8d111852998a0606c8d2b911eb352b6f` | `b5380790d7b5c43ec1c94ce461e765c17fc7c1569ff1a3d4808c451395387fa4` | 3 890 164 o |
 
-Autres contrôles de non-régression (hors dépôt) :
+Autres contrôles, exécutés hors dépôt le 25/12/2026, **avant** la comparaison des
+manquants à la référence et avec l'ancienne empreinte de règles. Ils n'ont pas été
+rejoués : leurs empreintes et tailles ne sont donc plus reprises.
 
-| Recette | Sortie | Résumé (taille, SHA-256) | Alertes (taille, SHA-256) | HTML |
-|---|---|---|---|---|
-| Banque T15 observée (50 000 lignes/lot) | code 1, 1 alerte `derive_variable` `history_days` `0.30329392 >= 0.2` (`d7779597…`), JSON identiques aux preuves antérieures | 39 540 o, `33064749b36e2a45f9abbbf8d72a808767149d4cbb7969facd60f3aa8c667bf1` | 3 941 o, `937d4e4fa43ed07c2cca397384e4400d50391f1337b05d9eff44668af06b99cb` | 3 945 041 o, SHA `4695bbe314ac532aef327cf3c16c9f6a8c482fc369ea81fb545cf70763da3eb5` |
-| Telco CLV synthétique | code 1, 3 alertes `degradation_performance` (`mae`, `r2`, `rmse`), JSON identiques aux preuves antérieures | 111 734 o, `11bfe8208c99440439886d7de4f4a47f75e2c4101ddc96c972b708fd6202664b` | 11 472 o, `0a7f2344788c01579cc1b937f1df51b671e5cacb9a19f6d3a6f4106f01b55b64` | 4 790 829 o, SHA `1f7b1acf9b1ce5cc6996050f2f4b9790c3afb4d957418383424d78278a3293f6` |
-| AmEx synthétique local (60 lignes/lot, 191 colonnes) | code 1, 109 alertes (2 haute, 107 moyenne), JSON identiques aux preuves antérieures | 896 300 o, `9e3abc9d5e08bd7aaae246269188b5a2d64377900bcaefb6491ac19f68726559` | 379 510 o, `8f6df3034acad70bea350ca4a24699d267474c0615f4a44bd0a7c225e2382937` | 10 853 559 o |
-| KKBox synthétique local historique (`data\churn`, 3 essais) | code 2, `expires_at_incoherente`, 360 violations, aucune sortie | — | — | — |
+| Recette | Constat avant correction |
+|---|---|
+| Banque T15 observée (50 000 lignes/lot) | code 1, 1 alerte `derive_variable` `history_days` `0.30329392 >= 0.2` |
+| Telco CLV synthétique | code 1, 3 alertes `degradation_performance` (`mae`, `r2`, `rmse`) |
+| AmEx synthétique local (60 lignes/lot, 191 colonnes) | code 1, alertes de dérive ; nombre d'alertes à remesurer avec les règles actuelles |
+| KKBox synthétique local historique (3 essais) | code 2, `expires_at_incoherente`, 360 violations, aucune sortie |
 
 Voir le contrat détaillé : `docs/contracts/monitoring-v1.md`.

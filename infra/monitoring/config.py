@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -67,9 +68,14 @@ def load_rules(path: Path | None = None) -> dict[str, Any]:
         "quality",
         (
             "min_rows", "min_rows_severity", "max_missing_rate",
-            "missing_rate_severity", "all_null_severity", "score_absent_severity",
+            "max_missing_rate_increase", "missing_rate_severity", "all_null_severity",
+            "score_absent_severity",
         ),
     )
+    increase = rules["quality"]["max_missing_rate_increase"]
+    if (not isinstance(increase, (int, float)) or isinstance(increase, bool)
+            or not math.isfinite(increase) or increase < 0):
+        raise ValueError("Parametre max_missing_rate_increase invalide dans quality.")
     _require_section(
         rules,
         "performance",

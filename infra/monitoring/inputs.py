@@ -21,6 +21,7 @@ import json
 import math
 import re
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -144,16 +145,42 @@ def read_table(path: Path, role: str) -> pd.DataFrame:
     return frame
 
 
-def parse_utc_series(series: pd.Series, *, role: str, column: str) -> pd.Series:
-    """Convertit une colonne d'instants en UTC ; refuse les dates naives."""
-    if isinstance(series.dtype, pd.DatetimeTZDtype):
-        return series.dt.tz_convert("UTC")
-    if pd.api.types.is_datetime64_dtype(series):
+def _normalize_native_columns(frame: pd.DataFrame) -> pd.DataFrame:
+    """Aligne les noms de colonnes T15 (``as_of``, ``rule_version``) sur ceux de T26.
+
+    Une colonne ``prediction_at``, ``model_version`` ou ``version`` presente garde
+    la priorite. L'export ``app_read.model_metrics`` ne passe pas par cette fonction.
+    """
+    aliases: dict[str, pd.Series] = {}
+    if "prediction_at" not in frame.columns and "as_of" in frame.columns:
+        aliases["prediction_at"] = frame["as_of"]
+    if not {"model_version", "version"} & set(frame.columns) and "rule_version" in frame.columns:
+        aliases["model_version"] = frame["rule_version"]
+    return frame.assign(**aliases) if aliases else frame
+
+
+def _require_timezone(series: pd.Series, *, role: str, column: str) -> None:
+    """Refuse les dates sans fuseau (export ``app_read.model_metrics``)."""
+    def is_naive(value: Any) -> bool:
+        try:
+            return not _is_missing_scalar(value) and pd.Timestamp(value).tzinfo is None
+        except Exception:
+            return False  # parse_utc_series signale la date invalide.
+
+    if pd.api.types.is_datetime64_dtype(series) or any(map(is_naive, series.tolist())):
         raise MonitoringInputError(
             "date_sans_fuseau",
             f"La colonne {column} du lot {role} doit porter un fuseau horaire (UTC).",
             details={"role": role, "column": column},
         )
+
+
+def parse_utc_series(series: pd.Series, *, role: str, column: str) -> pd.Series:
+    """Convertit une colonne d'instants en UTC ; une date sans fuseau est lue comme UTC."""
+    if isinstance(series.dtype, pd.DatetimeTZDtype):
+        return series.dt.tz_convert("UTC")
+    if pd.api.types.is_datetime64_dtype(series):
+        return series.dt.tz_localize("UTC")
     parsed: list[Any] = []
     for value in series.tolist():
         if _is_missing_scalar(value):
@@ -165,6 +192,9 @@ def parse_utc_series(series: pd.Series, *, role: str, column: str) -> pd.Series:
                 text = text[:-1] + "+00:00"
             try:
                 stamp = pd.Timestamp(text)
+                if stamp.tzinfo is None:
+                    # Sans fuseau, seul le format ISO 8601 est accepte (ni "now", ni 01/02/2026).
+                    datetime.fromisoformat(text)
             except Exception as exc:
                 raise MonitoringInputError(
                     "date_invalide",
@@ -173,6 +203,8 @@ def parse_utc_series(series: pd.Series, *, role: str, column: str) -> pd.Series:
                 ) from exc
         else:
             try:
+                if isinstance(value, (bool, int, float, np.number)):
+                    raise TypeError("un nombre n'est pas une date")
                 stamp = pd.Timestamp(value)
             except Exception as exc:
                 raise MonitoringInputError(
@@ -183,13 +215,7 @@ def parse_utc_series(series: pd.Series, *, role: str, column: str) -> pd.Series:
         if stamp is pd.NaT or pd.isna(stamp):
             parsed.append(pd.NaT)
             continue
-        if stamp.tzinfo is None:
-            raise MonitoringInputError(
-                "date_sans_fuseau",
-                f"La colonne {column} du lot {role} doit porter un fuseau horaire (UTC).",
-                details={"role": role, "column": column},
-            )
-        parsed.append(stamp.tz_convert("UTC"))
+        parsed.append(stamp.tz_localize("UTC") if stamp.tzinfo is None else stamp.tz_convert("UTC"))
     try:
         return pd.to_datetime(pd.Series(parsed, index=series.index), utc=True)
     except Exception as exc:
@@ -829,6 +855,9 @@ def _prepare_scores_model_metrics(
     meta["threshold"] = threshold_col
     meta["decision_version"] = decision_version
 
+    for column in ("as_of", "expires_at"):
+        if column in selected.columns:
+            _require_timezone(selected[column], role=f"scores {role}", column=column)
     prediction = parse_utc_series(selected["as_of"], role=f"scores {role}", column="as_of")
     if prediction.isna().any():
         raise MonitoringInputError(
@@ -1081,7 +1110,8 @@ def _prepare_scores(
             explicit_column=score_column,
         )
     return _prepare_scores_tuples(
-        frame, role=role, batch_id=batch_id, source=source, score=score, explicit_column=score_column,
+        _normalize_native_columns(frame), role=role, batch_id=batch_id, source=source,
+        score=score, explicit_column=score_column,
     )
 
 
@@ -1205,7 +1235,7 @@ def load_batch(
     score = resolve_score(score_kind, source)
     kkbox_expiry_rule = source == "kkbox" and score.kind == "churn_probability"
     contract = source_contract(source)
-    features_raw_all = read_table(path, role)
+    features_raw_all = _normalize_native_columns(read_table(path, role))
     if features_raw_all.empty:
         raise MonitoringInputError("lot_vide", f"Le lot {role} est vide (0 ligne).", details={"role": role})
     if scores_path is None and score_column is not None and score_column not in features_raw_all.columns:

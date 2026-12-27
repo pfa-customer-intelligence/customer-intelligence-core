@@ -19,6 +19,7 @@ import subprocess
 import sys
 import types
 import warnings
+from datetime import date, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -27,7 +28,7 @@ import pytest
 
 from infra.monitoring import cli, report as report_module
 from infra.monitoring.alerts import alert_id
-from infra.monitoring.config import RULES, RULES_FINGERPRINT, rule_fingerprint
+from infra.monitoring.config import RULES, RULES_FINGERPRINT, load_rules, rule_fingerprint
 from infra.monitoring.contracts import (
     AMEX_CATEGORICAL_FEATURES,
     AMEX_NUMERIC_FEATURES,
@@ -39,7 +40,7 @@ from infra.monitoring.contracts import (
     resolve_score,
 )
 from infra.monitoring.errors import MonitoringEngineError, MonitoringInputError
-from infra.monitoring.inputs import load_batch
+from infra.monitoring.inputs import load_batch, parse_utc_series
 from infra.monitoring.performance import (
     _binary_metrics,
     _multiclass_metrics,
@@ -48,6 +49,7 @@ from infra.monitoring.performance import (
 )
 from infra.monitoring.quality import (
     _quality_findings_for_batch,
+    evaluate_quality_and_distributions,
     monitored_columns,
     summarize_batch_distributions,
 )
@@ -2597,9 +2599,8 @@ def test_13_source_telco_survie_bout_en_bout(tmp_path):
     assert "telco:syn-" not in alerts_text
 
 
-def _make_amex_case() -> dict[str, tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]]:
+def _make_amex_case(n: int = N_ROWS) -> dict[str, tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]]:
     rng = np.random.default_rng(SEED + 1401)
-    n = N_ROWS
     feature_values: dict[str, object] = {}
     for name in AMEX_NUMERIC_FEATURES:
         feature_values[name] = np.round(rng.normal(10.0, 3.0, n), 6)
@@ -3137,7 +3138,7 @@ def test_17_f1_distributions_nulles_et_seuil_exact(tmp_path):
     small_path = tmp_path / "small_features.parquet"
     small_features.to_parquet(small_path, index=False)
     small_batch = load_batch(
-        role="reference",
+        role="current",
         path=small_path,
         batch_id="lot-small",
         source=SOURCE,
@@ -3925,3 +3926,309 @@ def test_27_publication_concurrente_meme_destination(tmp_path):
     assert "Value Drift" in html_final
     assert _sha256_file(witness) == witness_hash
     assert list(tmp_path.glob(".t26-monitoring-*")) == []
+
+
+# ---------------------------------------------------------------------------
+# Manquants compares a la reference et sorties natives T14/T15.
+# ---------------------------------------------------------------------------
+
+MISSING_RULE = "taux_valeurs_manquantes_depasse"
+
+
+def _missing_alerts(items: list[dict]) -> list[dict]:
+    return [item for item in items if item["rule_id"] == MISSING_RULE]
+
+
+def _set_missing(frame: pd.DataFrame, column: str, count: int) -> None:
+    """Rend nulles ``count`` lignes reparties ; les masques croissants sont emboites."""
+    order = np.random.default_rng(SEED).permutation(len(frame))
+    frame.loc[order[:count], column] = np.nan
+
+
+def _run_amex_missing(tmp_path: Path, capsys, current_counts: dict[str, int]) -> tuple[int, dict]:
+    # 200 lignes : 96 %, 30 % et 20 % de manquants structurels exacts.
+    reference_counts = {"P_2": 192, "D_39": 60, "B_1": 40}
+    case = _make_amex_case(200)
+    for side, counts in (("reference", reference_counts),
+                         ("current", {**reference_counts, **current_counts})):
+        for column, count in counts.items():
+            _set_missing(case[side][0], column, count)
+    paths = _write_case(tmp_path / "inputs", case)
+    out = tmp_path / "out"
+    code, _payload, _stderr = _call_cli(capsys, _cli_argv(
+        paths, out, labels=False, as_of=None, source="amex", score_kind="default_probability",
+        reference_batch_id="amex-ref-2026-01", current_batch_id="amex-cur-2026-02",
+    ))
+    return code, _read_outputs(out)[0]
+
+
+def test_28_amex_manquants_structurels_identiques_sans_alerte(tmp_path, capsys):
+    code, summary = _run_amex_missing(tmp_path, capsys, {})
+    assert _missing_alerts(summary["alerts"]) == []
+    assert summary["alerts"] == []
+    assert code == 0
+    # Les taux des deux lots restent visibles dans le resume.
+    for side in ("reference", "current"):
+        columns = summary["quality"][side]["columns"]
+        assert [columns[name]["missing_rate"] for name in ("P_2", "D_39", "B_1")] == [0.96, 0.3, 0.2]
+    assert summary["rules_snapshot"]["quality"]["max_missing_rate_increase"] == 0.05
+    assert summary["rules_snapshot"]["quality"]["missing_rate_increase_comparison"] == ">"
+    assert summary["quality"]["thresholds"]["max_missing_rate_increase"] == 0.05
+
+
+def test_29_amex_hausse_des_manquants_une_seule_alerte(tmp_path, capsys):
+    code, summary = _run_amex_missing(tmp_path, capsys, {"D_39": 90})
+    assert code == 1
+    assert len(summary["alerts"]) == 1
+    alert = summary["alerts"][0]
+    _check_alert_contract(alert, source="amex")
+    assert alert["rule_id"] == MISSING_RULE
+    assert alert["target_name"] == "D_39"
+    assert alert["period"]["batch_role"] == "current"
+    assert alert["measured_value"] == 0.45
+    assert alert["threshold"] == 0.05
+    assert alert["comparison"] == ">"
+    assert alert["details"]["reference_missing_rate"] == 0.3
+    assert alert["details"]["missing_rate_increase"] == 0.15
+    assert alert["details"]["max_missing_rate_increase"] == 0.05
+    assert "30.00%" in alert["message"]
+
+
+def _kkbox_missing_findings(
+    base: Path, reference_count: int, current_count: int, *, case: dict | None = None,
+) -> list[dict]:
+    case = _make_case() if case is None else case
+    _set_missing(case["reference"][0], "paid_amount_30d", reference_count)
+    _set_missing(case["current"][0], "paid_amount_30d", current_count)
+    paths = _write_case(base, case, include_labels=False)
+    batches = [
+        load_batch(role=role, path=paths[f"{role}_features"], batch_id=batch_id, source=SOURCE,
+                   score_kind=SCORE_KIND, score_column=None, scores_path=paths[f"{role}_scores"])
+        for role, batch_id in (("reference", REF_BATCH), ("current", CUR_BATCH))
+    ]
+    quality, _distributions, findings = evaluate_quality_and_distributions(
+        *batches, resolve_score(SCORE_KIND, SOURCE), RULES,
+    )
+    assert quality["reference"]["columns"]["paid_amount_30d"]["missing_count"] == reference_count
+    return _missing_alerts(findings)
+
+
+def test_30_hausse_de_cinq_points_exacte_puis_juste_au_dessus(tmp_path):
+    # 160 lignes : 10 % -> 15 %, puis 15 % -> 20 % (0.2 - 0.15 > 0.05 en flottants).
+    assert _kkbox_missing_findings(tmp_path / "exact_10_15", 16, 24) == []
+    assert _kkbox_missing_findings(tmp_path / "exact_15_20", 24, 32) == []
+    # Une ligne de plus suffit a depasser l'ecart autorise.
+    above = _kkbox_missing_findings(tmp_path / "au_dessus", 16, 25)
+    assert [(item["batch"], item["column"]) for item in above] == [("current", "paid_amount_30d")]
+    assert above[0]["details"]["missing_rate_increase"] == 0.05625
+    # Le taux courant doit aussi depasser 5 % : 0 % -> 5 % pile ne declenche rien.
+    assert _kkbox_missing_findings(tmp_path / "taux_5", 0, 8) == []
+
+
+def test_31_manquants_seulement_dans_la_reference(tmp_path):
+    assert _kkbox_missing_findings(tmp_path / "inputs", 48, 0) == []
+
+    # Serie de reference indisponible (classe predite absente) : taux de reference 0.
+    case = _make_case()
+    case["reference"] = (case["reference"][0], case["reference"][1].drop(columns=["risk_class"]), None)
+    _set_missing(case["current"][1], "risk_class", 16)
+    findings = _kkbox_missing_findings(tmp_path / "classe_absente", 0, 0, case=case)
+    assert [item["column"] for item in findings] == ["label"]
+    assert findings[0]["details"]["reference_missing_rate"] == 0.0
+    assert findings[0]["details"]["missing_rate_increase"] == 0.1
+
+
+@pytest.mark.parametrize("value", [None, True, -0.01, float("nan"), float("inf"), "0.05"])
+def test_32_parametre_hausse_manquants_obligatoire_et_valide(tmp_path, value):
+    rules = copy.deepcopy(RULES)
+    if value is None:
+        rules["quality"].pop("max_missing_rate_increase", None)
+    else:
+        rules["quality"]["max_missing_rate_increase"] = value
+    path = tmp_path / "rules.json"
+    path.write_text(json.dumps(rules), encoding="utf-8")
+    with pytest.raises(ValueError, match="max_missing_rate_increase"):
+        load_rules(path)
+
+
+def _make_t14_native_case() -> dict[str, tuple[pd.DataFrame, pd.DataFrame]]:
+    """Colonnes de ``score_frame`` (models/default/score.py), dates sans fuseau."""
+    cases: dict[str, tuple[pd.DataFrame, pd.DataFrame]] = {}
+    for side, (features, scores, _labels) in _make_amex_case().items():
+        n = len(features)
+        naive = pd.Series(features["prediction_at"]).dt.tz_convert(None).astype("datetime64[ns]")
+        features = features[["customer_key", *AMEX_NUMERIC_FEATURES, *AMEX_CATEGORICAL_FEATURES]].copy()
+        features.insert(1, "prediction_at", naive)
+        native = pd.DataFrame({
+            "customer_key": features["customer_key"],
+            "prediction_at": naive,
+            "model_version": "t14-amex-run",
+            "data_origin": "synthetic",
+            "feature_version": "amex_default_features_v1",
+            "threshold": 0.5,
+            "decision_version": "amex_default_decision_v1",
+            "decision_fingerprint": "0" * 64,
+            "eligibility_reason": pd.Series(pd.NA, index=features.index, dtype="object"),
+            "probability": scores["probability"].astype("float64"),
+            "risk_class": scores["risk_class"].astype("int8").astype("Int8"),
+            "shap_numeric__P_2": np.linspace(-0.2, 0.2, n),
+            "shap_base_log_odds": -1.0,
+        })
+        # Client sans aucune variable : ligne non eligible, sans score.
+        features.loc[0, [*AMEX_NUMERIC_FEATURES, *AMEX_CATEGORICAL_FEATURES]] = None
+        native.loc[0, ["probability", "risk_class", "shap_numeric__P_2", "shap_base_log_odds"]] = pd.NA
+        native.loc[0, "eligibility_reason"] = "no_features"
+        cases[side] = (features, native)
+    return cases
+
+
+def test_33_sortie_native_t14_sans_fuseau(tmp_path, capsys):
+    case = _make_t14_native_case()
+    argv = ["--source", "amex", "--score-kind", "default_probability", "--output-dir", str(tmp_path / "out")]
+    for side, (features, scores) in case.items():
+        for frame, name, option in ((features, "features", f"--{side}"),
+                                    (scores, "scores", f"--{side}-scores")):
+            path = tmp_path / f"{side}_{name}.parquet"
+            frame.to_parquet(path, index=False)
+            assert str(pd.read_parquet(path)["prediction_at"].dtype) == "datetime64[ns]"
+            argv.extend([option, str(path)])
+        argv.extend([f"--{side}-batch-id", f"t14-{side}"])
+    code, payload, _stderr = _call_cli(capsys, argv)
+    assert code == 0, payload
+    assert payload["model_version"] == "t14-amex-run"
+    summary, _alerts, _html = _read_outputs(tmp_path / "out")
+    for side, stamp in (("reference", "2026-01-20T00:00:00Z"), ("current", "2026-02-20T00:00:00Z")):
+        assert summary["period"][side]["start"] == stamp
+        assert summary["period"][side]["end"] == stamp
+        assert summary["batches"][side]["score_input_format"] == "tuples_scores"
+        assert summary["batches"][side]["score_rows_matched"] == N_ROWS
+        assert summary["batches"][side]["rows_without_score"] == 1
+
+
+def _make_t15_native_frame(as_of: date, batch_id: str) -> pd.DataFrame:
+    """Colonnes de ``segment_bank`` (models/segmentation/bank.py)."""
+    n = N_ROWS
+    operations = np.arange(n) % 40
+    recency = np.where(operations == 0, 45, np.arange(n) % 30)
+    frame = pd.DataFrame({
+        "source": "bank",
+        "customer_key": [f"bank:ttrs:syn-{index:04d}" for index in range(n)],
+        "data_origin": "synthetic",
+        "batch_id": batch_id,
+        "origin": "ttrs",
+        "as_of": [as_of] * n,
+        "rule_version": "bank_activity_v1",
+        "frequent_count": 5,
+        "rule_fingerprint": "0" * 64,
+        "first_seen_date": [as_of - timedelta(days=400)] * n,
+        "last_transaction_date": [as_of - timedelta(days=int(days)) for days in recency],
+        "recency_days": pd.Series(recency, dtype="Int64"),
+        "operations_30d": pd.Series(operations, dtype="Int64"),
+        "active_days_30d": pd.Series(np.minimum(operations, 30), dtype="Int64"),
+        "categories_30d": pd.Series(np.minimum(operations, 12), dtype="Int64"),
+        "history_days": pd.Series(300 + np.arange(n), dtype="Int64"),
+        "eligible": True,
+        "segment": np.select([operations == 0, operations >= 5], ["no_recent_activity", "frequent"], "occasional"),
+        "segment_reason": np.select(
+            [operations == 0, operations >= 5],
+            ["no_operation_in_window", "operations_at_least_threshold"], "operations_below_threshold",
+        ),
+        "segment_reason_rule": ">=",
+    })
+    # Client observe apres as_of : non eligible, sans mesure ni segment.
+    frame.loc[1, ["last_transaction_date", "recency_days", "operations_30d", "active_days_30d",
+                  "categories_30d", "history_days", "segment"]] = None
+    frame.loc[1, "eligible"] = False
+    frame.loc[1, "first_seen_date"] = as_of
+    frame.loc[1, "segment_reason"] = "observed_after_as_of"
+    return frame
+
+
+def test_34_sortie_native_t15_fichier_unique(tmp_path, capsys):
+    argv = ["--source", "bank", "--score-kind", "segment", "--output-dir", str(tmp_path / "out")]
+    for side, as_of in (("reference", date(2026, 1, 20)), ("current", date(2026, 2, 20))):
+        path = tmp_path / f"{side}.parquet"
+        _make_t15_native_frame(as_of, f"t15-{side}").to_parquet(path, index=False)
+        stored = pd.read_parquet(path)
+        assert type(stored["as_of"].iloc[0]) is date
+        assert not {"prediction_at", "model_version", "version"} & set(stored.columns)
+        argv.extend([f"--{side}", str(path)])
+    code, payload, _stderr = _call_cli(capsys, argv)
+    assert code == 0, payload
+    assert payload["model_version"] == "bank_activity_v1"
+    summary, _alerts, _html = _read_outputs(tmp_path / "out")
+    assert summary["model_version"] == "bank_activity_v1"
+    assert summary["period"]["reference"]["start"] == "2026-01-20T00:00:00Z"
+    assert summary["period"]["current"]["start"] == "2026-02-20T00:00:00Z"
+    assert summary["batches"]["current"]["batch_id"] == "t15-current"
+    assert summary["batches"]["current"]["score_column"] == "segment"
+    assert summary["batches"]["current"]["rows_without_score"] == 1
+
+
+def _load_current(paths: dict[str, Path], **options):
+    return load_batch(role="current", path=paths["current_features"], batch_id=CUR_BATCH, source=SOURCE,
+                      score_kind=SCORE_KIND, score_column=None, scores_path=paths["current_scores"], **options)
+
+
+def test_35_priorite_prediction_at_et_model_version(tmp_path):
+    other_date = CUR_PRED + pd.Timedelta(12, unit="h")
+
+    def load(name: str, version_column: str | None, *, keep_dates: bool = True):
+        case = _make_case()
+        frames = []
+        for frame in case["current"][:2]:
+            frame = frame.drop(columns=["model_version"], errors="ignore")
+            frame["as_of"] = other_date
+            frame["rule_version"] = "regle-v9"
+            if version_column is not None:
+                frame[version_column] = MODEL_VERSION
+            if not keep_dates:
+                frame = frame.drop(columns=["prediction_at"])
+            frames.append(frame)
+        case["current"] = (*frames, case["current"][2])
+        return _load_current(_write_case(tmp_path / name, case, include_labels=False))
+
+    # Les deux colonnes existent : prediction_at et model_version/version gagnent.
+    for version_column in ("model_version", "version"):
+        batch = load(version_column, version_column)
+        assert batch.period_start == batch.period_end == "2026-02-20T00:00:00Z"
+        assert batch.model_version == MODEL_VERSION
+        assert batch.score_rows_matched == N_ROWS
+    # Sans elles, as_of et rule_version prennent le relais dans les deux fichiers.
+    batch = load("repli", None, keep_dates=False)
+    assert batch.period_start == batch.period_end == "2026-02-20T12:00:00Z"
+    assert batch.model_version == "regle-v9"
+    assert batch.score_rows_matched == N_ROWS
+
+
+def test_36_as_of_sans_fuseau_toujours_refuse(tmp_path, capsys):
+    paths = _write_case(tmp_path / "inputs", _make_case())
+    code, payload, _stderr = _call_cli(
+        capsys, _cli_argv(paths, tmp_path / "out", as_of="2026-05-01T00:00:00"),
+    )
+    assert code == 2
+    assert payload["error"]["code"] == "date_sans_fuseau"
+    assert not (tmp_path / "out" / SUMMARY_FILENAME).exists()
+
+
+def test_37_dates_sans_fuseau_lues_en_utc_et_dates_invalides_refusees(tmp_path):
+    expected = pd.Timestamp("2026-01-20T00:00:00Z")
+    for value in (pd.Timestamp("2026-01-20"), date(2026, 1, 20), "2026-01-20", "2026-01-20 00:00:00",
+                  "2026-01-20T00:00:00Z", "2026-01-20T01:00:00+01:00"):
+        parsed = parse_utc_series(pd.Series([value]), role="current", column="prediction_at")
+        assert parsed.iloc[0] == expected, value
+        assert str(parsed.dt.tz) == "UTC"
+    # Un nombre ou un texte non ISO ne devient pas une date par defaut.
+    for value in ("pas-une-date", "now", "01/02/2026", 20260120, 1.5, True):
+        with pytest.raises(MonitoringInputError) as excinfo:
+            parse_utc_series(pd.Series([value]), role="current", column="prediction_at")
+        assert excinfo.value.code == "date_invalide", value
+
+    # L'export app_read.model_metrics garde son exigence de fuseau.
+    case = _make_case()
+    export = _export_model_metrics(case["current"][1])
+    export["as_of"] = export["as_of"].dt.tz_convert(None)
+    case["current"] = (case["current"][0], export, case["current"][2])
+    with pytest.raises(MonitoringInputError) as excinfo:
+        _load_current(_write_case(tmp_path / "export", case, include_labels=False))
+    assert excinfo.value.code == "date_sans_fuseau"

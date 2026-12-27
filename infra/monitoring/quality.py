@@ -7,6 +7,7 @@ identifiant client, aucune ligne brute dans le resume JSON.
 from __future__ import annotations
 
 import math
+from fractions import Fraction
 from typing import Any
 
 import numpy as np
@@ -270,7 +271,21 @@ def score_availability(reference: Batch, current: Batch) -> dict[str, Any]:
     }
 
 
-def _quality_findings_for_batch(batch: Batch, columns: list[dict[str, str]], rules: dict[str, Any]) -> list[dict[str, Any]]:
+def _reference_missing_rate(reference: Batch | None, column: dict[str, str]) -> Fraction:
+    """Taux exact de manquants de la reference ; 0 si la serie est absente ou toute nulle."""
+    series = _column_series(reference, column) if reference is not None else None
+    if series is None or series.isna().all():
+        return Fraction(0)
+    return Fraction(int(series.isna().sum()), len(series))
+
+
+def _quality_findings_for_batch(
+    batch: Batch,
+    columns: list[dict[str, str]],
+    rules: dict[str, Any],
+    reference: Batch | None = None,
+) -> list[dict[str, Any]]:
+    """Alertes qualite d'un lot ; ``reference`` sert a comparer les manquants du lot courant."""
     q = rules["quality"]
     findings: list[dict[str, Any]] = []
     rows = len(batch.frame)
@@ -300,6 +315,10 @@ def _quality_findings_for_batch(batch: Batch, columns: list[dict[str, str]], rul
             "details": {"batch_id": batch.batch_id, "row_count": rows, "min_rows": min_rows},
         })
     max_missing = float(q["max_missing_rate"])
+    max_increase = float(q["max_missing_rate_increase"])
+    # Comparaisons exactes : 0.20 - 0.15 depasse 0.05 en virgule flottante.
+    exact_max_missing = Fraction(str(q["max_missing_rate"]))
+    exact_max_increase = Fraction(str(q["max_missing_rate_increase"]))
     for column in columns:
         name = column["name"]
         series = _column_series(batch, column)
@@ -364,7 +383,6 @@ def _quality_findings_for_batch(batch: Batch, columns: list[dict[str, str]], rul
             continue
         missing = int(series.isna().sum())
         rate = _rate(missing, rows)
-        exact_rate = missing / rows if rows else 0.0
         if missing == rows:
             findings.append({
                 "rule_id": "colonne_entierement_nulle",
@@ -391,7 +409,15 @@ def _quality_findings_for_batch(batch: Batch, columns: list[dict[str, str]], rul
                 "details": {"batch_id": batch.batch_id, "missing_count": missing, "row_count": rows,
                             "missing_rate": 1.0, "max_missing_rate": max_missing},
             })
-        elif exact_rate > max_missing:
+            continue
+        if batch.role != "current":
+            continue
+        exact_rate = Fraction(missing, rows)
+        exact_reference = _reference_missing_rate(reference, column)
+        exact_increase = exact_rate - exact_reference
+        if exact_rate > exact_max_missing and exact_increase > exact_max_increase:
+            reference_rate = round(float(exact_reference), 6)
+            increase = round(float(exact_increase), 6)
             findings.append({
                 "rule_id": "taux_valeurs_manquantes_depasse",
                 "severity": q["missing_rate_severity"],
@@ -408,14 +434,19 @@ def _quality_findings_for_batch(batch: Batch, columns: list[dict[str, str]], rul
                 "message": (
                     f"La colonne {name} du lot {batch.role} ({batch.batch_id}) presente un taux de "
                     f"valeurs manquantes de {rate:.2%} ({missing}/{rows}), au-dessus du seuil "
-                    f"de {max_missing:.2%}."
+                    f"de {max_missing:.2%}, contre {reference_rate:.2%} dans le lot de reference "
+                    f"(hausse de {100 * increase:.2f} points, maximum autorise "
+                    f"{100 * max_increase:.2f} points)."
                 ),
                 "investigation_action": (
                     f"Identifier l'origine des valeurs manquantes de {name} dans le lot "
                     f"{batch.role}, verifier la jointure ou l'extraction, puis relancer le lot."
                 ),
                 "details": {"batch_id": batch.batch_id, "missing_count": missing, "row_count": rows,
-                            "missing_rate": rate, "max_missing_rate": max_missing},
+                            "missing_rate": rate, "max_missing_rate": max_missing,
+                            "reference_missing_rate": reference_rate,
+                            "missing_rate_increase": increase,
+                            "max_missing_rate_increase": max_increase},
             })
     return findings
 
@@ -437,5 +468,5 @@ def evaluate_quality_and_distributions(
         "score_availability": score_availability(reference, current),
     }
     findings = (_quality_findings_for_batch(reference, columns, rules)
-                + _quality_findings_for_batch(current, columns, rules))
+                + _quality_findings_for_batch(current, columns, rules, reference))
     return quality, distributions, findings

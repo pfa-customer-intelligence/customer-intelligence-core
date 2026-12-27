@@ -11,7 +11,7 @@ codes de sortie, alertes et blocs de degradation.
 Usage depuis la racine du depot :
 
     python -m infra.monitoring.demo
-    python -m infra.monitoring.demo --output-dir C:\\Users\\...\\Temp\\opencode\\t26-demo
+    python -m infra.monitoring.demo --output-dir <dossier-hors-depot>/t26-demo
 """
 
 from __future__ import annotations
@@ -278,7 +278,7 @@ def _degradation_brief(summary: dict[str, Any]) -> dict[str, Any]:
 
 def run_demo(output_dir: Path | None = None) -> dict[str, Any]:
     if output_dir is None:
-        output_dir = Path(tempfile.gettempdir()) / "opencode" / "t26-monitoring-demo"
+        output_dir = Path(tempfile.gettempdir()) / "t26-monitoring-demo"
     out_dir = validate_output_dir(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     inputs_dir = out_dir / "inputs"
@@ -683,7 +683,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--output-dir",
-        help="Dossier de sortie HORS du depot Git (defaut : %TEMP%/opencode/t26-monitoring-demo).",
+        help="Dossier de sortie HORS du depot Git (defaut : <dossier temporaire systeme>/t26-monitoring-demo).",
     )
     args = parser.parse_args(argv)
     try:

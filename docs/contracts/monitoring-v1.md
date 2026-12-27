@@ -1,13 +1,15 @@
 # Contrat T26 — Surveillance des données et modèles (v1)
 
-Statut : proposition à valider par le chef d'équipe (révision du 25/12/2026 :
+Statut : proposition à valider par le chef d'équipe (révision du 27/12/2026 :
+manquants comparés à la référence et lecture des sorties natives T14 et T15 ;
+révision du 25/12/2026 :
 règle de maturité KKBox J+31 et publication protégée des trois rapports :
 staging, validation préalable, verrou par destination, sauvegarde et rollback).
 Ce contrat fixe les entrées, les contrôles, les paramètres versionnés, les
 sorties et le format attendu par T27.
 Le module `infra/monitoring/` est isolé du backend (ni FastAPI, ni DuckDB) ; ses
 dépendances sont dans `infra/monitoring/requirements.txt` (`evidently==0.7.23`,
-API vérifiée par exécution réelle sur Python 3.12.10). Le registre T25
+API vérifiée par exécution réelle sur Python 3.12.3). Le registre T25
 (`models/lifecycle`, MLflow SQLite) est consulté optionnellement et uniquement
 en lecture.
 
@@ -54,7 +56,7 @@ en lecture.
 | `infra/monitoring/report.py` | Orchestration, validation du dossier de sortie (y compris dépôt Git tiers englobant), préparation et validation des trois sorties dans un staging dédié, verrou par destination, sauvegarde/rollback, contrôle exhaustif d'absence d'identifiants |
 | `infra/monitoring/cli.py` | CLI `python -m infra.monitoring.cli`, codes de sortie 0/1/2 |
 | `infra/monitoring/demo.py` | Démonstration déterministe `python -m infra.monitoring.demo` (5 scénarios, dates KKBox alignées sur `expires_at = prediction_at + 1 jour` et `label_known_at = prediction_at + 31 jours`) |
-| `infra/monitoring/test_monitoring.py` | 33 tests automatisés (scénarios 1 à 8, dégradation, registre T25, 4 sources, régression CLV, intégration Evidently réelle, contrats, métriques, alertes, colonne de score, seuils exacts, identifiants, régressions KKBox J+31 et publication protégée) |
+| `infra/monitoring/test_monitoring.py` | 48 tests automatisés (scénarios 1 à 8, dégradation, registre T25, 4 sources, régression CLV, intégration Evidently réelle, contrats, métriques, alertes, colonne de score, seuils exacts, identifiants, régressions KKBox J+31, publication protégée, manquants comparés à la référence, sorties natives T14 et T15) |
 
 ## 3. Contrats des sources et des scores
 
@@ -89,11 +91,12 @@ Couverture des preuves :
   premier remplacement, avec conservation des trois empreintes initiales et
   d'un témoin) et `test_27` (deux exécutions concurrentes vers la même
   destination).
-- **Recette locale Banque T15 observée** (`data_origin=observed`, 2 lots de
+- **Recette locale Banque T15 observée** (25/12/2026, avant la correction des
+  manquants ; `data_origin=observed`, 2 lots de
   50 000 lignes, `segment`, horizon 30 jours) : documents de scores sans labels
   de vérité terrain, donc performance et dégradation `non_evaluable`
   (`verite_terrain_absente`) ; une alerte de dérive `history_days`.
-- **KKBox synthétique local historique** (`C:\Users\eibar\code\pfa-ci\data\churn`,
+- **KKBox synthétique local historique** (`<dossier-hors-depot>/churn`,
   `data_origin=synthetic`, 60 lignes par lot, 6 lots) : ses labels portent les
   anciennes hypothèses (`expires_at - prediction_at = 10 jours`,
   `label_known_at - expires_at = 30 jours`) et sont donc refusés par la règle
@@ -114,11 +117,30 @@ Couverture des preuves :
 
 Formats : Parquet, CSV ou JSON (tableau d'objets), lus avec pandas/pyarrow.
 Colonnes obligatoires : `customer_key` (préfixe `<source>:`), `prediction_at`
-(UTC avec fuseau) et toutes les variables du contrat de la source. Un lot vide,
+(ou `as_of`, voir plus bas) et toutes les variables du contrat de la source. Un lot vide,
 une colonne obligatoire absente, une colonne obligatoire entièrement nulle, un
 doublon `(customer_key, prediction_at)`, une clé sans préfixe de source, une
 valeur non numérique/non finie ou hors domaine publié (KKBox : compteurs et
 montants `>= 0`, `listening_days_30d` dans `[0, 30]`) sont refusés (code 2).
+
+**Dates.** Une date sans fuseau est lue comme UTC, comme `gold.utc` ; une date
+avec fuseau est convertie en UTC. Une date invalide est refusée
+(`date_invalide`) : texte illisible, nombre, ou texte sans fuseau qui n'est pas
+au format ISO 8601. Cette règle vaut pour les variables, les scores natifs et
+les labels. `--as-of` et l'export `app_read.model_metrics` doivent toujours
+porter un fuseau (`date_sans_fuseau`).
+
+**Correspondances des sorties natives.** Elles sont appliquées une seule fois,
+juste après la lecture, aux fichiers de variables et de scores natifs ; tous les
+contrôles suivants voient donc les mêmes colonnes.
+
+| Colonne attendue | Colonne utilisée si elle est absente | Priorité si les deux existent |
+|---|---|---|
+| `prediction_at` | `as_of` (DATE publiée par T15) | `prediction_at` |
+| `model_version` ou `version` | `rule_version` (règle T15, ex. `bank_activity_v1`) | `model_version` / `version` |
+
+L'export `app_read.model_metrics` n'est pas concerné : `as_of` et `version` y
+gardent leur rôle.
 
 Un fichier peut contenir plusieurs lots : `--reference-batch-id` /
 `--current-batch-id` sélectionnent le lot (colonne `batch_id`) ; sans sélection
@@ -140,7 +162,9 @@ entre lots. Colonnes temporelles optionnelles contrôlées avant jointure :
 
 Deux formats acceptés :
 
-- sortie native T11/T14/T15 : colonnes `customer_key`, `prediction_at`,
+- sortie native T11/T14/T15, lue telle quelle (dates sans fuseau et
+  correspondances `as_of` / `rule_version` : voir 4.1) : colonnes
+  `customer_key`, `prediction_at`,
   `batch_id`, colonne de score (`probability`, `risk_class`, `segment`, etc. ;
   `--score-column` pour lever une ambiguïté ou désigner une colonne
   spécifique), `model_version`, `data_origin`, `horizon`, `unit`, `threshold`,
@@ -155,6 +179,10 @@ Deux formats acceptés :
   `label` (classe prédite/segment) est utilisée en repli et signalée dans
   `batches.<role>.score_column`. Un `--score-column value` explicite reste
   honoré tel quel, même si la colonne est entièrement nulle.
+
+Une sortie T15 (`segment_bank`) porte à la fois les variables et le segment :
+elle se passe directement à `--reference` / `--current`, un fichier par lot,
+sans `--reference-scores` ni `--current-scores`.
 
 `--score-column` s'applique aux fichiers de scores natifs, à l'export
 `model_metrics` et à une colonne de score portée directement par le fichier de
@@ -186,7 +214,7 @@ même colonne physique de score (`score_incompatible` sinon).
 
 Fichier séparé (Parquet/CSV/JSON) avec `customer_key`, `prediction_at`, une
 colonne cible parmi les alias du contrat (`is_churn`, `target`, `Churn`,
-`observed_outcome`, `segment`, etc.), `label_known_at` (UTC avec fuseau) et
+`observed_outcome`, `segment`, etc.), `label_known_at` (UTC ; sans fuseau, lue comme UTC) et
 optionnellement `expires_at`, `source`, `data_origin`, `label_version`.
 `label_known_at` absent : toutes les lignes appariées sont classées
 `date_connaissance_label_absente` et la performance est `non_evaluable` (pas de
@@ -331,7 +359,7 @@ Erreurs (code 2, préfixe `registre` dans les détails) :
 
 Tous les paramètres par défaut vivent dans `monitoring_rules.json` (version
 `monitoring_rules_v1`, empreinte SHA-256
-`659df7a8671993a3f25c3f8c3ae30d3c1e1582de5ab33c1cf5fa32b489f73508`
+`4bfecce1cab38720f270e9337672fd934bd4246506f964d34b04bf0b60a283bc`
 reportée dans chaque résumé et chaque alerte). L'empreinte, `rule_version` et
 le catalogue des règles utilisés dans les sorties sont calculés à partir des
 règles actives (une surcharge de seuils sans changement de `schema_version`
@@ -344,11 +372,23 @@ est `0` est une mesure réelle (`statut=calcule`), jamais une indisponibilité.
 |---|---|---|
 | Schéma | colonnes obligatoires présentes, clés uniques, préfixe source, dates UTC | refus code 2 |
 | Effectif | `row_count < min_rows` (50) | alerte `effectif_insuffisant`, moyenne |
-| Manquants | taux exact `missing / rows > 0,05` (5 %) par colonne surveillée (comparaison non arrondie) | alerte `taux_valeurs_manquantes_depasse`, moyenne |
+| Manquants | lot courant uniquement : taux courant `> 0,05` (`max_missing_rate`) **et** taux courant − taux de référence `> 0,05` (`max_missing_rate_increase`), par colonne surveillée | alerte `taux_valeurs_manquantes_depasse`, moyenne |
 | Colonne tout nulle | taux `== 1,0` | alerte `colonne_entierement_nulle`, haute (score) ou refus code 2 (variable obligatoire) |
 | Score absent | aucun fichier de score ou score non trouvé | alerte `score_absent`, haute, statut `indisponible` |
 | Non finis / domaines | `inf`, `-inf`, bornes publiées | refus code 2 |
 | Doublons de clés | `(customer_key, prediction_at)` dupliqué | refus code 2 |
+
+**Manquants comparés à la référence.** Des manquants structurels, présents au
+même niveau dans les deux lots, ne déclenchent pas d'alerte. Les deux
+comparaisons sont faites exactement, à partir des effectifs : une hausse de
+5 points pile ne déclenche rien. Si la série de référence est indisponible
+(absente ou entièrement nulle), le taux de référence vaut 0. Le lot de référence
+ne déclenche jamais cette règle ; ses taux restent dans
+`quality.reference.columns`. L'alerte garde `measured_value` (taux courant) et
+`threshold` (`0.05`), et ajoute dans `details` : `reference_missing_rate`,
+`missing_rate_increase` et `max_missing_rate_increase`. Les deux paramètres
+figurent dans `rules_snapshot.quality` et `quality.thresholds`.
+`max_missing_rate_increase` est obligatoire : nombre fini, positif ou nul.
 
 Chaque colonne de qualité expose `status` (`calcule|indisponible`), `role`,
 `type`, `source_column`, `missing_count`, `missing_rate`, `availability_rate`,
@@ -581,7 +621,7 @@ destination reste accessible en écriture.
 
 | Fichier | Schéma | Contenu |
 |---|---|---|
-| `evidently_report.html` | Rapport EvidentlyAI 0.7.23 | Rapport HTML autonome : `Dataset Summary` (statistiques par colonne via `DataSummaryPreset`) et `Value Drift` (Wasserstein / Jensen-Shannon), ouvrable dans un navigateur ; tailles mesurées : 3 891 024 à 3 891 623 octets pour 6 colonnes (démo KKBox, 240 lignes), 3 945 041 octets pour 7 colonnes et 50 000 lignes (Banque observée), 4 790 829 octets pour 29 colonnes (Telco CLV, 160 lignes), 10 853 559 octets pour 191 colonnes (AmEx synthétique local, 60 lignes par lot ; > 5 Mo pour 160 lignes dans `test_14`) ; aucune ligne client |
+| `evidently_report.html` | Rapport EvidentlyAI 0.7.23 | Rapport HTML autonome : `Dataset Summary` (statistiques par colonne via `DataSummaryPreset`) et `Value Drift` (Wasserstein / Jensen-Shannon), ouvrable dans un navigateur ; tailles mesurées : 3 890 164 à 3 890 763 octets pour 6 colonnes (démo KKBox, 240 lignes) ; > 5 Mo pour 191 colonnes (AmEx, 160 lignes, `test_14`) ; aucune ligne client |
 | `monitoring_summary.json` | `monitoring_summary_v1` | `status` (`sans_alerte|alerte`), `rule_version`, `rule_fingerprint`, `source`, `score_kind`, `data_origin`, `model_version`, `feature_version`, `period`, `population`, `batches`, `registry`, `rules_snapshot`, `quality`, `distributions`, `drift`, `performance` (dont `degradation`), `engine` (dont `summary_preset: true`), `alerts`, `alert_counts`, `outputs` |
 | `monitoring_alerts.json` | `monitoring_alerts_v1` | `schema_version`, `rule_version`, `rule_fingerprint`, `status`, `source`, `score_kind`, `counts`, `alerts` |
 
@@ -611,7 +651,7 @@ concerné (déterminisme).
 | `derive_classe_predite` | moyenne | T26 | `ValueDrift` de la colonne `label` (classe prédite/segment) `>=` seuil |
 | `derive_globale` | haute | T26 | Part des colonnes évaluées `variable`/`score` dérivées `>= 0,5` (min 2 évaluées) |
 | `effectif_insuffisant` | moyenne | T26 | `row_count < 50` |
-| `taux_valeurs_manquantes_depasse` | moyenne | T26 | Taux de manquants `> 0,05` |
+| `taux_valeurs_manquantes_depasse` | moyenne | T26 | Lot courant : taux de manquants `> 0,05` et hausse `> 0,05` sur la référence |
 | `colonne_entierement_nulle` | haute | T26 | Colonne de score ou surveillée à 100 % nulle |
 | `score_absent` | haute | T26 | Score absent du lot |
 | `degradation_performance` | haute | T26 | Baisse observée sur labels séparés et matures `>=` seuil, lots >= 100 observations évaluées chacun (une alerte par métrique) |
@@ -701,7 +741,7 @@ registre T25 (`models/lifecycle`) ; T26 n'écrit jamais dans MLflow.
   (`telco/revenue_clv`, lot synthétique, horizon `12 mois`). En preuve locale
   réelle, seule la Banque T15 observée est disponible (50 000 lignes par lot,
   sans labels de vérité terrain). Le lot KKBox synthétique local historique
-  (`C:\Users\eibar\code\pfa-ci\data\churn`, 60 lignes par lot, 360 labels)
+  (`<dossier-hors-depot>/churn`, 60 lignes par lot, 360 labels)
   porte les anciennes hypothèses (`expires_at - prediction_at = 10 jours`,
   `label_known_at - expires_at = 30 jours`) et est refusé par la règle stricte
   (`expires_at_incoherente`, 360 violations, code 2, aucune sortie) ; il n'a
@@ -719,19 +759,20 @@ registre T25 (`models/lifecycle`) ; T26 n'écrit jamais dans MLflow.
   et `feature_version` sont bloquants, et `data_origin` est bloquant lorsqu'il
   est déclaré dans le registre et divergent du lot.
 - Pas de lecture directe de DuckDB/Gold : les fichiers doivent porter
-  `model_version`, `data_origin`, `feature_version` ou les recevoir en options.
+  `model_version` (ou `rule_version`), `data_origin`, `feature_version` ou les
+  recevoir en options.
 - Pas d'historique ni de tendance multi-lots, pas de planification, pas de
   notification ; l'alerting continu est laissé à T27.
 - Le rapport HTML Evidently combine `DataSummaryPreset` et `ValueDrift` ; la
   qualité détaillée, les distributions, la performance et la dégradation sont
-  dans le résumé JSON. Sa taille croît avec le nombre de colonnes (3,9 Mo
-  environ pour 6 à 7 colonnes, 4 790 829 octets pour 29 colonnes, 10 853 559
-  octets pour 191 colonnes en local sur 60 lignes par lot). Il n'est pas
+  dans le résumé JSON. Sa taille croît avec le nombre de colonnes
+  (3,9 Mo environ pour les 6 colonnes de la démo, plus de 5 Mo pour les
+  191 colonnes AmEx). Il n'est pas
   déterministe octet pour octet (hash différent à taille égale) ; le
   déterminisme contractuel porte sur `monitoring_summary.json` et
   `monitoring_alerts.json`. Le rendu a été contrôlé dans le navigateur intégré
-  (Chromium) sur les 7 rapports de la recette du 25/12/2026 (5 démo, Banque
-  observée, Telco CLV ; le HTML AmEx local de 10,8 Mo n'a pas été ouvert) :
+  (Chromium) sur 7 rapports le 25/12/2026, avant la correction des manquants (5 démo,
+  Banque observée, Telco CLV ; le HTML AmEx local n'a pas été ouvert) :
   chargement complet, DOM rendu, `Dataset Summary` et widgets de dérive
   visibles, seule erreur console un 404 `favicon.ico` ; aucun contrôle pixel ni
   accessibilité.
