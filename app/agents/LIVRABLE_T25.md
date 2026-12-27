@@ -52,11 +52,11 @@ copiée dans le dépôt.
 
 Commande exécutée depuis la racine du dépôt, avec Python Windows disposant de MLflow 3.17.2 :
 
-```powershell
-python -m models.lifecycle.demo `
-  --source-tracking-db C:\Users\inssa\Documents\t14_amex\experience-01\tracking.db `
-  --experience-dir C:\Users\inssa\Documents\t14_amex\experience-01 `
-  --output-dir C:\Users\inssa\AppData\Local\Temp\opencode\t25_lifecycle_demo_20261224 `
+```bash
+python -m models.lifecycle.demo \
+  --source-tracking-db <dossier-hors-depot>/t14_amex/experience-01/tracking.db \
+  --experience-dir <dossier-hors-depot>/t14_amex/experience-01 \
+  --output-dir <dossier-hors-depot>/t25_lifecycle_demo_20261224 \
   --actor demo-admin-t25 --model amex-default
 ```
 
