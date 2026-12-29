@@ -1,0 +1,3 @@
+**
+!pipelines/**/requirements.txt
+!storage/requirements.txt

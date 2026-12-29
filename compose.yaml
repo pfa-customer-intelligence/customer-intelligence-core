@@ -1,0 +1,309 @@
+# T27 : déploiement unique. Profils : data, models, app, pipeline, monitoring.
+# Guide : infra/README.md
+name: customer-intelligence
+
+x-pg-env: &pg-env
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: ${POSTGRES_DB:-customer_intelligence}
+  POSTGRES_USER: ${POSTGRES_USER:?Lancer infra/scripts/init-env.sh}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Lancer infra/scripts/init-env.sh}
+
+x-minio-env: &minio-env
+  MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Lancer infra/scripts/init-env.sh}
+  MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Lancer infra/scripts/init-env.sh}
+  MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?Lancer infra/scripts/init-env.sh}
+  MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?Lancer infra/scripts/init-env.sh}
+
+x-service: &service
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  # ---------- data ----------
+  postgres:
+    <<: *service
+    image: postgres:16.4
+    profiles: [data, app, pipeline]
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-customer_intelligence}
+      POSTGRES_USER: ${POSTGRES_USER:?Lancer infra/scripts/init-env.sh}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Lancer infra/scripts/init-env.sh}
+      KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?Lancer infra/scripts/init-env.sh}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Lancer infra/scripts/init-env.sh}
+      GOLD_DB_PASSWORD: ${GOLD_DB_PASSWORD:?Lancer infra/scripts/init-env.sh}
+      MONITOR_DB_PASSWORD: ${MONITOR_DB_PASSWORD:?Lancer infra/scripts/init-env.sh}
+      AIRFLOW_DB_PASSWORD: ${AIRFLOW_DB_PASSWORD:?Lancer infra/scripts/init-env.sh}
+    ports: ["${BIND_ADDRESS:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infra/postgres/init-roles.sh:/docker-entrypoint-initdb.d/10-init-roles.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  minio:
+    <<: *service
+    image: customer-intelligence/minio:t05-2025-10-15
+    build: { context: ./storage }
+    profiles: [data, pipeline]
+    command: ["minio", "server", "/data", "--console-address", ":9001"]
+    environment: *minio-env
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${MINIO_API_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes: ["minio-data:/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "mc ready local"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  minio-init:
+    image: customer-intelligence/minio:t05-2025-10-15
+    pull_policy: never
+    profiles: [data, pipeline]
+    depends_on:
+      minio: { condition: service_healthy }
+    environment: *minio-env
+    volumes: ["./storage/dataset-policy.json:/etc/minio/dataset-policy.json:ro"]
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        [ "$$MINIO_ACCESS_KEY" != "$$MINIO_ROOT_USER" ] || { echo "Compte de transfert = administrateur" >&2; exit 1; }
+        mc alias set storage http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"
+        mc mb --ignore-existing storage/bronze storage/silver
+        mc admin policy create storage dataset-transfer /etc/minio/dataset-policy.json
+        mc admin user add storage "$$MINIO_ACCESS_KEY" "$$MINIO_SECRET_KEY"
+        mc admin policy attach storage dataset-transfer --user "$$MINIO_ACCESS_KEY" || echo "Politique déjà attachée"
+
+  kafka:
+    <<: *service
+    image: apache/kafka:3.9.0
+    profiles: [data, pipeline]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      # INTERNAL pour les conteneurs (kafka:29092), EXTERNAL pour les scripts lancés sur la machine.
+      KAFKA_LISTENERS: INTERNAL://:29092,EXTERNAL://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092,EXTERNAL://localhost:${KAFKA_PORT:-9092}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 3
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: ${KAFKA_HEAP_OPTS:--Xms256m -Xmx512m}
+    ports: ["127.0.0.1:${KAFKA_PORT:-9092}:9092"]
+    volumes: ["kafka-data:/var/lib/kafka/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:29092 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+
+  # ---------- models ----------
+  ollama:
+    <<: *service
+    image: ollama/ollama:0.5.7
+    profiles: [models]
+    ports: ["${OLLAMA_BIND:-127.0.0.1}:11434:11434"]
+    volumes: ["ollama-data:/root/.ollama"]
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+
+  ollama-init:
+    image: ollama/ollama:0.5.7
+    profiles: [models]
+    depends_on:
+      ollama: { condition: service_healthy }
+    environment: { OLLAMA_HOST: "http://ollama:11434" }
+    entrypoint: ["ollama", "pull", "${OLLAMA_MODEL:-qwen2.5:1.5b-instruct}"]
+
+  # ---------- app ----------
+  keycloak:
+    <<: *service
+    image: quay.io/keycloak/keycloak:26.0.7
+    profiles: [app]
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Lancer infra/scripts/init-env.sh}
+      # Émetteur des jetons = URL vue par le navigateur ; le backend lit les clés par le réseau interne.
+      KC_HOSTNAME: http://localhost:8080
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HTTP_ENABLED: "true"
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: ci_keycloak
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
+      KC_HEALTH_ENABLED: "true"
+      JAVA_OPTS_KC_HEAP: ${KEYCLOAK_HEAP_OPTS:--Xms256m -Xmx512m}
+    ports: ["127.0.0.1:8080:8080"]
+    volumes:
+      - ./app/keycloak/realm-customer-intelligence.json:/opt/keycloak/data/import/realm.json:ro
+    depends_on:
+      postgres: { condition: service_healthy, required: false }
+
+  api:
+    <<: *service
+    image: customer-intelligence/api:t27
+    build: { context: ., dockerfile: app/backend/Dockerfile }
+    profiles: [app]
+    depends_on:
+      postgres: { condition: service_healthy, required: false }
+    environment:
+      ENVIRONMENT: dev
+      OIDC_ISSUER_URL: http://localhost:8080/realms/customer-intelligence
+      OIDC_JWKS_URL: http://keycloak:8080/realms/customer-intelligence/protocol/openid-connect/certs
+      GOLD_DATABASE_URL: postgresql://ci_gold_reader:${GOLD_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-customer_intelligence}
+      APP_DATABASE_URL: postgresql://ci_app:${APP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-customer_intelligence}
+      COPILOT_DATABASE_URL: ${COPILOT_DATABASE_URL:-}
+      MLFLOW_TRACKING_URI: sqlite:////data/mlflow/tracking.db
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:1.5b-instruct}
+      OLLAMA_TIMEOUT_SECONDS: ${OLLAMA_TIMEOUT_SECONDS:-120}
+    ports: ["127.0.0.1:8000:8000"]
+    volumes: ["mlflow-data:/data/mlflow"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  web:
+    <<: *service
+    image: customer-intelligence/web:t27
+    build: { context: ./app/frontend, dockerfile: ../../infra/docker/web.Dockerfile, additional_contexts: { infra: ./infra/docker } }
+    profiles: [app]
+    depends_on: [api]
+    ports: ["127.0.0.1:5173:80"]
+
+  # ---------- pipeline ----------
+  airflow:
+    <<: *service
+    image: customer-intelligence/airflow:t27
+    build: { context: ., dockerfile: infra/docker/airflow.Dockerfile }
+    profiles: [pipeline]
+    command: standalone
+    depends_on:
+      postgres: { condition: service_healthy, required: false }
+    environment:
+      <<: [*pg-env, *minio-env]
+      MINIO_ENDPOINT: http://minio:9000
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/project/pipelines/airflow/dags
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://ci_airflow:${AIRFLOW_DB_PASSWORD}@postgres:5432/airflow
+      AIRFLOW__METRICS__STATSD_ON: "true"
+      AIRFLOW__METRICS__STATSD_HOST: statsd-exporter
+      AIRFLOW__METRICS__STATSD_PORT: "9125"
+      AIRFLOW__METRICS__STATSD_PREFIX: airflow
+      DBT_BIN: /home/airflow/dbt-venv/bin/dbt
+      DBT_TARGET_PATH: /tmp/dbt-target
+      DBT_LOG_PATH: /tmp/dbt-logs
+    ports: ["127.0.0.1:8081:8080"]
+    volumes:
+      - ./pipelines:/opt/project/pipelines:ro
+      - ./storage:/opt/project/storage:ro
+      - airflow-logs:/opt/airflow/logs
+
+  consumer:
+    <<: *service
+    image: customer-intelligence/python:t27
+    build: &python-build { context: ., dockerfile: infra/docker/python.Dockerfile }
+    profiles: [pipeline]
+    depends_on:
+      postgres: { condition: service_healthy, required: false }
+      kafka: { condition: service_healthy, required: false }
+    environment:
+      <<: *pg-env
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+    working_dir: /opt/project
+    volumes: ["./pipelines:/opt/project/pipelines:ro"]
+    command: ["python", "pipelines/kafka/consumer.py", "consume", "--follow"]
+
+  # ---------- monitoring ----------
+  exporter:
+    <<: *service
+    image: customer-intelligence/python:t27
+    build: *python-build
+    profiles: [monitoring]
+    environment:
+      SUPERVISION_TARGETS: ${SUPERVISION_TARGETS:-postgres,minio,kafka,ollama,keycloak,api,web,airflow,consumer}
+      MONITOR_DSN: host=postgres dbname=${POSTGRES_DB:-customer_intelligence} user=ci_monitor password=${MONITOR_DB_PASSWORD:?Lancer infra/scripts/init-env.sh}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+      T26_OUTPUT_DIR: /data/t26
+    working_dir: /opt/project
+    volumes:
+      - ./infra:/opt/project/infra:ro
+      - ./pipelines:/opt/project/pipelines:ro
+      - ${T26_OUTPUT_DIR:-t26-data}:/data/t26:ro
+    command: ["python", "-m", "infra.supervision.exporter"]
+
+  statsd-exporter:
+    <<: *service
+    image: prom/statsd-exporter:v0.28.0
+    profiles: [monitoring]
+    command: ["--statsd.mapping-config=/etc/statsd/mapping.yml"]
+    volumes: ["./infra/prometheus/statsd-mapping.yml:/etc/statsd/mapping.yml:ro"]
+
+  pushgateway:
+    <<: *service
+    image: prom/pushgateway:v1.10.0
+    profiles: [monitoring]
+    command: ["--persistence.file=/pushgateway/metrics"]
+    ports: ["127.0.0.1:9091:9091"]
+    volumes: ["pushgateway-data:/pushgateway"]
+
+  prometheus:
+    <<: *service
+    image: prom/prometheus:v3.1.0
+    profiles: [monitoring]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-7d}
+    ports: ["127.0.0.1:9090:9090"]
+    volumes:
+      - ./infra/prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+
+  grafana:
+    <<: *service
+    image: grafana/grafana:11.4.0
+    profiles: [monitoring]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Lancer infra/scripts/init-env.sh}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    ports: ["127.0.0.1:3000:3000"]
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+
+volumes:
+  postgres-data:
+  minio-data:
+  kafka-data:
+  ollama-data:
+  mlflow-data:
+  airflow-logs:
+  t26-data:
+  pushgateway-data:
+  prometheus-data:
+  grafana-data:

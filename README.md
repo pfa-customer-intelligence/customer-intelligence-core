@@ -19,3 +19,7 @@ Plateforme de données clients et d’intelligence décisionnelle, PFA EMSI, ré
 - Une PR liée à l’issue (`Closes #N`), validée par un autre membre avant fusion.
 - Aucune donnée ni aucun secret dans Git : données dans MinIO, secrets dans `.env`.
 - Chaque livrable contient le code, le résultat, les vérifications et un README court de reproduction.
+
+## Déploiement
+
+Tous les services et la supervision : [infra/README.md](infra/README.md) (T27).
