@@ -6,6 +6,7 @@ le LLM est remplacé par un client scripté.
 
 import json
 import os
+import shutil
 import threading
 from datetime import timedelta
 from pathlib import Path
@@ -116,6 +117,8 @@ def test_ret01_thresholds_inclusive(probability, clv, eligible):
     ({"active": None}, "customer_inactive"),
     ({"proposal_in_progress": None}, "missing_proposal_state"),
     ({"last_action_at": None}, "missing_last_action_date"),
+    ({"last_action_at": None, "no_prior_action": False}, "missing_last_action_date"),
+    ({"active": False}, "customer_inactive"),
 ])
 def test_ret01_missing_value_blocks_and_is_never_zero(changes, reason):
     probability, clv = changes.pop("probability", 0.9), changes.pop("clv", 900.0)
@@ -124,8 +127,14 @@ def test_ret01_missing_value_blocks_and_is_never_zero(changes, reason):
     assert reason in result["ineligible"]["reasons"]
 
 
+def test_no_prior_action_is_not_an_unknown_date():
+    """Un historique lu et vide n'impose aucun délai ; aucune date n'est inventée."""
+    result = selection.select(single_customer(0.9, 900.0, last_action_at=None, no_prior_action=True))
+    assert len(result["drafts"]) == 1
+
+
 def test_real_mode_reproduces_published_state(client, token_factory, monkeypatch, tmp_path):
-    """Telco n'a pas de churn publié, kkbox n'a pas de CLV : aucun client éligible, motifs T16, rien d'inventé."""
+    """Sans churn telco publié ni CLV kkbox : aucun client éligible, motifs T16, rien d'inventé."""
     monkeypatch.setenv("APP_DUCKDB_PATH", str(tmp_path / "app.duckdb"))
     get_settings.cache_clear()
     llm = ScriptedLLM()
@@ -140,10 +149,76 @@ def test_real_mode_reproduces_published_state(client, token_factory, monkeypatch
     run = client.get(f"/api/v1/runs/{kkbox['run_id']}", headers=auth).json()
     reasons = run["result"]["summary"]["ineligible"]["reasons"]
     assert run["status"] == "no_eligible"
-    assert {"clv_unavailable:no_survival_model", "customer_inactive", "missing_last_action_date"} <= set(reasons)
+    assert {"clv_unavailable:no_survival_model", "customer_inactive"} <= set(reasons)
+    assert "missing_last_action_date" not in reasons
     assert run["result"]["summary"]["evaluated"] == 1
     assert llm.calls == []
     assert client.get("/api/v1/retention/proposals", headers=auth).json()["meta"]["total"] == 0
+
+
+@pytest.fixture()
+def telco_scores(gold_fixture, tmp_path):
+    """Lot telco avec churn, CLV et segment publiés : 0001 est parti, 0002 et zero sont encore clients."""
+    path = tmp_path / "telco.duckdb"
+    shutil.copyfile(gold_fixture, path)
+    today = now().date().isoformat()
+    with duckdb.connect(str(path)) as db:
+        db.execute("DELETE FROM app_read.model_metrics WHERE source='telco'")
+        for key, probability, clv in (("0001", 0.95, None), ("0002", 0.9, 900.0), ("zero", 0.8, 700.0)):
+            reason = "already_churned" if clv is None else None
+            segment = "unscored" if clv is None else "high_risk_high_value"
+            for kind, value, label, unit, why in (("churn_probability", probability, "1", "ratio", None),
+                                                  ("revenue_clv", clv, None, "source", reason),
+                                                  ("risk_value_segment", None, segment, "catégorie", None),
+                                                  ("segment", None, "nouveaux_mensuels", "catégorie", None)):
+                db.execute("INSERT INTO app_read.model_metrics VALUES (?,'telco','telco-r1',?,?,?,?,?,NULL,'v1','synthetic',?,'{}')",
+                           [f"telco:{key}", kind, today, value, label, unit, why])
+    return Settings(environment="test", gold_duckdb_path=str(path), app_duckdb_path=str(tmp_path / "app.duckdb"))
+
+
+def run_real(settings, llm):
+    run_id = runner.create_run(settings, source="telco", user_sub="u1", mode="real")
+    return runner.execute(settings, run_id, llm=llm)
+
+
+def test_real_telco_run_uses_published_state_and_segment(telco_scores):
+    """Un client parti n'est jamais sollicité ; le segment lu est le croisement risque / valeur."""
+    result = run_real(telco_scores, ScriptedLLM())
+    assert result["status"] == "succeeded"
+    with connect_app(telco_scores) as db:
+        rows = db.rows("SELECT customer_key, scores FROM retention.proposals ORDER BY customer_key")
+    assert [row["customer_key"] for row in rows] == ["telco:0002", "telco:zero"]
+    assert {json.loads(row["scores"])["segment"] for row in rows} == {"high_risk_high_value"}
+    assert result["summary"]["ineligible"]["reasons"]["customer_inactive"] == 1
+    again = run_real(telco_scores, ScriptedLLM())
+    assert again["status"] == "no_eligible"
+    assert again["summary"]["ineligible"]["reasons"]["proposal_in_progress"] == 2
+
+
+def test_real_run_prepares_the_best_ranked_first(telco_scores):
+    limited = telco_scores.model_copy(update={"agent_max_proposals": 1})
+    first = run_real(limited, ScriptedLLM())["summary"]
+    assert (first["eligible"], first["not_prepared"]) == (2, 1)
+    second = run_real(limited, ScriptedLLM())["summary"]
+    assert (second["eligible"], second["not_prepared"]) == (1, 0)
+    with connect_app(limited) as db:
+        rows = db.rows("SELECT customer_key FROM retention.proposals ORDER BY created_at")
+    assert [row["customer_key"] for row in rows] == ["telco:0002", "telco:zero"]
+
+
+def test_last_action_includes_crm_history(telco_scores):
+    """RET-02 : un événement de ticket plus récent que la proposition est la dernière action."""
+    run_real(telco_scores, ScriptedLLM())
+    later = now() + timedelta(days=1)
+    with connect_app(telco_scores) as db:
+        key = db.one("SELECT proposal_id FROM retention.proposals WHERE customer_key='telco:0002'")["proposal_id"]
+        with db.transaction():
+            db.execute("""INSERT INTO retention.tickets (ticket_id, proposal_id, decision_id, source, customer_key, owner, due_at,
+                priority, status, created_at, updated_at) VALUES ('t1',?,'d1','telco','telco:0002','m',?,'normale','ouvert',?,?)""",
+                       (key, later, later, later))
+            db.execute("INSERT INTO retention.ticket_events VALUES ('e1','t1','updated','m','{}',?)", (later,))
+        state = store.operational_state(db, "telco")
+    assert state["telco:0002"]["last_action_at"] > state["telco:zero"]["last_action_at"]
 
 
 # --- Parcours nominal, contenu de la proposition (AI-03) ------------------------------------------

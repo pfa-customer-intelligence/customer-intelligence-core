@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { fetchCustomer } from '../api/client'
+import { RISK_VALUE_SEGMENT_LABELS } from '../components/portfolio'
 import { SOURCES, formatDate, formatValue, labelOrigin, Status } from '../components/DataDisplay'
 
 const LABELS = { contract: 'Contrat', tenure_months: 'Ancienneté (mois)', monthly_charge: 'Frais mensuels (unité source)', observed_churn: 'Churn observé (0/1)', registered_at: 'Inscription', registered_via: 'Canal d’inscription', observed_default_120d: 'Défaut observé à 120 jours (0/1)', registry_key: 'Clé registre', churn_probability: 'Probabilité de churn', default_probability: 'Probabilité de défaut', survival_3m: 'Survie à 3 mois', survival_6m: 'Survie à 6 mois', survival_12m: 'Survie à 12 mois', revenue_clv: 'CLV de revenu', margin_clv: 'CLV de marge', monthly_revenue: 'Revenu mensuel', segment: 'Segment', risk_value_segment: 'Segment risque / valeur' }
@@ -32,7 +33,7 @@ export default function CustomerDetail() {
       <section className="panel detail-section"><h2>Scores, valeur et explications</h2>
         {!data.metrics.length && <p className="muted">Aucun résultat de modèle publié pour ce client.</p>}
         <div className="metric-grid">{data.metrics.map(metric => <article key={metric.kind} className="metric-box"><div className="panel-heading"><h3>{LABELS[metric.kind] || metric.kind}</h3><Status status={metric.status} /></div>
-          <strong className="metric-value">{metric.label && metric.unit === 'catégorie' ? metric.label : formatValue(metric.value, metric.unit)}</strong>
+          <strong className="metric-value">{metric.label && metric.unit === 'catégorie' ? (metric.kind === 'risk_value_segment' && RISK_VALUE_SEGMENT_LABELS[metric.label]) || metric.label : formatValue(metric.value, metric.unit)}</strong>
           <p className="card-meta">Horizon : {metric.horizon || 'Non applicable'} · référence {formatDate(metric.as_of)} · version {metric.version}</p>
           {metric.reason && <p className="card-meta">Motif : {metric.reason}</p>}
           {metric.explanations.segment_reason && <p>{metric.explanations.segment_reason}</p>}

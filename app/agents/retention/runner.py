@@ -47,6 +47,7 @@ class SourceNotSupported(ValueError):
 
 def limits(settings: Settings) -> dict[str, Any]:
     return {"max_steps": settings.agent_max_steps, "max_seconds": settings.agent_max_seconds,
+            "max_proposals": settings.agent_max_proposals,
             "max_llm_attempts": settings.agent_max_llm_attempts, "max_context_chars": settings.agent_max_context_chars,
             "llm_model": settings.ollama_model}
 

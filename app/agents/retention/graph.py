@@ -83,7 +83,7 @@ def build_graph(deps: Dependencies) -> StateGraph:
         deps.remaining()
         payload = state["payload"]
         if not payload["churn"]:
-            # Aucun score de churn publié (cas Telco) : le moteur n'est pas sollicité, aucun score n'est inventé.
+            # Aucun score de churn publié : le moteur n'est pas sollicité, aucun score n'est inventé.
             evaluated = payload.get("published_customers", len({row["customer_key"] for row in payload["clv"]}))
             return {"outcome": "no_eligible", "payload": None, "summary": {
                 "evaluated": evaluated, "ineligible": {"count": evaluated, "reasons": {"no_churn_score": evaluated}},
@@ -95,6 +95,10 @@ def build_graph(deps: Dependencies) -> StateGraph:
                     "summary": {"evaluated": 0, "input_refused": str(exc)[:500]}}
         drafts = result.pop("drafts")
         summary = {**result, "batch_id": payload.get("batch_id"), "is_simulated": payload.get("is_simulated")}
+        # Le LLM local rédige en quelques secondes par texte : les mieux classées d'abord, les autres au run suivant.
+        best = sorted(drafts, key=lambda draft: (-draft["rank_score"], draft["customer_key"]))[:settings.agent_max_proposals]
+        summary["eligible"], summary["not_prepared"] = len(drafts), len(drafts) - len(best)
+        drafts = sorted(best, key=lambda draft: draft["customer_key"])
         if not drafts:
             return {"outcome": "no_eligible", "payload": None, "summary": summary}
         return {"outcome": "prepared", "payload": None, "summary": summary, "pending_drafts": drafts}

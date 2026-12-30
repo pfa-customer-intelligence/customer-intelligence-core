@@ -21,13 +21,19 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS app_read.model_metrics (
 
 # Source contracts expose distinct semantics; payment default never becomes churn.
 MODEL_KINDS = {
-    "churn": ({"kkbox"}, (("churn_probability", "probability", "ratio", "30 jours après expiration"),)),
+    "churn": ({"kkbox", "telco"}, (("churn_probability", "probability", "ratio", "30 jours après expiration"),)),
     "default": ({"amex"}, (("default_probability", "probability", "ratio", "120 jours"),)),
     "survival": ({"telco"}, tuple((f"survival_{months}m", f"survival_{months}m", "ratio", f"{months} mois") for months in (3, 6, 12))),
     "clv": ({"telco", "kkbox"}, (("revenue_clv", "revenue_clv", "source", None),
         ("margin_clv", "margin_clv", "source", None), ("monthly_revenue", "monthly_revenue", "source", "1 mois"))),
     "segment": ({"telco", "bank"}, (("segment", None, "catégorie", None),)),
-    "risk_value": ({"kkbox"}, (("risk_value_segment", None, "catégorie", None),)),
+    "risk_value": ({"kkbox", "telco"}, (("risk_value_segment", None, "catégorie", None),)),
+}
+
+# Horizon propre à une source, quand il diffère de celui de MODEL_KINDS.
+SOURCE_HORIZONS = {
+    ("churn_probability", "telco"): "trimestre observé",
+    ("segment", "bank"): "30 jours",
 }
 
 
@@ -77,8 +83,7 @@ def normalize(row, *, source, batch, origin, model, fallback_date=None):
             label = row.get("segment_label") or row.get("segment_id") or row.get("segment")
         if kind in {"revenue_clv", "margin_clv"}:
             horizon = f"{row['horizon_months']} mois" if row.get("horizon_months") is not None else None
-        if kind == "segment" and source == "bank":
-            horizon = "30 jours"
+        horizon = SOURCE_HORIZONS.get((kind, source), horizon)
         metric_reason = (reason or ("no_margin_rate" if kind == "margin_clv" else "result_missing")) if value is None and label is None else None
         yield (key, source, batch, kind, reference, value, label, unit, horizon,
                str(version), origin, metric_reason, json.dumps(extra, ensure_ascii=False))

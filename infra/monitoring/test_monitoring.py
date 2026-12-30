@@ -30,6 +30,7 @@ from infra.monitoring import cli, report as report_module
 from infra.monitoring.alerts import alert_id
 from infra.monitoring.config import RULES, RULES_FINGERPRINT, load_rules, rule_fingerprint
 from infra.monitoring.contracts import (
+    source_contract,
     AMEX_CATEGORICAL_FEATURES,
     AMEX_NUMERIC_FEATURES,
     BANK_SEGMENTS,
@@ -1100,7 +1101,7 @@ def test_07_entrees_invalides_et_codes_sortie(tmp_path, capsys):
         "source_score_incompatible", case, "source_incompatible",
         source="amex", score_kind=SCORE_KIND,
     )
-    assert error["details"]["allowed_sources"] == ["kkbox"]
+    assert error["details"]["allowed_sources"] == ["kkbox", "telco"]
 
     # Version de variables incompatible avec la source declaree.
     case = _make_case()
@@ -1486,7 +1487,8 @@ def test_contrats_sources_et_model_metrics(tmp_path, monkeypatch):
             assert contract.horizons["telco"] is None
             assert contract.horizons["bank"] == "30 jours"
         else:
-            assert all(contract.horizons[source] == horizon for source in sources), kind
+            assert all(contract.horizons[source] == module.SOURCE_HORIZONS.get((kind, source), horizon)
+                       for source in sources), kind
     assert module.TABLE == "app_read.model_metrics"
     for column in (
         "customer_key", "source", "batch_id", "kind", "as_of", "value",
@@ -1529,6 +1531,10 @@ def test_contrats_sources_et_model_metrics(tmp_path, monkeypatch):
     assert telco_contract.feature_version == telco["FEATURE_VERSION"] == "survival_features_v2"
     assert telco_contract.numerical_features == tuple(telco["NUMERIC_FEATURES"])
     assert telco_contract.categorical_features == tuple(telco["CATEGORICAL_FEATURES"])
+    churn_contract = source_contract("telco", "churn_probability")
+    assert churn_contract.feature_version == "telco_churn_features_v1"
+    assert set(churn_contract.features) == set(telco_contract.features) | {"Tenure in Months"}
+    assert resolve_score("churn_probability", "telco").horizon == "trimestre observé"
     for months in telco["HORIZONS_MONTHS"]:
         kind = f"survival_{months}m"
         assert resolve_score(kind, "telco").horizon == f"{months} mois"
@@ -2540,7 +2546,7 @@ def test_13_source_telco_survie_bout_en_bout(tmp_path):
     assert summary["batches"]["current"]["score_column"] == "survival_3m"
 
     columns = summary["drift"]["columns"]
-    assert len(columns) == 30
+    assert len(columns) == 29
     assert columns["survival_3m"]["role"] == "score"
     assert columns["Contract"]["type"] == "categoriel"
     assert columns["Age"]["type"] == "numerique"
@@ -2549,7 +2555,7 @@ def test_13_source_telco_survie_bout_en_bout(tmp_path):
         assert item["status"] == "calcule", name
         assert item["measured_value"] == 0.0, name
         assert item["drifted"] is False, name
-    assert summary["drift"]["global"]["evaluated_count"] == 29
+    assert summary["drift"]["global"]["evaluated_count"] == 28
     assert summary["drift"]["global"]["drifted_count"] == 0
     assert summary["drift"]["global"]["drifted"] is False
 
@@ -2715,6 +2721,25 @@ def test_14_source_amex_defaut_bout_en_bout(tmp_path):
     assert '"customer_key": "amex:' not in summary_text
 
 
+def test_13b_churn_telco_lit_ses_propres_variables(tmp_path):
+    """Churn Telco (T32) : variables de survie + anciennete, horizon « trimestre observé »."""
+    case = {}
+    for side, (features, scores, labels) in _make_telco_case().items():
+        features = features.assign(feature_version="telco_churn_features_v1",
+                                   **{"Tenure in Months": np.arange(len(features)) % 72 + 1})
+        scores = scores.assign(probability=1 - scores["survival_3m"], horizon="trimestre observé",
+                               model_version="t32-telco-churn").drop(columns="survival_3m")
+        case[side] = (features, scores, labels)
+    paths = _write_case(tmp_path / "inputs", case)
+    summary, _ = _run_case(
+        tmp_path, paths, source="telco", score_kind="churn_probability",
+        reference_batch_id="telco-ref-2026-01", current_batch_id="telco-cur-2026-02", as_of="2026-06-05T00:00:00Z",
+    )
+    assert summary["population"]["horizon"] == "trimestre observé"
+    assert "Tenure in Months" in summary["batches"]["current"]["numeric_features"]
+    assert len(summary["batches"]["current"]["numeric_features"]) == 24
+
+
 def _make_telco_clv_case() -> dict[str, tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]]:
     rng = np.random.default_rng(SEED + 1601)
     n = N_ROWS
@@ -2814,7 +2839,7 @@ def test_15_source_telco_clv_regression_bout_en_bout(tmp_path):
 
     # Aucune derive : variables identiques, score de meme distribution (permutation).
     columns = summary["drift"]["columns"]
-    assert len(columns) == 29
+    assert len(columns) == 28
     assert set(TELCO_NUMERIC_FEATURES) | set(TELCO_CATEGORICAL_FEATURES) | {"revenue_clv"} == set(columns)
     assert columns["revenue_clv"]["role"] == "score"
     assert columns["revenue_clv"]["type"] == "numerique"
@@ -2823,7 +2848,7 @@ def test_15_source_telco_clv_regression_bout_en_bout(tmp_path):
         assert item["status"] == "calcule", name
         assert item["measured_value"] == 0.0, name
         assert item["drifted"] is False, name
-    assert summary["drift"]["global"]["evaluated_count"] == 29
+    assert summary["drift"]["global"]["evaluated_count"] == 28
     assert summary["drift"]["global"]["share"] == 0.0
     assert summary["drift"]["global"]["drifted"] is False
 

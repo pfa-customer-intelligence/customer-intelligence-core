@@ -30,11 +30,12 @@ def idempotency_key(customer_key: str, input_fingerprint: str, rules_print: str)
 
 
 def apply_operational_state(payload: dict[str, Any], state: dict[str, dict[str, Any]], *, real: bool) -> dict[str, Any]:
-    """RET-02 : propositions T21 en cours et dernière action viennent de la base applicative.
+    """RET-02 : proposition en cours et dernière action viennent des propositions et du CRM.
 
-    En mode réel, ``active`` n'existe pas dans Gold : il reste absent (client écarté,
-    jamais supposé actif). En démonstration, l'état fourni est conservé et complété :
-    une proposition active ou plus récente l'emporte.
+    En mode réel, ``active`` vient du lot publié (``active_customers``) ; s'il est inconnu, le
+    client est écarté, jamais supposé actif. Un client sans action enregistrée porte
+    ``no_prior_action`` : aucune date n'est inventée. En démonstration, l'état fourni est
+    conservé et complété : une proposition active ou plus récente l'emporte.
     """
     result = {**payload}
     reference = parse_date(payload["as_of"], "as_of")
@@ -42,12 +43,15 @@ def apply_operational_state(payload: dict[str, Any], state: dict[str, dict[str, 
     state = {key: {**value, "last_action_at": min(parse_date(value["last_action_at"], "last_action_at"), reference).isoformat()
                    if value.get("last_action_at") else None} for key, value in state.items()}
     if real:
+        active = payload.get("active_customers") or {}
         result["customer_state"] = [
-            {"customer_key": row["customer_key"], "active": None,
+            {"customer_key": row["customer_key"], "active": active.get(row["customer_key"]),
              "proposal_in_progress": row["customer_key"] in state and state[row["customer_key"]]["active"],
-             "last_action_at": state.get(row["customer_key"], {}).get("last_action_at")}
+             "last_action_at": state.get(row["customer_key"], {}).get("last_action_at"),
+             "no_prior_action": row["customer_key"] not in state}
             for row in payload["churn"]
         ]
+        result.pop("active_customers", None)
         return result
     rows = []
     for row in payload.get("customer_state") or []:

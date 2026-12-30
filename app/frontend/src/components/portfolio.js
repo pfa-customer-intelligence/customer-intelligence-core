@@ -5,11 +5,13 @@ import { CARD_STYLES } from './three/cardStyles'
 const RATE_INDICATORS = { telco: 'telco_churn_rate', kkbox: 'kkbox_churn_rate', amex: 'amex_default_rate' }
 const INACTIVE_SEGMENT = 'no_recent_activity'
 const BANK_SEGMENT_LABELS = { frequent: 'Fréquente', occasional: 'Occasionnelle', no_recent_activity: 'Aucune', no_history: 'Sans historique' }
-const RISK_VALUE_SEGMENT_LABELS = {
+export const RISK_VALUE_SEGMENT_LABELS = {
   high_risk_high_value: 'Risque fort, valeur forte', high_risk_low_value: 'Risque fort, valeur faible',
   low_risk_high_value: 'Risque faible, valeur forte', low_risk_low_value: 'Risque faible, valeur faible', unscored: 'Sans score',
 }
-const SEGMENT_LABELS = { bank: BANK_SEGMENT_LABELS, kkbox: RISK_VALUE_SEGMENT_LABELS }
+const SEGMENT_LABELS = { bank: BANK_SEGMENT_LABELS, kkbox: RISK_VALUE_SEGMENT_LABELS, telco: RISK_VALUE_SEGMENT_LABELS }
+// Telco publie deux découpages : une carte n'en montre qu'un, sinon chaque client compterait deux fois.
+const BREAKDOWN_KINDS = { bank: 'segment', telco: 'risk_value_segment', kkbox: 'risk_value_segment' }
 const CATEGORY_UNIT = 'catégorie'
 const MAX_ROWS = 3
 
@@ -79,14 +81,14 @@ function breakdown(source, report, rate) {
     if (rate.value === null) return null
     return { title: 'Paiement des relevés', rows: [{ label: 'Sans défaut', share: 1 - rate.value }, { label: 'En défaut', share: rate.value, loss: true }] }
   }
-  const rows = categoryRows(report, source === 'bank' ? 'segment' : null)
+  const rows = categoryRows(report, BREAKDOWN_KINDS[source])
   const total = rows.reduce((sum, row) => sum + row.value, 0)
   if (!total) return null
   // Les segments d'activité de la banque sont toujours tous visibles, dont celui qui porte le taux.
   const limit = source === 'bank' ? rows.length : MAX_ROWS
   const sorted = [...rows].sort((left, right) => right.value - left.value)
   return {
-    title: source === 'bank' ? `Activité${rows[0].horizon ? ` sur ${rows[0].horizon}` : ''}` : 'Répartition par segment',
+    title: source === 'bank' ? `Activité${rows[0].horizon ? ` sur ${rows[0].horizon}` : ''}` : 'Répartition par risque et valeur',
     rows: sorted.slice(0, limit).map(row => ({
       label: segmentLabel(source, row.label), share: row.value / total,
       loss: source === 'bank' && row.label === INACTIVE_SEGMENT,

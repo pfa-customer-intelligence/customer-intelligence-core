@@ -2,6 +2,8 @@
 
 from datetime import date, timedelta
 from tempfile import TemporaryDirectory
+import tempfile
+from pathlib import Path
 import unittest
 
 import duckdb
@@ -168,6 +170,29 @@ class RiskValueTest(unittest.TestCase):
         self.assertEqual(report["source"], "kkbox")
         self.assertEqual(report["rule"]["rule_version"], "risk_value_v1")
         self.assertEqual(report["segments"]["high_risk_high_value"]["clients"], 1)
+
+    def test_cli_dates_an_undated_clv_and_checks_it(self):
+        import pandas as pd
+        from .risk_value import run_risk_value
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            churn = pd.DataFrame(self.churn("telco", origin="synthetic"))
+            clv = self.clv("telco", origin="synthetic", unavailable=(None, "already_churned", "horizon_beyond_follow_up"),
+                           revenue=(50.0, None, None)).drop(columns="as_of")
+            churn.to_parquet(folder / "churn.parquet")
+            clv.to_parquet(folder / "clv.parquet")
+            paths = (folder / "churn.parquet", folder / "clv.parquet")
+            date = pd.Timestamp(churn["prediction_at"].iloc[0]).date().isoformat()
+            with self.assertRaisesRegex(ValueError, "--as-of"):
+                run_risk_value(*paths, folder / "a.parquet", folder / "a.json")
+            with self.assertRaises(ValueError):
+                run_risk_value(*paths, folder / "b.parquet", folder / "b.json", "1999-01-01")
+            run_risk_value(*paths, folder / "c.parquet", folder / "c.json", date)
+            frame = pd.read_parquet(folder / "c.parquet")
+            self.assertEqual(frame["segment"].tolist(), ["high_risk_high_value", "unscored", "unscored"])
+            self.assertEqual(frame.loc[1, "segment_reason"], "clv_unavailable:already_churned")
+            with self.assertRaisesRegex(ValueError, "nouveaux fichiers"):
+                run_risk_value(*paths, folder / "c.parquet", folder / "c.json", date)
 
     def test_kkbox_null_clv_is_documented_unavailable(self):
         import pandas as pd

@@ -112,7 +112,7 @@ RISK_VALUE_SEGMENTS = ("high_risk_high_value", "high_risk_low_value", "low_risk_
                        "low_risk_low_value", "unscored")
 #: Motifs d'une ligne ``unscored`` (score manquant ou non calculable).
 RISK_VALUE_REASONS = ("no_churn_score", "no_clv", "clv_unavailable:no_survival_model",
-                      "clv_unavailable:invalid_revenue")
+                      "clv_unavailable:invalid_revenue", "clv_unavailable:horizon_beyond_follow_up")
 #: Seuils de départ (décision métier, configurables) : churn >= 0.5, CLV > 0.
 RISK_THRESHOLD = 0.5
 VALUE_THRESHOLD = 0.0

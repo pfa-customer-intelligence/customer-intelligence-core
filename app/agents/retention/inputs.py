@@ -1,7 +1,8 @@
 """Entrée ``offers_input_v1`` du mode réel, lue dans ``app_read.model_metrics`` (lot publié de la source).
 
-Correspondances : ``churn_probability`` → churn, ``revenue_clv`` → clv, ``segment`` (telco) ou
-``risk_value_segment`` (kkbox) → segments. Une valeur absente reste ``None`` avec son motif
+Correspondances : ``churn_probability`` → churn, ``revenue_clv`` → clv, ``risk_value_segment``
+→ segments. Telco : client actif si ``Churn = 0`` dans le lot publié ; aucune source ne le dit
+pour kkbox, l'état y reste inconnu. Une valeur absente reste ``None`` avec son motif
 publié ; elle n'est jamais remplacée par zéro. Les sources ne sont jamais jointes entre elles.
 """
 
@@ -12,7 +13,7 @@ from typing import Any
 from app.gold import CUSTOMER_TABLES, Database, publications
 from app.model_metrics import TABLE
 
-SEGMENT_KIND = {"telco": "segment", "kkbox": "risk_value_segment"}
+SEGMENT_KIND = "risk_value_segment"
 
 
 def _day(value: Any) -> str | None:
@@ -23,6 +24,14 @@ def _day(value: Any) -> str | None:
     if isinstance(value, date):
         return value.isoformat()
     return str(value)[:10]
+
+
+def _active_customers(db: Database, source: str, batch_id: str) -> dict[str, bool | None]:
+    """Clients dont le lot publié dit s'ils sont encore là (Telco : ``Churn = 0``)."""
+    if source != "telco":
+        return {}
+    rows = db.rows("SELECT customer_key, churn FROM gold.gold_telco_customers WHERE _source=? AND batch_id=?", (source, batch_id))
+    return {row["customer_key"]: None if row["churn"] is None else row["churn"] == 0 for row in rows}
 
 
 def real_input(db: Database, source: str) -> dict[str, Any] | None:
@@ -40,10 +49,11 @@ def real_input(db: Database, source: str) -> dict[str, Any] | None:
         "churn": [], "clv": [], "segments": [], "customer_state": [],
         "published_customers": customers,
         "batch_id": info["batch_id"],
+        "active_customers": _active_customers(db, source, info["batch_id"]),
     }
     if not db.has_relation("app_read", "model_metrics"):
         return payload
-    kinds = ("churn_probability", "revenue_clv", SEGMENT_KIND[source])
+    kinds = ("churn_probability", "revenue_clv", SEGMENT_KIND)
     # Même sélection que le dashboard T19 : lot publié, origine du lot, clients présents dans Gold, dernier résultat.
     rows = db.rows(f"""SELECT * FROM (SELECT m.*, row_number() OVER (PARTITION BY m.customer_key, m.kind ORDER BY m.as_of DESC) AS rank
         FROM {TABLE} m WHERE m.source=? AND m.batch_id=? AND m.data_origin=? AND m.kind IN (?, ?, ?)

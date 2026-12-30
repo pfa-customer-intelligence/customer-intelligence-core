@@ -23,6 +23,10 @@ motif explicite (``no_churn_score``, ``no_clv``, ``clv_unavailable:<motif>``), j
 valeur de score inventée.
 """
 
+import argparse
+import json
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 
@@ -169,6 +173,30 @@ def risk_value_segments(churn, clv, risk_threshold=RISK_THRESHOLD, value_thresho
     return merged, report
 
 
+#: Colonnes publiées : la règle, ses entrées et leur provenance, sans les SHAP du churn.
+OUTPUT_COLUMNS = ("customer_key", "prediction_at", "segment", "segment_reason", "risk_class", "value_class", "probability",
+                  "revenue_clv", "risk_threshold", "value_threshold", "risk_value_rule_version", "model_version",
+                  "clv_version", "data_origin")
+
+
+def run_risk_value(churn_path, clv_path, output_path, report_path, as_of=None):
+    """Croise deux fichiers Parquet ; ``as_of`` date une CLV qui n'a pas de colonne de date (Telco)."""
+    outputs = [Path(output_path).resolve(), Path(report_path).resolve()]
+    if any(path.is_relative_to(Path(__file__).resolve().parents[2]) for path in outputs):
+        raise ValueError("Les sorties doivent être stockées hors du dépôt.")
+    if any(path.exists() for path in outputs):
+        raise ValueError("Choisir de nouveaux fichiers de sortie.")
+    churn, clv = pd.read_parquet(churn_path), pd.read_parquet(clv_path)
+    if "as_of" not in clv.columns:
+        if as_of is None:
+            raise ValueError("CLV sans date : indiquer --as-of, la date du calcul.")
+        clv = clv.assign(as_of=pd.Timestamp(as_of))
+    frame, report = risk_value_segments(churn, clv)
+    frame[[name for name in OUTPUT_COLUMNS if name in frame.columns]].to_parquet(outputs[0], index=False)
+    outputs[1].write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return report
+
+
 def assess_source_support(churn=None, clv=None):
     """Diagnostic sans exception : une source peut-elle recevoir des segments risque / valeur ?
 
@@ -193,3 +221,22 @@ def assess_source_support(churn=None, clv=None):
     if refusal:
         return {"supported": False, "source": source, "reason": refusal}
     return {"supported": True, "source": source, "reason": "entrées compatibles (source, date, origine)"}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--churn", type=Path, required=True)
+    parser.add_argument("--clv", type=Path, required=True)
+    parser.add_argument("--as-of", help="Date d'une CLV non datée ; doit être celle du churn.")
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--report", type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        report = run_risk_value(args.churn, args.clv, args.output, args.report, args.as_of)
+    except ValueError as error:
+        parser.error(str(error))
+    print(json.dumps({name: item["clients"] for name, item in report["segments"].items()}))
+
+
+if __name__ == "__main__":
+    main()
