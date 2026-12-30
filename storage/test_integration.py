@@ -40,6 +40,11 @@ def compose(*args, check=True):
     return result
 
 
+def init_buckets():
+    # Au premier plan : « compose wait » échoue quand minio-init a déjà terminé.
+    compose("run", "--rm", "minio-init")
+
+
 def compose_env():
     return {**os.environ, "MINIO_API_PORT": API_PORT, "MINIO_CONSOLE_PORT": CONSOLE_PORT}
 
@@ -68,8 +73,7 @@ class MinioIntegrationTest(TestCase):
         # Appelé même si setUpClass échoue après ce point.
         cls.addClassCleanup(compose, "down", "--volumes", "--remove-orphans", check=False)
         compose("up", "--detach", "--build", "--wait", "minio")
-        compose("up", "--detach", "minio-init")
-        compose("wait", "minio-init")
+        init_buckets()
 
     def client(self):
         return Minio(
@@ -114,8 +118,7 @@ class MinioIntegrationTest(TestCase):
             # Redémarrage : le volume persiste et minio-init doit pouvoir être rejoué.
             compose("down")
             compose("up", "--detach", "--wait", "minio")
-            compose("up", "--detach", "minio-init")
-            compose("wait", "minio-init")
+            init_buckets()
             again = Path(directory) / "exemple-relu-2.csv"
             transfer("get", "bronze", key, str(again))
             self.assertEqual(again.read_bytes(), CONTENT)
