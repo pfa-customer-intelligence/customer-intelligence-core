@@ -221,7 +221,7 @@ services:
     image: customer-intelligence/airflow:t27
     build: { context: ., dockerfile: infra/docker/airflow.Dockerfile }
     profiles: [pipeline]
-    command: standalone
+    command: ["bash", "/opt/airflow-standalone.sh"]  # sort si l'ordonnanceur s'arrête
     depends_on:
       postgres: { condition: service_healthy, required: false }
     environment:
@@ -245,6 +245,7 @@ services:
     volumes:
       - ./pipelines:/opt/project/pipelines:ro
       - ./storage:/opt/project/storage:ro
+      - ./infra/scripts/airflow-standalone.sh:/opt/airflow-standalone.sh:ro
       - airflow-logs:/opt/airflow/logs
 
   consumer:

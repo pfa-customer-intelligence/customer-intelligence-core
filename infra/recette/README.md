@@ -1,54 +1,77 @@
 # T28 — Recette et essais de robustesse
 
-Exécuter sur un environnement jetable et un lot synthétique publié. Les tests
-PostgreSQL créent ou vident des tables et des bases de test, suivant la suite.
-Utiliser des bases réservées à la recette pour chaque variable de connexion.
-Les journaux, archives, clés et données restent hors du dépôt. Le
-[procès-verbal](resultats.md) identifie la version et le niveau d'intégration
-effectivement vérifiés.
+Exécuter sur un environnement jetable. Les tests PostgreSQL créent ou vident des
+bases, suivant la suite. Les journaux, archives, clés et données restent hors du
+dépôt. Le [procès-verbal](resultats.md) indique ce qui a réellement été exécuté.
 
-## Rejouer les scénarios applicatifs
+## Tests automatiques
 
-Depuis la racine, avec Python 3.12 et un environnement activé :
+Python 3.12, depuis la racine. Trois environnements séparés, car les versions
+exigées par le backend, les pipelines et Evidently sont incompatibles entre elles.
 
 ```bash
-python -m pip install -r app/backend/requirements.txt
+# Environnement 1 : pip install -r app/backend/requirements.txt
 (cd app/backend && python -m pytest -q -ra)
-python -m pip install -r pipelines/ingestion/requirements.txt -r pipelines/kafka/requirements.txt
-python -m pytest -q -ra pipelines/ingestion/test_ingest.py pipelines/kafka/test_kafka.py
+# Environnement 2 : pip install -r pipelines/ingestion/requirements.txt -r pipelines/kafka/requirements.txt \
+#                               -r infra/supervision/requirements.txt pytest
+python -m pytest -q -ra pipelines/ingestion/test_ingest.py
+python -m pytest -q -ra pipelines/kafka/test_kafka.py
+python -m pytest -q -ra infra/supervision
+# Environnement 3 : pip install -r infra/monitoring/requirements.txt pytest
+python -m pytest -q -ra infra/monitoring
+# Frontend
 (cd app/frontend && npm ci && npm run build)
 ```
 
-Sur PostgreSQL, renseigner `TEST_APP_DATABASE_URL` et `TEST_COPILOT_ADMIN_URL`
-(deux bases jetables), `T06_POSTGRES_ADMIN_DSN` (compte d'un cluster jetable
-autorisé à créer des bases) et `PFA_TEST_DSN` (base jetable distincte).
-Lire le bilan `-ra` pour identifier les scénarios ignorés. Avec le broker
-de recette, renseigner aussi `T07_KAFKA_INTEGRATION=1` et
-`KAFKA_BOOTSTRAP_SERVERS`. Les exemples T25 utilisent une base de suivi
-SQLite synthétique. Pour Evidently, installer
-`infra/monitoring/requirements.txt` dans un environnement séparé et lancer
-`python -m pytest -q -ra infra/monitoring`.
+Sans ces variables, les tests concernés sont ignorés (`-ra` les liste) :
+
+| Variable | Valeur |
+| --- | --- |
+| `TEST_APP_DATABASE_URL`, `TEST_COPILOT_ADMIN_URL`, `PFA_TEST_DSN` | trois bases jetables distinctes |
+| `T06_POSTGRES_ADMIN_DSN` | compte autorisé à créer des bases |
+| `T28_POSTGRES_ADMIN_URL` | super-utilisateur d'un serveur jetable, sans les rôles de T27 (le test les crée puis les supprime) ; `psql` et `pg_dump` requis |
+| `T07_KAFKA_INTEGRATION=1`, `KAFKA_BOOTSTRAP_SERVERS` | broker Kafka de test |
 
 ## Recette sur le déploiement T27
 
-Sur le commit final de [T27](https://github.com/pfa-customer-intelligence/customer-intelligence-core/pull/61),
-utiliser les profils et le parcours du guide T27. Consigner les versions, le profil,
-la machine, les volumes de données et l'heure de chaque observation.
+Projet Compose dédié, avec ses propres volumes. `recette.env`, hors dépôt, contient :
 
-| Scénario | Attendu et preuve à relever |
+```
+COMPOSE_PROFILES=data,app,pipeline,monitoring
+SUPERVISION_TARGETS=postgres,minio,kafka,keycloak,api,web,airflow,consumer
+POSTGRES_PORT=5433
+```
+
+```bash
+sh infra/scripts/init-env.sh
+dc() { docker compose -p t28-recette --env-file .env --env-file recette.env "$@"; }
+dc up -d --build --wait
+```
+
+Comptes : attributs non gérés activés, puis un `analyst` et un `manager`
+(`source:telco`) et un `admin`, voir [infra/README.md](../README.md).
+
+Lot Telco (`MINIO_ENDPOINT=http://127.0.0.1:9000` et comptes du `.env`) :
+
+```bash
+python storage/transfer.py put silver telco telco-r1 synthetic data telco_clean.parquet
+dc exec airflow airflow dags unpause customer_intelligence_pipeline
+dc exec airflow airflow dags trigger customer_intelligence_pipeline --conf '{"source":"telco","batch_id":"telco-r1"}'
+```
+
+| Scénario | Attendu |
 | --- | --- |
-| Droits | Se connecter via Keycloak comme analyste Telco puis comme manager. Vérifier un accès Telco autorisé, un accès hors périmètre refusé et une validation interdite à l'analyste. Relever les codes et l'absence de données de l'autre source. |
-| Budgets | Configurer un plafond, soumettre deux validations concurrentes qui le dépasseraient ensemble, vérifier budget engagé et décisions. |
-| Doublons | Rejouer un lot et une exportation avec la même clé. Comparer le nombre de lignes, de publications, de tickets et d'événements d'audit. Une requête d'export différente avec la même clé doit répondre `409`. |
-| Performance | Publier un lot Telco représentatif, relever p50, p95 et maximum avec la commande ci-dessous. Consigner le volume et les ressources. |
-| Panne et reprise | Arrêter puis relancer l'API, MinIO et le consommateur un par un sur le projet Compose de recette. Observer l'alerte T27 puis son retour à l'état normal. Rejouer l'opération interrompue et comparer les effets métier avant et après. Vérifier qu'un lot invalide ne remplace pas le dernier lot publié. |
-| Restauration | Exécuter le parcours ci-dessous sur une cible de restauration séparée. Tester ensuite la lecture Gold, les droits et un accès au registre T25 via l'application restaurée. |
+| a. Droits | Telco autorisé à l'analyste, autre source refusée sans donnée, validation réservée au manager, requête sans jeton refusée. |
+| b. Budget | Deux validations concurrentes qui dépassent ensemble le plafond : une seule passe, budget engagé exact. |
+| c. Doublons | Lot rejoué sans ligne en plus ; même clé d'export, un seul export ; autre requête avec la même clé, `409` ; validation rejouée, un seul ticket. |
+| d. CORS | Export réussi depuis le front, servi par nginx puis configuré avec `VITE_API_BASE_URL=http://localhost:8000/api/v1`. |
+| e. Performance | p50, p95 et maximum par route, avec volume et ressources. |
+| f. Pannes | `docker stop` puis `docker start` de api, consumer, minio et postgres, un par un : alerte, délais, ni perte ni doublon. |
+| g. Lot invalide | DAG en échec, dernier lot publié inchangé. |
+| h. Restauration | Procédure ci-dessous. |
 
-Pour la mesure HTTP, placer un jeton d'analyste Telco de recette dans
-`T28_BEARER_TOKEN` et le retirer ensuite. Utiliser l'adresse de la pile de
-recette et un lot Telco non vide. Le script fait trois requêtes de chauffe
-par route, puis 30 mesures séquentielles par défaut. Le p95 est le rang
-`ceil(0,95 × n)`. Les corps et le jeton ne figurent pas dans le bilan.
+Performance, avec un jeton d'analyste Telco dans `T28_BEARER_TOKEN` : trois
+requêtes de chauffe puis 30 mesures séquentielles par route.
 
 ```bash
 python -m infra.recette.latency http://127.0.0.1:8000 --requests 30
@@ -56,50 +79,48 @@ python -m infra.recette.latency http://127.0.0.1:8000 --requests 30
 
 ## Sauvegarde et restauration
 
-1. Mettre les écritures en pause pour obtenir un point cohérent entre PostgreSQL,
-   les objets MinIO et les modèles. Relever les derniers lots publiés et la
-   progression du consommateur, puis consigner l'heure du point de sauvegarde.
-2. Sur le serveur PostgreSQL de recette, configurer `PGHOST`, `PGPORT` et
-   `PGUSER`. Utiliser des outils clients compatibles avec le serveur et un
-   rôle de recette autorisé à lire et restaurer les objets. Utiliser `PGPASSFILE`
-   si nécessaire. L'exercice crée une nouvelle base `t28_restore_…` sur ce
-   serveur, préserve les propriétaires et droits des objets, et laisse son
-   archive dans un répertoire temporaire. Relever le SHA-256, les durées et
-   le contrôle des agrégats.
+1. **Pause des écritures**, puis relever l'heure, le dernier lot publié et
+   `events.consumer_offsets` : c'est le point de sauvegarde.
 
    ```bash
-   python -m infra.recette.postgres_roundtrip customer_intelligence
+   dc stop api consumer airflow keycloak
    ```
 
-   Le SQL livré compare les effectifs métier, les engagements et les droits.
-   Pour un sinistre complet, préparer un serveur séparé avec les rôles et
-   extensions requis, puis restaurer les archives avec `pg_restore`. Sauvegarder
-   aussi les bases Keycloak et Airflow quand ces services sont utilisés, avec
-   leurs vérifications propres. Les droits des objets sont inclus dans la
-   sauvegarde, les rôles globaux se provisionnent séparément.
-3. Pour les objets, configurer les alias `t28-source` et `t28-restore` sur
-   deux MinIO distincts. Les buckets de destination sont créés par les commandes. Exporter
-   les buckets `bronze` et `silver` dans un dossier neuf hors dépôt, puis
-   les recopier vers la cible. Comparer le nombre d'objets, les clés et le
-   SHA-256 de leur contenu. Reprovisionner les comptes et politiques depuis
-   la configuration. Ce parcours couvre la version courante des objets.
+2. **PostgreSQL.** Pour chaque base, le script sauvegarde, restaure dans une
+   nouvelle base `t28_restore_…` du même serveur et compare. `PGHOST`, `PGPORT`,
+   `PGUSER` et `PGPASSFILE` désignent le serveur ; le compte est super-utilisateur.
 
    ```bash
-   case_dir=$(mktemp -d)
-   for bucket in bronze silver; do
-     mkdir "$case_dir/$bucket"
-     mc mirror "t28-source/$bucket" "$case_dir/$bucket"
-     mc mb "t28-restore/$bucket"
-     mc mirror "$case_dir/$bucket" "t28-restore/$bucket"
+   for base in customer_intelligence keycloak airflow; do
+     python -m infra.recette.postgres_roundtrip "$base"
    done
    ```
 
-4. Sauvegarder le registre SQLite MLflow avec l'API de sauvegarde SQLite
-   (`sqlite3 tracking.db ".backup <copie>"`) et copier les artefacts
-   référencés. Ouvrir une copie restaurée, exécuter `PRAGMA integrity_check`,
-   puis vérifier le champion, sa version précédente et l'accès aux artefacts.
-5. Pour Kafka, enregistrer la progression stockée et garantir la disponibilité
-   de l'historique à rejouer. Rejouer sur la pile isolée et vérifier unicité et
-   complétude. La reprise avec un broker recréé et des offsets réinitialisés
-   nécessite un exercice séparé. Consigner le temps total de reprise
-   et le point de sauvegarde réellement retrouvé.
+   `pg_dump` ne reprend pas ce qui est posé sur la base elle-même : le script
+   reporte donc son propriétaire, ses droits (dont ceux retirés à `PUBLIC`) et ses
+   réglages. [restore_check.sql](restore_check.sql) compare ensuite, dans tous les
+   schémas non système, le contenu des tables, les vues, les séquences, les
+   propriétaires, les droits et les budgets engagés. Seule l'empreinte est publiée ;
+   en cas d'écart, le script échoue et nomme les objets différents. L'archive reste
+   dans un dossier temporaire, à supprimer. Sur un autre serveur, créer d'abord les
+   rôles (`infra/postgres/init-roles.sh`) : ils ne sont pas dans l'archive.
+
+3. **MinIO.** Copier directement vers un second serveur, puis comparer clés,
+   nombres et SHA-256. Une copie par un dossier local perd les métadonnées de
+   provenance. Les comptes et politiques se recréent avec `minio-init`.
+
+   ```bash
+   for bucket in bronze silver; do
+     mc mb "t28-restore/$bucket"
+     mc mirror "t28-source/$bucket" "t28-restore/$bucket"
+   done
+   ```
+
+4. **MLflow.** Copier `tracking.db` avec l'API de sauvegarde SQLite et le dossier
+   `artifacts` vers un nouveau volume monté sur `/data/mlflow`, puis vérifier
+   `PRAGMA integrity_check`, le champion, la version précédente et les artefacts.
+
+5. **Reprise.** Redémarrer Keycloak avec `KC_DB_URL` sur sa base restaurée, et une
+   seconde API (autre port) avec `GOLD_DATABASE_URL`, `APP_DATABASE_URL` et
+   `MLFLOW_TRACKING_URI` sur les copies. Vérifier une connexion, une lecture Gold,
+   un refus hors périmètre, un export et le registre. Relever le temps total.
