@@ -4,6 +4,7 @@ import { decideProposal, fetchDecision, fetchProposal, recoverTicket, reviseProp
 import { useAuth } from '../auth/AuthContext'
 import { SOURCES, formatDate, formatValue } from '../components/DataDisplay'
 import { Code, Codes, DECISION_LABELS, Ident, REASON_LABELS, SimulatedBadge, StatusBadge, amount, errorMessage, label, ratio } from '../components/ProposalDisplay'
+import ProposalHero from '../components/ProposalHero'
 
 const EVENT_LABELS = {
   prepared: 'Préparée par l’agent', text_drafted: 'Texte rédigé et validé', text_rejected: 'Texte rejeté par la validation',
@@ -130,7 +131,7 @@ export default function ProposalDetail() {
   const reasonTooShort = revision && revision.reason.trim().length < MIN_REASON_LENGTH
   return <div className="page">
     <Link className="data-link" to={`/proposals${location.state?.from || ''}`}>← Retour aux propositions</Link>
-    <h1>Proposition de rétention</h1>
+    {data ? <ProposalHero proposal={data} /> : <h1>Proposition de rétention</h1>}
     {error && <div role="alert" className="alert error">{error}</div>}
     {!data && !error && <p role="status">Chargement de la proposition…</p>}
     {data && <>

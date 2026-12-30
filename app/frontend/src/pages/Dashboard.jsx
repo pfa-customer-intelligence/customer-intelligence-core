@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { fetchDashboard } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { SOURCES, scopedSources, formatDate, formatValue, labelOrigin, Status } from '../components/DataDisplay'
+import PortfolioHero from '../components/PortfolioHero'
 
 const MODEL_NAMES = { churn_probability: 'Churn — probabilité moyenne', default_probability: 'Défaut — probabilité moyenne', survival_3m: 'Survie à 3 mois', survival_6m: 'Survie à 6 mois', survival_12m: 'Survie à 12 mois', revenue_clv: 'CLV moyenne (revenu)', margin_clv: 'CLV moyenne (marge)', monthly_revenue: 'Revenu mensuel moyen', segment: 'Segment', risk_value_segment: 'Segment risque / valeur' }
 
@@ -58,6 +59,8 @@ function SourceReport({ source, period }) {
 
 export default function Dashboard() {
   const { profile } = useAuth()
+  const allowed = useMemo(() => scopedSources(profile), [profile])
+  const Title = allowed.length > 0 ? 'h2' : 'h1'
   const [source, setSource] = useState('')
   const [start, setStart] = useState('')
   const [end, setEnd] = useState('')
@@ -78,10 +81,11 @@ export default function Dashboard() {
 
   return (
     <div className="page">
-      <h1>Dashboard décisionnel</h1>
+      {allowed.length > 0 && <PortfolioHero sources={allowed} reports={result?.sources} failed={Boolean(error)} filteredSource={filters.source} />}
+      <Title className="page-title">Dashboard décisionnel</Title>
       <p className="muted">Indicateurs des publications Gold et des modèles, par source et période d’observation.</p>
       <form className="filters" onSubmit={e => { e.preventDefault(); setFilters({ source, start, end }) }}>
-        <label>Source<select value={source} onChange={e => setSource(e.target.value)}><option value="">Toutes les sources autorisées</option>{scopedSources(profile).map(key => <option key={key} value={key}>{SOURCES[key]}</option>)}</select></label>
+        <label>Source<select value={source} onChange={e => setSource(e.target.value)}><option value="">Toutes les sources autorisées</option>{allowed.map(key => <option key={key} value={key}>{SOURCES[key]}</option>)}</select></label>
         <label>Du<input type="date" value={start} onChange={e => setStart(e.target.value)} max={end || undefined} required={!!end} /></label>
         <label>Au<input type="date" value={end} onChange={e => setEnd(e.target.value)} min={start || undefined} required={!!start} /></label>
         <button className="btn-primary" type="submit" disabled={loading}>Appliquer</button>
