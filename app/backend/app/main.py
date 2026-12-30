@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 from app.api.routes import (admin, alerts, auth, campaigns, copilot, crm, customers, dashboard, exports,
                             health, model_lifecycle, retention, runs)
 from app.core.config import get_settings
+from app.metrics import MetricsMiddleware, metrics_endpoint
 
 settings = get_settings()
 
@@ -24,6 +25,9 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
 )
+# T27 : /metrics hors du préfixe /api, donc non relayé par le proxy web ; lu par Prometheus.
+app.add_middleware(MetricsMiddleware)
+app.add_route("/metrics", metrics_endpoint, include_in_schema=False)
 
 
 @app.exception_handler(HTTPException)
