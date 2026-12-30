@@ -263,7 +263,7 @@ h2, h3 { line-height: 1.3; }
 /* T31 : bloc de tête avec la carte 3D. La scène passe sous l'en-tête et derrière les panneaux. */
 .hero { position: relative; display: flex; justify-content: space-between; gap: 24px; margin-bottom: 40px; }
 .hero-portfolio { min-height: calc(100vh - 132px); }
-.hero-client { min-height: 400px; margin-bottom: 18px; }
+.hero-client { margin-bottom: 18px; }
 .hero-copy { flex: 0 1 500px; min-width: 0; display: flex; flex-direction: column; gap: 22px; }
 /* Animation sur les blocs et non sur leur parent : une transformation du parent enfermerait la scène dans la colonne. */
 .hero-heading, .hero-details, .source-tabs, .hero-aside { position: relative; z-index: 1; animation: appear .8s cubic-bezier(.2, .8, .2, 1) .15s backwards; }
@@ -272,7 +272,8 @@ h2, h3 { line-height: 1.3; }
 .page .hero h1 { margin: 16px 0 0; font-size: clamp(30px, calc(14px + 2.1vw), 44px); line-height: 1.08; }
 .hero-heading p { margin: 16px 0 0; font-size: 18px; max-width: 36ch; }
 .hero-stage { position: absolute; z-index: 0; top: -109px; left: calc(-1 * var(--gutter)); right: calc(-1 * var(--gutter)); height: clamp(700px, 100vh, 900px); pointer-events: none; }
-.hero-client .hero-stage { top: -165px; height: 600px; }
+/* La scène s'arrête avec l'en-tête de la fiche : rien ne passe sur le panneau de l'offre. */
+.hero-client .hero-stage { top: -165px; bottom: -24px; height: auto; }
 .card-scene, .card-scene canvas { display: block; width: 100%; height: 100%; }
 .card-scene canvas { position: absolute; inset: 0; }
 .hero-details { align-self: flex-start; display: flex; flex-direction: column; gap: 14px; max-width: 100%; }
@@ -339,7 +340,7 @@ h2, h3 { line-height: 1.3; }
 @media (max-width: 1180px) {
   .hero { flex-direction: column; min-height: 0; }
   .hero-copy { flex: none; }
-  .hero-stage, .hero-client .hero-stage { position: relative; top: 0; left: 0; right: 0; height: min(62vw, 480px); margin: -14px calc(-1 * var(--gutter)); }
+  .hero-stage, .hero-client .hero-stage { position: relative; inset: 0; height: min(62vw, 480px); margin: -14px calc(-1 * var(--gutter)); }
   .hero-heading p { max-width: 46ch; }
   .hero-details { flex-direction: row; flex-wrap: wrap; align-self: stretch; align-items: stretch; }
   .hero-details .hero-panel { flex: 1 1 300px; }
@@ -366,9 +367,29 @@ h2, h3 { line-height: 1.3; }
   .panel { padding: 20px 18px; }
   .filters > *, .filters select, .filters input { width: 100%; }
   .chart-row { grid-template-columns: 66px minmax(30px, 1fr) 80px; }
+  /* Barres du Copilot : SVG agrandi puis resserré en largeur seulement, texte compensé pour rester lisible.
+     --label et --value : marges réservées aux libellés et aux valeurs, hors du tracé. */
+  .copilot-chart svg:has(rect) {
+    --squeeze: 2; --label: 90px; --value: 30px; --plot: calc(100% - var(--label) - var(--value));
+    width: calc(var(--plot) * var(--squeeze)); max-width: none; overflow: visible;
+    margin-left: var(--label); margin-right: calc(var(--plot) * (1 - var(--squeeze)));
+    transform: scaleX(calc(1 / var(--squeeze))); transform-origin: 0 0;
+  }
+  .copilot-chart svg:has(rect) text { font-size: 14px; transform: scaleX(var(--squeeze)); transform-box: fill-box; transform-origin: left; }
+  .copilot-chart svg:has(rect) .chart-label { transform-origin: right; }
   .intro { padding: 88px 20px 36px; }
   .intro-theme { right: 20px; }
   .intro-enter p { font-size: 18px; }
+}
+@media (max-width: 480px) {
+  .copilot-chart svg:has(rect) text { font-size: 17px; }
+}
+@media (max-width: 430px) {
+  .copilot-chart svg:has(rect) { --squeeze: 3; }
+  .copilot-chart svg:has(rect) text { font-size: 14px; }
+}
+@media (max-width: 380px) {
+  .copilot-chart svg:has(rect) text { font-size: 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

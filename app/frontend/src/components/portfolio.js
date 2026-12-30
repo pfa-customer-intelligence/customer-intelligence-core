@@ -5,6 +5,11 @@ import { CARD_STYLES } from './three/cardStyles'
 const RATE_INDICATORS = { telco: 'telco_churn_rate', kkbox: 'kkbox_churn_rate', amex: 'amex_default_rate' }
 const INACTIVE_SEGMENT = 'no_recent_activity'
 const BANK_SEGMENT_LABELS = { frequent: 'Fréquente', occasional: 'Occasionnelle', no_recent_activity: 'Aucune', no_history: 'Sans historique' }
+const RISK_VALUE_SEGMENT_LABELS = {
+  high_risk_high_value: 'Risque fort, valeur forte', high_risk_low_value: 'Risque fort, valeur faible',
+  low_risk_high_value: 'Risque faible, valeur forte', low_risk_low_value: 'Risque faible, valeur faible', unscored: 'Sans score',
+}
+const SEGMENT_LABELS = { bank: BANK_SEGMENT_LABELS, kkbox: RISK_VALUE_SEGMENT_LABELS }
 const CATEGORY_UNIT = 'catégorie'
 const MAX_ROWS = 3
 
@@ -63,6 +68,12 @@ export function sourceRate(source, report) {
   }
 }
 
+// Libellé inconnu : code technique rendu lisible plutôt qu'affiché brut.
+function segmentLabel(source, code) {
+  const text = SEGMENT_LABELS[source]?.[code] || String(code).replaceAll('_', ' ')
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
 function breakdown(source, report, rate) {
   if (source === 'amex') {
     if (rate.value === null) return null
@@ -77,7 +88,7 @@ function breakdown(source, report, rate) {
   return {
     title: source === 'bank' ? `Activité${rows[0].horizon ? ` sur ${rows[0].horizon}` : ''}` : 'Répartition par segment',
     rows: sorted.slice(0, limit).map(row => ({
-      label: (source === 'bank' && BANK_SEGMENT_LABELS[row.label]) || row.label, share: row.value / total,
+      label: segmentLabel(source, row.label), share: row.value / total,
       loss: source === 'bank' && row.label === INACTIVE_SEGMENT,
     })),
     hidden: Math.max(0, sorted.length - limit),
