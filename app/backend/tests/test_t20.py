@@ -1029,6 +1029,13 @@ def test_postgres_copilot_reader_role(tmp_path):
                         pgsql.Identifier(name), pgsql.Identifier(column)))
         admin.execute("CREATE VIEW publish.v_published_batches AS SELECT source, batch_id, batch_pk FROM publish.published_batch")
         script = (REPOSITORY_ROOT / "infra/sql/copilot_reader.sql").read_text(encoding="utf-8")
+        # Publication partielle : sans une table KKBox, seules les vues des autres sources sont créées.
+        admin.execute("ALTER TABLE gold.gold_kkbox_train RENAME TO attente")
+        admin.execute(script)
+        partial = {row[0] for row in admin.execute("SELECT viewname FROM pg_views WHERE schemaname='copilot'").fetchall()}
+        assert {"gold_telco_customers", "model_metrics", "indicator_dictionary"} <= partial
+        assert not any(name.startswith("gold_kkbox") for name in partial)
+        admin.execute("ALTER TABLE gold.attente RENAME TO gold_kkbox_train")
         admin.execute(script)
         admin.execute(script)  # idempotent
         admin.execute("DROP ROLE IF EXISTS copilot_test_login")

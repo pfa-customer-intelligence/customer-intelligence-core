@@ -106,6 +106,8 @@ filtres `WHERE`/`HAVING` validés sont rendus dans le bloc de contexte.
   `ALTER ROLE <compte> SET default_transaction_read_only = on` est à appliquer aussi (le backend ouvre
   de toute façon une transaction `READ ONLY`). Sans `COPILOT_DATABASE_URL`, lecture Gold habituelle
   (T18/T19) avec les mêmes CTE.
+- Le script crée les vues des seules sources dont le Gold existe. dbt supprime ces vues en recréant
+  le Gold : l'étape `publish` du DAG rejoue le script après chaque publication, si le Copilot est activé.
 - Au plus `COPILOT_MAX_ROWS` lignes puis au plus `COPILOT_MAX_RESULT_BYTES` octets ; toute coupe
   est déclarée (« tronqué : au moins N+1 lignes, total non calculé »). Aucun total n'est calculé sur
   un résultat tronqué.

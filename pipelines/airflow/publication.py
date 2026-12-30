@@ -20,6 +20,7 @@ if str(INGESTION_PROJECT) not in sys.path:
 from importer import dsn_from_environment  # noqa: E402
 
 SCHEMA_SQL = Path(__file__).resolve().parent / "schema.sql"
+COPILOT_SQL = Path(__file__).resolve().parents[2] / "infra" / "sql" / "copilot_reader.sql"
 
 
 def candidate_batch_pk(value) -> int:
@@ -35,6 +36,15 @@ def apply_schema(dsn: str | None = None) -> None:
         with connection.transaction():
             connection.execute("SELECT pg_advisory_xact_lock(hashtext('t09:schema'))")
             connection.execute(SCHEMA_SQL.read_text(encoding="utf-8"))
+
+
+def restore_copilot_views(dsn: str | None = None) -> bool:
+    """Recrée les vues du Copilot, que dbt supprime en recréant le Gold ; sans effet si le Copilot n'est pas activé."""
+    with psycopg.connect(dsn or dsn_from_environment(), autocommit=True) as connection:
+        if connection.execute("SELECT to_regnamespace('copilot')").fetchone()[0] is None:
+            return False
+        connection.execute(COPILOT_SQL.read_text(encoding="utf-8"))
+    return True
 
 
 def publish_batch(batch_pk: int, dsn: str | None = None) -> bool:

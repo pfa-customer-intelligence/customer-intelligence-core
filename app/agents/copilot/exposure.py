@@ -172,50 +172,24 @@ def _registry(source: str, alias: str, source_expression: str) -> str:
             f"AND c._source={source_expression} AND c.batch_id={alias}.batch_id)")
 
 
+def _tables_present(source: str) -> str:
+    """Vrai si tous les objets Gold de la source existent (tables ou vues dbt)."""
+    return " AND ".join(f"to_regclass('gold.{name}') IS NOT NULL" for name in TABLES[source])
+
+
 def reader_script() -> str:
     """Script idempotent : schéma ``copilot``, une vue par objet exposé, rôle ``copilot_reader``."""
-    views = ["published_batches"]
     lines = [
         "-- T20 : vues du Copilot et rôle de lecture à privilèges minimaux (PostgreSQL).",
         "-- Fichier généré par app.agents.copilot.exposure.reader_script() ; un test vérifie qu'il est à jour.",
-        "-- Idempotent : à rejouer après chaque modification des colonnes exposées.",
+        "-- Idempotent : à rejouer après chaque modification des colonnes exposées et après la première",
+        "-- publication d'une source, dont les vues sont ignorées tant que son Gold n'existe pas.",
         "-- Chaque vue ne montre que le lot publié de sa source, les clients du registre de la source et les",
         "-- colonnes autorisées ; la colonne _source ne sert qu'au filtrage interne.",
         "",
         "BEGIN;",
         "",
         "CREATE SCHEMA IF NOT EXISTS copilot;",
-        "",
-        "-- Publication en cours par source (lue par le backend pour le bloc de contexte, jamais par le SQL du LLM).",
-        "CREATE OR REPLACE VIEW copilot.published_batches WITH (security_barrier) AS",
-        f"    {PUBLISHED};",
-        "",
-    ]
-    for source, tables in TABLES.items():
-        for name, (columns, _) in tables.items():
-            selected = ", ".join(f't."{column}"' for column in (*KEYS, *columns))
-            registry = "" if name == CUSTOMER_TABLES[source] else f"\n      AND {_registry(source, 't', 't._source')}"
-            lines += [
-                f"CREATE OR REPLACE VIEW copilot.{name} WITH (security_barrier) AS",
-                f"    SELECT {selected}",
-                f"    FROM gold.{name} t",
-                f"    JOIN ({PUBLISHED}) p ON p.source=t._source AND p.batch_id=t.batch_id",
-                f"    WHERE t._source='{source}'{registry};",
-                "",
-            ]
-            views.append(name)
-    registries = "\n         OR ".join(f"(m.source='{source}' AND {_registry(source, 'm', 'm.source')})" for source in TABLES)
-    model_columns = ", ".join(f'm."{column}"' for column in MODEL_COLUMNS)
-    dictionary_columns = ", ".join(f'd."{column}"' for column in DICTIONARY_COLUMNS)
-    lines += [
-        f"CREATE OR REPLACE VIEW copilot.{MODEL_METRICS} WITH (security_barrier) AS",
-        f"    SELECT {model_columns}",
-        "    FROM app_read.model_metrics m",
-        f"    JOIN ({PUBLISHED}) p ON p.source=m.source AND p.batch_id=m.batch_id AND p.data_origin=m.data_origin",
-        f"    WHERE {registries};",
-        "",
-        f"CREATE OR REPLACE VIEW copilot.{DICTIONARY} WITH (security_barrier) AS",
-        f"    SELECT {dictionary_columns} FROM gold.gold_indicator_dictionary d;",
         "",
         "DO $$",
         "BEGIN",
@@ -233,7 +207,49 @@ def reader_script() -> str:
         "REVOKE ALL ON ALL TABLES IN SCHEMA public FROM copilot_reader;",
         "REVOKE ALL ON ALL TABLES IN SCHEMA copilot FROM copilot_reader;",
         "GRANT USAGE ON SCHEMA copilot TO copilot_reader;",
+        "",
+        "-- Publication en cours par source (lue par le backend pour le bloc de contexte, jamais par le SQL du LLM).",
+        "CREATE OR REPLACE VIEW copilot.published_batches WITH (security_barrier) AS",
+        f"    {PUBLISHED};",
+        "GRANT SELECT ON copilot.published_batches TO copilot_reader;",
+        "",
     ]
-    lines += [f"GRANT SELECT ON copilot.{name} TO copilot_reader;" for name in (*views, MODEL_METRICS, DICTIONARY)]
-    lines += ["", "COMMIT;", ""]
+    for source, tables in TABLES.items():
+        lines += ["DO $source$", "BEGIN", f"IF {_tables_present(source)} THEN"]
+        for name, (columns, _) in tables.items():
+            selected = ", ".join(f't."{column}"' for column in (*KEYS, *columns))
+            registry = "" if name == CUSTOMER_TABLES[source] else f"\n      AND {_registry(source, 't', 't._source')}"
+            lines += [
+                f"CREATE OR REPLACE VIEW copilot.{name} WITH (security_barrier) AS",
+                f"    SELECT {selected}",
+                f"    FROM gold.{name} t",
+                f"    JOIN ({PUBLISHED}) p ON p.source=t._source AND p.batch_id=t.batch_id",
+                f"    WHERE t._source='{source}'{registry};",
+                f"GRANT SELECT ON copilot.{name} TO copilot_reader;",
+            ]
+        lines += ["END IF;", "END", "$source$;", ""]
+    model_columns = ", ".join(f'm."{column}"' for column in MODEL_COLUMNS)
+    dictionary_columns = ", ".join(f'd."{column}"' for column in DICTIONARY_COLUMNS)
+    lines += ["DO $models$", "DECLARE", "    registries text := 'false';", "BEGIN"]
+    for source in TABLES:
+        lines += [f"    IF {_tables_present(source)} THEN",
+                  f"        registries := registries || $sql$\n         OR (m.source='{source}' AND {_registry(source, 'm', 'm.source')})$sql$;",
+                  "    END IF;"]
+    lines += [
+        f"    EXECUTE $sql$CREATE OR REPLACE VIEW copilot.{MODEL_METRICS} WITH (security_barrier) AS",
+        f"    SELECT {model_columns}",
+        "    FROM app_read.model_metrics m",
+        f"    JOIN ({PUBLISHED}) p ON p.source=m.source AND p.batch_id=m.batch_id AND p.data_origin=m.data_origin",
+        "    WHERE $sql$ || registries;",
+        "END",
+        "$models$;",
+        f"GRANT SELECT ON copilot.{MODEL_METRICS} TO copilot_reader;",
+        "",
+        f"CREATE OR REPLACE VIEW copilot.{DICTIONARY} WITH (security_barrier) AS",
+        f"    SELECT {dictionary_columns} FROM gold.gold_indicator_dictionary d;",
+        f"GRANT SELECT ON copilot.{DICTIONARY} TO copilot_reader;",
+        "",
+        "COMMIT;",
+        "",
+    ]
     return "\n".join(lines)

@@ -209,6 +209,24 @@ class PublicationTest(PipelineTestCase):
         self.assertEqual(self.journal(), journal)
         self.assertEqual(self.gold(), gold)
 
+    def test_c2_republishing_keeps_the_copilot_views(self):
+        """dbt recrée le Gold et supprime ses vues dépendantes : le Copilot activé doit rester lisible."""
+        from pipelines.airflow.publication import restore_copilot_views
+
+        self.deposit_lot_a()
+        context = self.run_pipeline("bank-a")
+        self.assertFalse(restore_copilot_views())
+        with psycopg.connect(self.dsn, autocommit=True) as connection:
+            connection.execute("CREATE SCHEMA app_read")
+            connection.execute("""CREATE TABLE app_read.model_metrics (customer_key text, source text, batch_id text, kind text,
+                as_of timestamptz, value double precision, label text, unit text, horizon text, version text,
+                data_origin text, reason text, explanations text)""")
+            connection.execute("CREATE SCHEMA copilot")
+        pipeline.task_publish(**context)
+        pipeline.task_publish(**context)
+        self.assertEqual(self.query("SELECT customer_key, batch_id FROM copilot.gold_bank_customers ORDER BY 1"), LOT_A)
+        self.assertEqual(self.query("SELECT to_regclass('copilot.gold_telco_customers')"), [(None,)])
+
     def test_d_failed_check_publishes_nothing_and_gold_keeps_previous_batch(self):
         self.deposit_lot_a()
         self.run_pipeline("bank-a")
