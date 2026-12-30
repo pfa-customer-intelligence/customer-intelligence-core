@@ -8,8 +8,11 @@ Docker 29.1.3, Compose 2.40.3, PostgreSQL 16.4, clients PostgreSQL 16.16. Projet
 dédié `t28-recette`, profils `data`, `app`, `pipeline`, `monitoring` (sans `models`).
 PostgreSQL publié sur le port 5433, le 5432 étant occupé sur la machine.
 
-Données : vrai jeu Telco de T01 (origine `synthetic`), 7 043 clients et 45 colonnes (SHA-256 du Parquet
-`776cac3c…8d14e`), déposé dans MinIO puis publié par le DAG Airflow en 47 s. Événements
+Données : lot `telco-r1`, 7 043 clients et 45 colonnes (SHA-256 du Parquet `776cac3c…8d14e`),
+déposé dans MinIO puis publié par le DAG Airflow en 47 s. **Ce fichier n'était pas le vrai jeu
+Telco de T01**, contrairement à ce qu'indiquait la première version de ce procès-verbal : c'est un
+jeu de test généré (identifiants `0000-SYNTH…`, 2 348 départs au lieu de 1 869, anomalie A28-09).
+Les scénarios qui dépendent du contenu Telco ont été [rejoués sur `telco-r2`](#rejeu-sur-le-vrai-jeu-telco-telco-r2). Événements
 Kafka : opérations bancaires synthétiques.
 
 ## Tests automatiques
@@ -134,6 +137,75 @@ retrouvé : 16:52:32, lot `telco-r1` publié à 16:33:59, progression Kafka 2000
 | Keycloak sur sa base restaurée | connexion de l'`analyst` réussie |
 | Seconde API (port 8001) | `/auth/me` 200 ; 7 043 clients Telco lus ; source `bank` 403 ; export 201, écrit seulement dans la base restaurée (6 contre 5) ; registre 200 avec champion v2 |
 
+## Rejeu sur le vrai jeu Telco, `telco-r2`
+
+30/12/2026, heures en UTC, branche T32. Projet Compose neuf `t32-recette`, **tous les profils, `models` compris** :
+16 services, code de sortie 0 en 91 s, images déjà présentes.
+
+Fichier : `telco_clean.parquet`, SHA-256 `e055cc78211a6e2a08703ef2bf6a16f43fe39eda922c661248ba4627ca041152`,
+même contenu que le vrai CSV (`c2b4f7ac…`). Contrôle avant dépôt : 7 043 clients, 45 colonnes,
+1 869 départs, aucun identifiant `SYNTH`.
+
+| Heure | Scénario | Résultat |
+| --- | --- | --- |
+| 19:11:09 | Dépôt MinIO (`silver`, lot `telco-r2`, origine `synthetic`) | réussi, clé contenant le SHA-256 du fichier |
+| 19:11:20 | DAG `customer_intelligence_pipeline` | 4 étapes réussies en 38 s |
+| 19:12:26 | Comptage Gold | 7 043 lignes, 7 043 clients distincts, 1 869 départs, 0 `SYNTH` |
+| 19:12:21 | Publication des scores | 5 fichiers de 7 043 clients : churn, survie, CLV, risque / valeur, segment |
+| 19:15:28 | DAG relancé sur `telco-r2` | réussi en 37 s, import `skipped_duplicate` ; toujours 7 043 lignes et 1 publication |
+| 19:19:27 | Droits : analyst, `customers?source=telco` | 200, 7 043 clients, source `telco` seule |
+| 19:19:27 | Droits : analyst, `customers` sur `bank` puis `kkbox`, `dashboard` sur `bank` | 403 `forbidden_scope` |
+| 19:19:28 | Droits : sans jeton | 401 `missing_token` |
+| 19:19:28 | Export CSV, puis même clé, puis autre format avec la même clé | 201, puis 200 (même export), puis 409 `idempotency_conflict` |
+| 19:19:28 | Fichier exporté | 7 044 lignes avec l'en-tête, 0 `SYNTH` |
+
+Performance à 19:19, 3 chauffes puis 30 requêtes par route, 16 conteneurs actifs (environ 4,6 Go) :
+
+| Route | p50 (ms) | p95 (ms) | max (ms) |
+| --- | ---: | ---: | ---: |
+| Santé | 2,70 | 3,89 | 3,97 |
+| Clients Telco, page de 25 | 22,41 | 26,24 | 27,26 |
+| Tableau de bord Telco | 481,68 | 681,40 | 759,79 |
+
+Le tableau de bord est quatre fois plus lent que sur `telco-r1` : il agrège maintenant 63 387 résultats
+de modèles, alors qu'aucun score n'était publié avant.
+
+**Non rejoués**, car ils ne dépendent pas du contenu Telco : budget concurrent (b), CORS (d), pannes (f),
+événements Kafka, lot invalide (g), sauvegarde et restauration (h). Leurs résultats restent ceux de `telco-r1`.
+
+### Copilot
+
+Conteneur `ollama/ollama:0.40.19`, sans GPU, modèle `qwen2.5:1.5b-instruct`, compte analyst, 19:27 à 19:30.
+
+| Question | Durée | Réponse |
+| --- | ---: | --- |
+| Clients par type de contrat | 39,1 s | juste : 3 610, 1 550 et 1 883 |
+| Taux de départ par type de contrat | 14,5 s | juste : 46 %, 11 % et 3 % |
+| Probabilité moyenne de churn | 71,6 s | **fausse** : « 0 % » au lieu de 16,76 %, mauvaise vue lue |
+| Clients par segment risque / valeur | 17,9 s | **fausse** : effectifs par contrat |
+| Clients de la source Banque | 2,7 s | refus correct, source hors des droits |
+
+Les deux réponses fausses portent sur les scores des modèles (anomalie A28-11).
+Le troisième passage du DAG (19:19:52, réussi en 49 s) a bien conservé les vues du Copilot.
+
+### Retention Agent
+
+| Heure | Étape | Résultat |
+| --- | --- | --- |
+| 19:30:11 | Premier run, limite de 50 propositions | réussi en 9 min 15 s : 668 clients éligibles sur 7 043, 50 propositions en attente |
+| 19:40:45 | Validation par l'analyst | 403 `forbidden_role` |
+| 19:40:45 | Validation par le manager, plafond de 100 | 200, proposition approuvée, 5 unités engagées, 1 ticket CRM ouvert |
+| 19:40:45 | Même validation rejouée | 200 `replayed`, toujours 1 ticket |
+| 19:40:59 | Second run, limite de 20 | réussi en 4 min 3 s : 20 nouveaux clients, les 50 premiers écartés (`recent_action`) |
+| après le second run | Doublons | 70 propositions pour 70 clients distincts, 1 ticket, 5 unités engagées |
+
+Une proposition prend 11 à 12 s de rédaction. Le premier run a duré 555 s pour une limite de 600 s :
+la limite par défaut est donc passée de 50 à 20 (`AGENT_MAX_PROPOSALS`). Toutes les propositions du
+premier run portent la même offre, « Bonus fidélité 5 », la mieux classée par les règles.
+
+Mémoire après le second run, modèle chargé : Ollama 1,35 Go, Airflow 1,2 Go, Keycloak 0,64 Go, Kafka 0,31 Go,
+API 0,18 Go ; 5,1 Go utilisés sur les 7,6 Go de la machine.
+
 ## Essais locaux antérieurs
 
 Exécutés avant l'intégration de T27, sur la base `d009718`, sous Windows/WSL 2 avec
@@ -205,11 +277,14 @@ synthétique et son SHA-256.
 | A28-06 | Majeure | Contrôle incomplet : vider des tables `staging` ou `gold` ne changeait pas l'empreinte. | **Corrigée.** Tous les schémas non système sont comparés, objet par objet, et les écarts sont nommés. Tests automatiques. |
 | A28-07 | Majeure | Après une coupure de PostgreSQL, l'ordonnanceur Airflow s'arrêtait sans être relancé et le conteneur restait `healthy` : plus aucun lot traité sans redémarrage manuel. Un fichier PID résiduel pouvait aussi bloquer le serveur web au redémarrage. | **Corrigée.** `infra/scripts/airflow-standalone.sh` sort en erreur, Docker relance le conteneur. Panne rejouée et test automatique. |
 | A28-08 | Mineure | La copie MinIO par un dossier local perdait les métadonnées de provenance des objets. | **Procédure corrigée** : copie directe entre les deux serveurs. |
+| A28-09 | Majeure | Jeu de test utilisé à la place du vrai fichier Telco : `telco-r1` venait de `synthetic_telco` (T12), écrit sous le nom `telco_clean.parquet` comme le demandaient les README de T12 et T13. Aucun client en commun avec le vrai fichier. | **Corrigée.** Lot `telco-r2` publié depuis le vrai fichier, scénarios concernés rejoués. L'entraînement refuse tout fichier qui n'a pas 7 043 clients, 45 colonnes et 1 869 départs, ou qui contient `SYNTH`. Les README nomment autrement le jeu de test. |
+| A28-10 | Majeure | Avec les conteneurs, chaque passage du DAG supprimait les vues du Copilot, et `enable-copilot.sh` échouait tant que les quatre sources n'étaient pas publiées. | **Corrigée.** Le script ne crée que les vues des sources présentes et l'étape `publish` le rejoue. Tests PostgreSQL et DAG. |
+| A28-11 | Majeure | Copilot, modèle `qwen2.5:1.5b-instruct` : 2 réponses fausses sur 5, affichées avec un commentaire « vérifié ». Le contrôle compare le texte au résultat SQL, pas le SQL à la question. | **Ouverte.** Relire la requête SQL affichée. À reprendre avec un modèle plus grand ou un contrôle de la requête. |
 
 ## Limites
 
-- Ollama n'a pas été testé en conteneur, donc ni le Copilot ni les agents : les propositions
-  de la recette viennent d'un LLM scripté.
+- Les scénarios a à h ont utilisé des propositions d'un LLM scripté. Le vrai Ollama en conteneur
+  n'est testé que sur `telco-r2`.
 - La charge multi-utilisateur n'est pas mesurée.
 - PostgreSQL est restauré sur le même serveur, dans de nouvelles bases. La recréation d'un
   serveur vierge n'a pas été exercée.

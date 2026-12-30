@@ -175,7 +175,7 @@ simultanées n'exécutent le graphe qu'une fois.
 |---|---|---|
 | `AGENT_MAX_STEPS` | 25 | `recursion_limit` LangGraph ; atteinte → `step_limit` |
 | `AGENT_MAX_SECONDS` | 600 | durée d'une exécution ; atteinte → `time_limit` |
-| `AGENT_MAX_PROPOSALS` | 50 | propositions préparées par exécution, les mieux classées d'abord ; `summary.eligible` et `summary.not_prepared` donnent le reste, repris au run suivant |
+| `AGENT_MAX_PROPOSALS` | 20 | propositions préparées par exécution, les mieux classées d'abord ; `summary.eligible` et `summary.not_prepared` donnent le reste, repris au run suivant |
 | `AGENT_MAX_LLM_ATTEMPTS` | 3 | tentatives de rédaction par proposition |
 | `AGENT_MAX_CONTEXT_CHARS` | 6000 | taille maximale prompt + données ; dépassement → `context_limit` |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama local uniquement, aucune API payante |

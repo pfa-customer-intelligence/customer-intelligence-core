@@ -65,7 +65,7 @@ class Settings(BaseSettings):
     # Limites des agents : valeurs provisoires, à ajuster après mesure en recette.
     agent_max_steps: int = Field(default=25, ge=5, le=500, description="Étapes LangGraph par exécution.")
     agent_max_seconds: int = Field(default=600, ge=5, le=7200, description="Durée maximale d'une exécution.")
-    agent_max_proposals: int = Field(default=50, ge=1, le=5000, description="Propositions préparées par exécution, les mieux classées d'abord.")
+    agent_max_proposals: int = Field(default=20, ge=1, le=5000, description="Propositions préparées par exécution, les mieux classées d'abord.")
     agent_max_llm_attempts: int = Field(default=3, ge=1, le=10, description="Tentatives LLM par proposition.")
     agent_max_context_chars: int = Field(default=6000, ge=500, le=100_000, description="Taille maximale des données transmises au LLM.")
 

@@ -129,7 +129,7 @@ services:
   # ---------- models ----------
   ollama:
     <<: *service
-    image: ollama/ollama:0.5.7
+    image: ollama/ollama:0.40.19
     profiles: [models]
     ports: ["${OLLAMA_BIND:-127.0.0.1}:11434:11434"]
     volumes: ["ollama-data:/root/.ollama"]
@@ -141,7 +141,7 @@ services:
 
   ollama-init:
     <<: *init-done
-    image: ollama/ollama:0.5.7
+    image: ollama/ollama:0.40.19
     profiles: [models]
     depends_on:
       ollama: { condition: service_healthy }
@@ -245,6 +245,7 @@ services:
     volumes:
       - ./pipelines:/opt/project/pipelines:ro
       - ./storage:/opt/project/storage:ro
+      - ./infra/sql:/opt/project/infra/sql:ro
       - ./infra/scripts/airflow-standalone.sh:/opt/airflow-standalone.sh:ro
       - airflow-logs:/opt/airflow/logs
 

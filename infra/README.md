@@ -21,7 +21,7 @@ Port déjà pris sur la machine : ajouter par exemple `POSTGRES_PORT=5433` dans 
 | Fichier de profil | Usage |
 | --- | --- |
 | `light.env` | données, application, supervision (sans LLM ni pipeline) : 1,6 Go mesurés |
-| `full.env` | tout. 3,3 Go mesurés sans Ollama, dont Airflow 1,6 Go |
+| `full.env` | tout. 4,6 Go mesurés modèle chargé, dont Airflow 1,65 Go et Ollama 1,3 Go |
 | `split-main.env` + `split-llm.env` | Ollama sur une seconde machine (adapter les adresses) |
 
 Mémoire : somme de `docker stats --no-stream` au repos, le 30/12/2026, WSL limité à 7,6 Go. Prévoir une marge pour les traitements.
@@ -48,8 +48,8 @@ Dans Keycloak, realm `customer-intelligence` :
 2. Avec `full.env` : déposer un lot Silver (`storage/transfer.py`, comptes du `.env`), puis
    `docker compose exec airflow airflow dags unpause customer_intelligence_pipeline` et
    `... airflow dags trigger customer_intelligence_pipeline --conf '{"source":"bank","batch_id":"<lot>"}'`.
-3. (Non exécuté le 30/12/2026.) Publier les scores des modèles (`app_read.model_metrics`) avec la commande T18, depuis la machine, avec `GOLD_DATABASE_URL` pointant sur le compte `POSTGRES_USER` (le compte de l'API est en lecture seule).
-4. (Non exécuté le 30/12/2026.) `sh infra/scripts/enable-copilot.sh`, puis relancer `api` avec le même profil.
+3. Publier les scores des modèles (`app_read.model_metrics`) avec la commande T18, depuis la machine, avec `GOLD_DATABASE_URL` pointant sur le compte `POSTGRES_USER` (le compte de l'API est en lecture seule).
+4. `sh infra/scripts/enable-copilot.sh`, puis relancer `api` avec le même profil. Le script ne crée que les vues des sources déjà publiées. Ensuite, chaque passage du DAG les remet à jour. Avec un autre nom de projet Compose, ajouter `COMPOSE_PROJECT_NAME=<nom>` dans `.env`.
 5. Panne : `docker compose stop minio` ; après environ 1 min 15, l'alerte `ServiceIndisponible` est « firing » dans Prometheus > Alerts. Relancer avec `start`.
 
 ## Ce qui est observable
@@ -81,6 +81,15 @@ python -m infra.monitoring.cli ... --output-dir /chemin/absolu/t26/kkbox
 
 **T25** : l'API lit le registre dans le volume `mlflow-data` (`/data/mlflow/tracking.db`). Copier une base existante avec `docker compose cp tracking.db api:/data/mlflow/tracking.db`, puis vérifier que ses artefacts sont accessibles.
 
+**Modèle Ollama** : pour réutiliser celui d'un Ollama local, créer le conteneur (`docker compose ... create ollama`), puis copier le manifeste et ses fichiers dans le volume avant `up` :
+
+```bash
+docker run --rm -v /usr/share/ollama/.ollama/models:/src:ro -v customer-intelligence_ollama-data:/dst --entrypoint sh ollama/ollama:0.40.19 -ec '
+  m=manifests/registry.ollama.ai/library/qwen2.5/1.5b-instruct
+  mkdir -p /dst/models/blobs "/dst/models/${m%/*}"; cp "/src/$m" "/dst/models/$m"
+  for d in $(grep -o "sha256:[0-9a-f]*" "/src/$m" | tr : -); do cp "/src/blobs/$d" /dst/models/blobs/; done'
+```
+
 ## Arrêt et données
 
 `docker compose --env-file .env --env-file infra/profiles/full.env down` conserve les volumes ; ajouter `-v` efface toutes les données. Les comptes PostgreSQL ne sont créés qu'à la première initialisation du volume : changer les mots de passe de `.env` ensuite ne les modifie pas.
@@ -109,15 +118,15 @@ Exécuté le 30/12/2026 (Ubuntu 24.04 sous WSL 2, Docker 29.1.3, Compose 2.40.3)
 | Pipeline, `batch_id` inexistant | échec après 2 reprises (10 min), `PipelineEnEchec` en firing 19 s plus tard |
 | Kafka | consommateur arrêté : retard de 900 ; relancé : retour à 0 en 9 s, sans doublon |
 | `timed.py` | durées visibles ; traitement en échec → `ScoringEnEchec` en firing |
-| Ollama | **non vérifié** : modèle non téléchargé en entier, aucun appel (voir Limites) |
+| Profil complet, `models` compris (T32) | code 0 en 91 s, 16 services, modèle copié depuis l'Ollama local ; Copilot et Retention Agent lancés sur le vrai Telco : [résultats](recette/resultats.md#rejeu-sur-le-vrai-jeu-telco-telco-r2) |
 
 ## Limites
 
 - Profil à deux machines (`split-main.env` + `split-llm.env`) : configuration validée, jamais lancé.
-- Ollama : l'image (1,6 Go) a été téléchargée et le conteneur a démarré, mais l'essai a été arrêté pendant le téléchargement du modèle (85 % de 986 Mo, connexion trop lente). La fin de `ollama-init`, le code de sortie du profil `models` et l'appel de l'API à ce conteneur n'ont donc pas été exécutés.
-- `full.env` n'a donc pas été lancé en entier : `data`, `app`, `pipeline` et `monitoring` ont été vérifiés ensemble, sans `models`.
-- Port 11434 déjà pris par un Ollama local : mettre `OLLAMA_BIND=127.0.0.2` dans `.env`. Le conteneur démarre ainsi, mais aucun appel n'a été testé.
-- Copilot, agents et publication des scores (étapes 3 et 4 du parcours) : non vérifiés avec les conteneurs. Les panneaux « Agents » et « Rejets Kafka » sont restés vides, faute de données.
+- Modèle déjà présent dans un Ollama local : le copier évite le téléchargement (voir « Modèle Ollama » plus haut). Le premier téléchargement par `ollama-init` n'a jamais été mené au bout ici.
+- Ollama tourne sans GPU. L'image `0.40.19` traite le texte trois fois plus vite que `0.5.7` sur la même machine (72 contre 24 jetons/s), mais elle est plus lourde (8,6 Go contre 4,9 Go sur disque).
+- Port 11434 déjà pris par un Ollama local : mettre `OLLAMA_BIND=127.0.0.2` dans `.env`. Vérifié : les conteneurs s'appellent entre eux par `ollama:11434`.
+- Copilot : 2 réponses fausses sur 5 avec le modèle par défaut (anomalie A28-11). Toujours relire la requête SQL affichée. Les panneaux Grafana « Agents » et « Rejets Kafka », vides en T27, n'ont pas été revus.
 - Registre T25 : seul l'état `non_configure` a été vu sur de vrais rapports ; `verifie` n'est couvert que par un test.
 - Pas d'envoi de notifications : les alertes se lisent dans Prometheus et Grafana.
 - `ci_monitor` peut lire plus de tables que nécessaire : tous les schémas `publish`, `ingestion`, `events` et `agents`, dont `agents.copilot_requests` et `events.customer_events`.
