@@ -106,25 +106,30 @@ class BehaviorRule:
 BEHAVIOR_RULE = BehaviorRule()
 
 #: Règle risque / valeur (T11 churn, T13 CLV), versionnée et documentée.
-RISK_VALUE_RULE_VERSION = "risk_value_v1"
+RISK_VALUE_RULE_VERSION = "risk_value_v2"
 #: Segments risque / valeur, par ordre de priorité.
 RISK_VALUE_SEGMENTS = ("high_risk_high_value", "high_risk_low_value", "low_risk_high_value",
                        "low_risk_low_value", "unscored")
 #: Motifs d'une ligne ``unscored`` (score manquant ou non calculable).
 RISK_VALUE_REASONS = ("no_churn_score", "no_clv", "clv_unavailable:no_survival_model",
-                      "clv_unavailable:invalid_revenue", "clv_unavailable:horizon_beyond_follow_up")
-#: Seuils de départ (décision métier, configurables) : churn >= 0.5, CLV > 0.
+                      "clv_unavailable:invalid_revenue", "clv_unavailable:already_churned",
+                      "clv_unavailable:horizon_beyond_follow_up")
+#: Seuil de risque (décision métier, configurable) : churn >= 0.5.
 RISK_THRESHOLD = 0.5
-VALUE_THRESHOLD = 0.0
+#: Seuil de valeur v2 : médiane des CLV calculables du lot, enregistrée dans chaque sortie. La v1
+#: utilisait 0 : toutes les CLV étant positives, « valeur faible » n'existait jamais.
+VALUE_THRESHOLD_METHOD = "médiane des CLV calculables du lot"
 
 
-def risk_value_rule(risk_threshold=RISK_THRESHOLD, value_threshold=VALUE_THRESHOLD):
-    """Règle risque / valeur versionnée : churn (T11) et valeur (T13) par source."""
+def risk_value_rule(value_threshold, risk_threshold=RISK_THRESHOLD):
+    """Règle risque / valeur versionnée ; ``value_threshold`` est la médiane du lot (nul sans CLV)."""
     payload = json.dumps({"rule_version": RISK_VALUE_RULE_VERSION, "risk_threshold": risk_threshold,
-                          "value_threshold": value_threshold, "segments": list(RISK_VALUE_SEGMENTS)},
+                          "value_threshold": value_threshold, "value_threshold_method": VALUE_THRESHOLD_METHOD,
+                          "segments": list(RISK_VALUE_SEGMENTS)},
                          sort_keys=True)
     return {"rule_version": RISK_VALUE_RULE_VERSION, "risk_threshold": risk_threshold,
-            "value_threshold": value_threshold, "segments": list(RISK_VALUE_SEGMENTS),
+            "value_threshold": value_threshold, "value_threshold_method": VALUE_THRESHOLD_METHOD,
+            "segments": list(RISK_VALUE_SEGMENTS),
             "fingerprint": hashlib.sha256(payload.encode("utf-8")).hexdigest(),
             "comparison": "churn_probability >= risk_threshold ; revenue_clv > value_threshold"}
 

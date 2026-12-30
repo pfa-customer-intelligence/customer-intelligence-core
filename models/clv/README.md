@@ -2,7 +2,7 @@
 
 CLV de revenu à horizon fini sur Telco, à partir de la survie conditionnelle T12, données fictives (`data_origin = synthetic`). Pour KKBox, le code calcule un revenu mensuel, sans CLV : aucun modèle de survie KKBox n'est entraîné.
 
-[Contrat CLV v1](../../docs/contracts/clv-v1.md) · [Contrat survie v1](../../docs/contracts/survival-v1.md)
+[Contrat CLV v1](../../docs/contracts/clv-v1.md) · [Contrat survie v2](../../docs/contracts/survival-v2.md)
 
 ## Définitions
 

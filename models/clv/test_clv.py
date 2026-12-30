@@ -55,7 +55,7 @@ class ClvTelcoTest(unittest.TestCase):
         values = conditional_survival(self.model, rows, tenure, HORIZONS_MONTHS)
         self.assertEqual(values.shape, (len(rows), len(HORIZONS_MONTHS)))
         np.testing.assert_array_equal(values, predict(rows, self.model, METADATA)[SURVIVAL_COLUMNS].to_numpy())
-        survival = cox_survival(self.model.cox, transform(self.model.preprocessor, rows.head(1)),
+        survival = cox_survival(self.model, transform(self.model.preprocessor, rows.head(1)),
                                 [tenure[0], *(tenure[0] + h for h in HORIZONS_MONTHS)])[0]
         np.testing.assert_allclose(values[0], survival[1:] / survival[0], rtol=1e-10)
 

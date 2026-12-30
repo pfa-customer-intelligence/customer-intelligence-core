@@ -10,7 +10,7 @@ Les entrées sont les sorties existantes, sans couche intermédiaire :
   ``probability``, ``data_origin``, ``eligibility_reason``, ``model_version`` ;
 - CLV T13 (``models/clv``) : ``customer_key``, ``as_of``, ``revenue_clv``,
   ``amount_unit``, ``data_origin``, ``unavailable_reason``, ``clv_version`` ;
-- segments T15 ``risk_value_v1`` (``models/segmentation/risk_value.py``) :
+- segments T15 ``risk_value_v2`` (``models/segmentation/risk_value.py``) :
   ``customer_key``, ``segment``.
 
 Les contrôles de croisement reprennent T15 (contrat segmentation v1, §5) : une

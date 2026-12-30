@@ -6,11 +6,11 @@ Segmentation reproductible et traçable, **source par source**, sans jointure en
   ancienneté × contrat (`telco_segmentation_v1`) ;
 - **banque TTRS** (remise T04, source `bank`, `data_origin = observed`, clés
   `bank:ttrs:<party_rk>`) : règle comportementale `bank_activity_v1` ;
-- **croisement risque / valeur** (`risk_value_v1`) des sorties churn (T11) et CLV (T13)
+- **croisement risque / valeur** (`risk_value_v2`) des sorties churn (T11) et CLV (T13)
   d'une même source, refusé dès que les entrées ne sont pas compatibles.
 
 Contrat versionné : [`docs/contracts/segmentation-v1.md`](../../docs/contracts/segmentation-v1.md)
-(règles `bank_activity_v1`, `risk_value_v1` et `telco_segmentation_v1`). Chaque client
+(règles `bank_activity_v1`, `risk_value_v2` et `telco_segmentation_v1`). Chaque client
 reçoit au plus un segment, avec une définition lisible et un motif explicite quand il
 n'est pas affecté. Aucune cible n'est utilisée pour affecter un client Telco. Aucun
 fichier de données, d'affectation ligne par ligne ou de rapport avec identifiant n'est
@@ -22,7 +22,7 @@ versionné : toutes les sorties vont hors du dépôt (`../data/...`).
 | --- | --- | --- | --- |
 | `telco` | synthétique | `telco_segmentation_v1` (cycle de vie × contrat, descriptive) | `telco_clean.csv`, export T01 conforme à DAT-01 : `source = telco`, `customer_key = telco:<Customer ID>`, 7 043 clients, 45 colonnes |
 | `bank` (TTRS) | observée | `bank_activity_v1` (comportement sur 30 jours) | remise TTRS T04 (`bank_transactions.parquet`, `bank_customers.parquet`, `quality.json`) |
-| `kkbox`, `telco` | selon la source | `risk_value_v1` (croisement churn T11 × CLV T13) | sorties T11 et T13 d'une même source |
+| `kkbox`, `telco` | selon la source | `risk_value_v2` (croisement churn T11 × CLV T13) | sorties T11 et T13 d'une même source |
 | `amex` | observée | aucune | le score de défaut T14 n'est pas un churn (voir ci-dessous) |
 
 - **Règles Telco versionnées** : `telco_segmentation_v1`, algorithme `regles_ordonnees_v1`,
@@ -39,7 +39,7 @@ versionné : toutes les sorties vont hors du dépôt (`../data/...`).
 | --- | --- |
 | `engine.py` | Moteur générique de règles ordonnées (`RuleSet`, `SegmentRule`, `Condition`), affectation, empreintes, refus des sorties dans le dépôt |
 | `telco.py` | Segmentation Telco `telco_segmentation_v1`, profils agrégés JSON et Markdown, CLI |
-| `registry.py` | Règles versionnées : `bank_activity_v1` (fenêtre 30 j, seuil `frequent_count`, grille 3..10, motifs), `risk_value_v1`, constat de stabilité par seuil, empreintes SHA-256 |
+| `registry.py` | Règles versionnées : `bank_activity_v1` (fenêtre 30 j, seuil `frequent_count`, grille 3..10, motifs), `risk_value_v2`, constat de stabilité par seuil, empreintes SHA-256 |
 | `bank.py` | Segmentation comportementale TTRS (`segment_bank`), rapport agrégé (`aggregate_report`), CLI |
 | `report.py` | Rapport agrégé complet : seuils comparés, stabilité multi-dates, transitions agrégées, évaluation risque / valeur par source, CLI |
 | `risk_value.py` | Croisement churn / valeur par source avec refus si source, date ou origine incompatibles |
@@ -115,14 +115,14 @@ La fenêtre doit être couverte par le lot (première date `<= as_of - 30`, dern
   `eligible`. Chaque ligne sans score (hors population) a un motif explicite, jamais un
   zéro ou un score inventé.
 
-## Segments risque / valeur (`risk_value_v1`)
+## Segments risque / valeur (`risk_value_v2`)
 
 Le croisement churn T11 / CLV T13 n'accepte que des entrées **de même source**,
 compatibles en date de référence et en provenance (`data_origin`) ; sinon le croisement
 est **refusé** (`ValueError`) : sources différentes, dates différentes (`prediction_at`
 ≠ `as_of`), origines différentes (`observed` contre `synthetic`), clés dupliquées.
 Segments : `high_risk_high_value`, `high_risk_low_value`, `low_risk_high_value`,
-`low_risk_low_value` (`probability >= 0,5`, `revenue_clv > 0`), et `unscored` avec motif
+`low_risk_low_value` (`probability >= 0,5`, `revenue_clv` au-dessus de la médiane des CLV calculables du lot), et `unscored` avec motif
 explicite (`no_churn_score`, `no_clv`, `clv_unavailable:<motif>`).
 
 | Source | Risque / valeur | Raison |
@@ -311,7 +311,7 @@ avec `--frequent-count`.
 ### Telco
 
 - **Données Telco synthétiques** : aucun résultat ne vaut mesure sur des clients observés ; `data_origin = synthetic`.
-- **Segments descriptifs** : cycle de vie × contrat, sans modèle de risque ni score de valeur ; le croisement risque / valeur est fait à part, par `risk_value_v1`.
+- **Segments descriptifs** : cycle de vie × contrat, sans modèle de risque ni score de valeur ; le croisement risque / valeur est fait à part, par `risk_value_v2`.
 - **Pas de validation temporelle** : Telco couvre un seul trimestre (hérité de T01/T12).
 - **Ancienneté plafonnée à 72 mois** et contrats limités aux trois valeurs de la source ; toute autre valeur est signalée par un motif, pas reclassée.
 
@@ -330,4 +330,4 @@ avec `--frequent-count`.
 
 - **Aucune jointure entre sources** : chaque segmentation reste dans sa source.
 - **AmEx non segmentée** : le score de défaut T14 n'est pas un churn et n'entre pas dans
-  `risk_value_v1` ; aucune règle n'est inventée pour AmEx.
+  `risk_value_v2` ; aucune règle n'est inventée pour AmEx.

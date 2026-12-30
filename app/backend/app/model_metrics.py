@@ -71,6 +71,7 @@ def normalize(row, *, source, batch, origin, model, fallback_date=None):
     shap = {key[5:]: number(value) for key, value in row.items() if key.startswith("shap_") and key != "shap_base_log_odds" and number(value) is not None}
     top = sorted(shap.items(), key=lambda item: abs(item[1]), reverse=True)
     extra = {"shap_log_odds": dict(top[:10]), "threshold": number(row.get("threshold")),
+             "value_threshold": number(row.get("value_threshold")),
              "segment_reason": row.get("segment_reason"), "decision_version": row.get("decision_version")}
     for kind, column, unit, horizon in MODEL_KINDS[model][1]:
         if column is not None and column not in row:

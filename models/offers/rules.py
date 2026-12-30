@@ -19,7 +19,7 @@ CATALOG_SCHEMA_VERSION = "offers_catalog_v1"
 RULES_VERSION = "offers_rules_v1"
 CATALOG_VERSION = "offers_catalog_v1"
 
-#: Segments T15 ``risk_value_v1`` (``models/segmentation/registry.py``).
+#: Segments T15 ``risk_value_v2`` (``models/segmentation/registry.py``).
 RISK_VALUE_SEGMENTS = (
     "high_risk_high_value",
     "high_risk_low_value",
@@ -270,7 +270,7 @@ class Offer:
         unknown = sorted(set(segments) - set(RISK_VALUE_SEGMENTS))
         if unknown:
             raise ValueError(
-                f"Offre {offer_id}: segments inconnus {unknown} (attendus: segments T15 risk_value_v1)"
+                f"Offre {offer_id}: segments inconnus {unknown} (attendus: segments T15 risk_value_v2)"
             )
         min_days = conditions.get("min_days_since_last_action")
         max_age = conditions.get("max_score_age_days")
