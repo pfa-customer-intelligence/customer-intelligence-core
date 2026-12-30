@@ -67,6 +67,10 @@ zéro** ni par une offre inventée : elle produit l'un de ces motifs. Un client
 absent de `customer_state` est écarté (`customer_inactive`,
 `missing_proposal_state`, `missing_last_action_date`).
 
+`no_prior_action = true` (facultatif) signale un historique lu et vide : aucun délai
+n'est alors à respecter. Sans ce champ, une `last_action_at` nulle reste une date
+inconnue et écarte le client. Aucune date n'est inventée.
+
 ### Contrôles de croisement (T15 §5)
 
 L'entrée est **refusée** (`ValueError` ; le CLI écrit un rapport
