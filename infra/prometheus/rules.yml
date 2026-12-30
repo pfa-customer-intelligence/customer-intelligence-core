@@ -42,8 +42,9 @@ groups:
           component: "api"
           summary: "p95 > 2 s sur {{ $labels.route }}"
           action: "Vérifier PostgreSQL et Ollama"
+      # Airflow publie d'avance chaque état à 0 : seul un compteur > 0 est un échec.
       - alert: PipelineEnEchec
-        expr: "increase(airflow_task_finished_total{state=\"failed\"}[15m]) > 0 or (airflow_task_finished_total{state=\"failed\"} unless airflow_task_finished_total{state=\"failed\"} offset 15m)"
+        expr: "increase(airflow_task_finished_total{state=\"failed\"}[15m]) > 0 or (airflow_task_finished_total{state=\"failed\"} > 0 unless airflow_task_finished_total{state=\"failed\"} offset 15m)"
         for: 0m
         labels: { severity: haute }
         annotations:

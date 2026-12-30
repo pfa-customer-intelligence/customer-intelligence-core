@@ -21,6 +21,18 @@ x-service: &service
     driver: json-file
     options: { max-size: "10m", max-file: "3" }
 
+# `up --wait` attend un service terminé comme s'il devait rester debout, et renvoie 1 même quand il a réussi.
+# Les services d'initialisation restent donc en veille après leur travail ; en cas d'échec, ils sortent en erreur.
+x-init-done: &init-done
+  init: true
+  healthcheck:
+    test: ["CMD", "test", "-f", "/tmp/init-done"]
+    interval: 3s
+    start_period: 60m  # premier téléchargement du modèle
+
+# Sans healthcheck, `up --wait` ne verrait pas un service qui plante au démarrage.
+x-health: &health { interval: 10s, timeout: 5s, retries: 30 }
+
 services:
   # ---------- data ----------
   postgres:
@@ -64,6 +76,7 @@ services:
       retries: 30
 
   minio-init:
+    <<: *init-done
     image: customer-intelligence/minio:t05-2025-10-15
     pull_policy: never
     profiles: [data, pipeline]
@@ -81,6 +94,8 @@ services:
         mc admin policy create storage dataset-transfer /etc/minio/dataset-policy.json
         mc admin user add storage "$$MINIO_ACCESS_KEY" "$$MINIO_SECRET_KEY"
         mc admin policy attach storage dataset-transfer --user "$$MINIO_ACCESS_KEY" || echo "Politique déjà attachée"
+        touch /tmp/init-done
+        exec sleep infinity
 
   kafka:
     <<: *service
@@ -125,12 +140,15 @@ services:
       retries: 30
 
   ollama-init:
+    <<: *init-done
     image: ollama/ollama:0.5.7
     profiles: [models]
     depends_on:
       ollama: { condition: service_healthy }
-    environment: { OLLAMA_HOST: "http://ollama:11434" }
-    entrypoint: ["ollama", "pull", "${OLLAMA_MODEL:-qwen2.5:1.5b-instruct}"]
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      MODEL: ${OLLAMA_MODEL:-qwen2.5:1.5b-instruct}
+    entrypoint: ["/bin/sh", "-ec", "ollama pull \"$$MODEL\"; touch /tmp/init-done; exec sleep infinity"]
 
   # ---------- app ----------
   keycloak:
@@ -152,6 +170,9 @@ services:
       KC_HEALTH_ENABLED: "true"
       JAVA_OPTS_KC_HEAP: ${KEYCLOAK_HEAP_OPTS:--Xms256m -Xmx512m}
     ports: ["127.0.0.1:8080:8080"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && read -r s <&3 && [[ $$s == *' 200 '* ]]"]
     volumes:
       - ./app/keycloak/realm-customer-intelligence.json:/opt/keycloak/data/import/realm.json:ro
     depends_on:
@@ -190,6 +211,9 @@ services:
     profiles: [app]
     depends_on: [api]
     ports: ["127.0.0.1:5173:80"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1/"]
 
   # ---------- pipeline ----------
   airflow:
@@ -215,6 +239,9 @@ services:
       DBT_TARGET_PATH: /tmp/dbt-target
       DBT_LOG_PATH: /tmp/dbt-logs
     ports: ["127.0.0.1:8081:8080"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/health"]
     volumes:
       - ./pipelines:/opt/project/pipelines:ro
       - ./storage:/opt/project/storage:ro
@@ -222,7 +249,7 @@ services:
 
   consumer:
     <<: *service
-    image: customer-intelligence/python:t27
+    image: customer-intelligence/consumer:t27  # une étiquette par service : deux builds simultanés de la même échouent
     build: &python-build { context: ., dockerfile: infra/docker/python.Dockerfile }
     profiles: [pipeline]
     depends_on:
@@ -238,7 +265,7 @@ services:
   # ---------- monitoring ----------
   exporter:
     <<: *service
-    image: customer-intelligence/python:t27
+    image: customer-intelligence/exporter:t27
     build: *python-build
     profiles: [monitoring]
     environment:
@@ -253,12 +280,18 @@ services:
       - ./pipelines:/opt/project/pipelines:ro
       - ${T26_OUTPUT_DIR:-t26-data}:/data/t26:ro
     command: ["python", "-m", "infra.supervision.exporter"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 9200), 3).close()"]
 
   statsd-exporter:
     <<: *service
     image: prom/statsd-exporter:v0.28.0
     profiles: [monitoring]
     command: ["--statsd.mapping-config=/etc/statsd/mapping.yml"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:9102/metrics"]
     volumes: ["./infra/prometheus/statsd-mapping.yml:/etc/statsd/mapping.yml:ro"]
 
   pushgateway:
@@ -267,6 +300,9 @@ services:
     profiles: [monitoring]
     command: ["--persistence.file=/pushgateway/metrics"]
     ports: ["127.0.0.1:9091:9091"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:9091/-/ready"]
     volumes: ["pushgateway-data:/pushgateway"]
 
   prometheus:
@@ -278,6 +314,9 @@ services:
       - --storage.tsdb.path=/prometheus
       - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-7d}
     ports: ["127.0.0.1:9090:9090"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:9090/-/ready"]
     volumes:
       - ./infra/prometheus:/etc/prometheus:ro
       - prometheus-data:/prometheus
@@ -291,6 +330,9 @@ services:
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
     ports: ["127.0.0.1:3000:3000"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:3000/api/health"]
     volumes:
       - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro

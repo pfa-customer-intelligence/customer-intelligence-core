@@ -14,15 +14,17 @@ docker compose --env-file .env --env-file infra/profiles/light.env up -d --build
 docker compose --env-file .env --env-file infra/profiles/light.env ps -a
 ```
 
-`minio-init` et `ollama-init` s'arrêtent normalement avec le code 0 (si `--wait` signale leur sortie, vérifier avec `ps -a`). Le premier build compile MinIO et prend plusieurs minutes. Si `.env` existait déjà, le mettre de côté avant `init-env.sh`, puis y reporter vos valeurs.
+La commande renvoie 0 quand tous les services sont sains, et un autre code si l'un d'eux échoue. `minio-init` et `ollama-init` restent en veille une fois leur travail fait (environ 1 Mo mesuré pour `minio-init`) : c'est voulu, `--wait` renvoie 1 pour un service terminé, même avec succès. Le premier lancement télécharge les images et compile MinIO : 16 min mesurées pour `light` à environ 1 Mo/s, 26 s ensuite.
+
+Port déjà pris sur la machine : ajouter par exemple `POSTGRES_PORT=5433` dans `.env`. Si `.env` existait déjà, le mettre de côté avant `init-env.sh`, puis y reporter vos valeurs.
 
 | Fichier de profil | Usage |
 | --- | --- |
-| `light.env` | ~8 Go : données, application, supervision (sans LLM ni pipeline) |
-| `full.env` | ≥ 16 Go : tout |
+| `light.env` | données, application, supervision (sans LLM ni pipeline) : 1,6 Go mesurés |
+| `full.env` | tout. 3,3 Go mesurés sans Ollama, dont Airflow 1,6 Go |
 | `split-main.env` + `split-llm.env` | Ollama sur une seconde machine (adapter les adresses) |
 
-Les seuils de mémoire sont indicatifs : ils n'ont pas été mesurés.
+Mémoire : somme de `docker stats --no-stream` au repos, le 30/12/2026, WSL limité à 7,6 Go. Prévoir une marge pour les traitements.
 
 | Service | Adresse | Identifiants (`.env`) |
 | --- | --- | --- |
@@ -46,9 +48,9 @@ Dans Keycloak, realm `customer-intelligence` :
 2. Avec `full.env` : déposer un lot Silver (`storage/transfer.py`, comptes du `.env`), puis
    `docker compose exec airflow airflow dags unpause customer_intelligence_pipeline` et
    `... airflow dags trigger customer_intelligence_pipeline --conf '{"source":"bank","batch_id":"<lot>"}'`.
-3. Publier les scores des modèles (`app_read.model_metrics`) avec la commande T18, depuis la machine, avec `GOLD_DATABASE_URL` pointant sur le compte `POSTGRES_USER` (le compte de l'API est en lecture seule).
-4. `sh infra/scripts/enable-copilot.sh`, puis relancer `api` avec le même profil.
-5. Panne : `docker compose stop minio` ; après environ 1 min 30, l'alerte `ServiceIndisponible` est « firing » dans Prometheus > Alerts. Relancer avec `start`.
+3. (Non exécuté le 30/12/2026.) Publier les scores des modèles (`app_read.model_metrics`) avec la commande T18, depuis la machine, avec `GOLD_DATABASE_URL` pointant sur le compte `POSTGRES_USER` (le compte de l'API est en lecture seule).
+4. (Non exécuté le 30/12/2026.) `sh infra/scripts/enable-copilot.sh`, puis relancer `api` avec le même profil.
+5. Panne : `docker compose stop minio` ; après environ 1 min 15, l'alerte `ServiceIndisponible` est « firing » dans Prometheus > Alerts. Relancer avec `start`.
 
 ## Ce qui est observable
 
@@ -60,7 +62,11 @@ Dans Keycloak, realm `customer-intelligence` :
 | Lots, fraîcheur, agents, rejets | `exporter` (PostgreSQL, compte en lecture seule) |
 | Retard Kafka | fin de partition − progression T07 stockée dans PostgreSQL |
 | Scoring / entraînement | `timed.py` → Pushgateway (ci-dessous) |
-| Qualité et dérive (T26) | rapports JSON lus par l'exporteur, tableau « Données et modèles » |
+| Qualité, dérive, performance, dégradation, registre (T26) | rapports JSON lus par l'exporteur, tableau « Données et modèles » |
+
+Une mesure T26 non évaluable n'a pas de valeur : `t26_evaluation_info` donne son statut et sa raison.
+
+Les sondes et les sections de l'exporteur tournent en parallèle, avec un budget de 10 s, sous les 14 s de `scrape_timeout`.
 
 Les règles sont dans `prometheus/rules.yml` (composant, gravité, durée, action). Il n'y a pas d'envoi de notification (pas d'Alertmanager) : les alertes se lisent dans Prometheus et Grafana.
 
@@ -82,22 +88,42 @@ python -m infra.monitoring.cli ... --output-dir /chemin/absolu/t26/kkbox
 ## Vérifications
 
 ```bash
-python -m pytest -q infra/supervision          # pip install -r infra/supervision/requirements.txt pytest
+python -m pytest -q infra/supervision          # pip install -r infra/supervision/requirements.txt -r pipelines/kafka/requirements.txt pytest
 cd app/backend && python -m pytest -q
+# Règle PipelineEnEchec, depuis la racine du dépôt
+docker run --rm -v "$PWD/infra/prometheus:/r:ro" --entrypoint promtool prom/prometheus:v3.1.0 test rules /r/rules_test.yml
 ```
 
-Exécuté le 29/12/2026 (Linux, sans Docker) :
+Exécuté le 30/12/2026 (Ubuntu 24.04 sous WSL 2, Docker 29.1.3, Compose 2.40.3) :
 
-- tests : 7 (supervision) et 373 réussis / 8 ignorés (backend) ;
-- `docker compose config` valide pour les quatre profils (Compose 2.32.4) ; `promtool` valide la configuration et 11 règles ;
-- PostgreSQL 16 local : script des rôles, schémas des modules et droits de lecture ;
-- Prometheus 3.1.0 local : arrêt de l'API → `ServiceIndisponible` en « firing » (délai raccourci pour l'essai) ;
-- statsd-exporter et Pushgateway locaux ; lecture de vrais rapports de la démo T26 ; build Vite du frontend.
+| Étape | Résultat |
+| --- | --- |
+| Tests | 14 réussis (supervision), 373 réussis / 8 ignorés (backend) |
+| Configuration | `docker compose config` valide pour les 4 profils ; `promtool` : configuration et 11 règles |
+| Profil `light` | code 0, 12 services sains, aucun redémarrage ; `minio-init` en échec volontaire → code 1 |
+| Keycloak | connexion d'un `analyst` et d'un `manager` sur l'application ; `/auth/me` → 200 ; sans lot publié, tableau de bord → 503 « indisponible » |
+| Prometheus, Grafana | 4 cibles UP, 11 règles ; les deux tableaux affichent des données |
+| Arrêt de `minio` | `ServiceIndisponible` en firing après 71 s, visible dans Grafana, disparue 18 s après le redémarrage |
+| 7 conteneurs gelés (PostgreSQL et Kafka compris) | collecte en 3,1 s, exporteur UP, 5 alertes `ServiceIndisponible` |
+| Pipeline, lot bancaire synthétique (60 clients, 900 opérations) | 4 tâches réussies en 2 min 20, lot publié, visible dans l'exporteur et l'application |
+| Pipeline, `batch_id` inexistant | échec après 2 reprises (10 min), `PipelineEnEchec` en firing 19 s plus tard |
+| Kafka | consommateur arrêté : retard de 900 ; relancé : retour à 0 en 9 s, sans doublon |
+| `timed.py` | durées visibles ; traitement en échec → `ScoringEnEchec` en firing |
+| Ollama | **non vérifié** : modèle non téléchargé en entier, aucun appel (voir Limites) |
 
 ## Limites
 
-- **Non exécuté : aucun `docker build` ni `up`.** Les images, Keycloak, Kafka, Airflow, Grafana et les tableaux de bord restent à vérifier par le parcours ci-dessus.
-- Le retard Kafka est testé avec un broker simulé.
+- Profil à deux machines (`split-main.env` + `split-llm.env`) : configuration validée, jamais lancé.
+- Ollama : l'image (1,6 Go) a été téléchargée et le conteneur a démarré, mais l'essai a été arrêté pendant le téléchargement du modèle (85 % de 986 Mo, connexion trop lente). La fin de `ollama-init`, le code de sortie du profil `models` et l'appel de l'API à ce conteneur n'ont donc pas été exécutés.
+- `full.env` n'a donc pas été lancé en entier : `data`, `app`, `pipeline` et `monitoring` ont été vérifiés ensemble, sans `models`.
+- Port 11434 déjà pris par un Ollama local : mettre `OLLAMA_BIND=127.0.0.2` dans `.env`. Le conteneur démarre ainsi, mais aucun appel n'a été testé.
+- Copilot, agents et publication des scores (étapes 3 et 4 du parcours) : non vérifiés avec les conteneurs. Les panneaux « Agents » et « Rejets Kafka » sont restés vides, faute de données.
+- Registre T25 : seul l'état `non_configure` a été vu sur de vrais rapports ; `verifie` n'est couvert que par un test.
+- Pas d'envoi de notifications : les alertes se lisent dans Prometheus et Grafana.
+- `ci_monitor` peut lire plus de tables que nécessaire : tous les schémas `publish`, `ingestion`, `events` et `agents`, dont `agents.copilot_requests` et `events.customer_events`.
+- PostgreSQL et Kafka sont sondés par simple connexion TCP : figés mais joignables, ils restent à 1 dans `ci_service_up`, et c'est `CollecteIncomplete` qui les signale après 5 min.
+- `consumer` n'a pas de healthcheck : un arrêt juste après le démarrage peut échapper à `--wait`.
+- Avant la première publication, les réponses 503 « indisponible » comptent comme erreurs et peuvent déclencher `ErreursApi`.
 - Déploiement local de démonstration : HTTP, Keycloak en `start-dev`, pas de haute disponibilité, pas de sauvegarde (T28).
 - Les entraînements et scorings se lancent sur la machine, pas dans un conteneur.
 - Versions d'images fixées par étiquette, pas par empreinte.

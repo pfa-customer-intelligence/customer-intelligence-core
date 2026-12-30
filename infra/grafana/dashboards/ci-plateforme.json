@@ -193,7 +193,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "airflow_task_finished_total",
+     "expr": "airflow_task_finished_total > 0",
      "legendFormat": "{{task_id}} {{state}}",
      "datasource": {
       "type": "prometheus",
