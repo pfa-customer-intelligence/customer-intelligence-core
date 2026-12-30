@@ -25,8 +25,8 @@ from lifelines import KaplanMeierFitter
 from models.churn.telco import EXCLUDED_COLUMNS, LEAKAGE_COLUMNS
 
 from .dataset import (
-    CATEGORICAL_FEATURES, CUMULATIVE_COLUMNS, FEATURES, IDENTIFIER_COLUMNS, NUMERIC_FEATURES, fit_preprocessor,
-    split, survival_frame,
+    CATEGORICAL_FEATURES, CUMULATIVE_COLUMNS, EXCLUDED_FROM_FEATURES, FEATURE_VERSION, FEATURES, IDENTIFIER_COLUMNS,
+    NUMERIC_FEATURES, TENURE_ENCODING_COLUMNS, fit_preprocessor, split, survival_frame, verify_real_telco,
 )
 from .kkbox import build_durations
 from .predict import OUTPUT_COLUMNS, SURVIVAL_COLUMNS, load_model, predict, run_prediction
@@ -125,7 +125,7 @@ class TelcoDatasetTest(unittest.TestCase):
             self.assertNotIn(name, FEATURES)
         self.assertEqual(CUMULATIVE_COLUMNS["Number of Referrals"], "cumul qui encode l'ancienneté")
         self.assertEqual(CUMULATIVE_COLUMNS["Referred a Friend"], "cumul qui encode l'ancienneté")
-        self.assertEqual((len(NUMERIC_FEATURES), len(CATEGORICAL_FEATURES), len(FEATURES)), (23, 5, 28))
+        self.assertEqual((len(NUMERIC_FEATURES), len(CATEGORICAL_FEATURES), len(FEATURES)), (23, 4, 27))
         telco = synthetic_telco(10)
         self.assertEqual(telco.shape[1], 45)
         self.assertTrue({"Number of Referrals", "Referred a Friend"} <= set(telco.columns))
@@ -133,6 +133,38 @@ class TelcoDatasetTest(unittest.TestCase):
         self.assertEqual(list(frame.columns), ["customer_key", "duration", "event", *FEATURES])
         self.assertFalse({"Number of Referrals", "Referred a Friend"} & set(frame.columns))
         self.assertEqual(len(FEATURES), len(set(FEATURES)))
+
+    def test_offer_is_excluded_because_it_encodes_tenure(self):
+        self.assertEqual(FEATURE_VERSION, "survival_features_v2")
+        self.assertIn("révèle l'ancienneté", TENURE_ENCODING_COLUMNS["Offer"])
+        self.assertIn("Offer", EXCLUDED_FROM_FEATURES)
+        self.assertNotIn("Offer", FEATURES)
+        telco = synthetic_telco(300)
+        self.assertNotIn("Offer", survival_frame(telco).columns)
+        # Changer Offer ne change donc ni les transformations ni les prédictions.
+        changed = telco.assign(Offer="Offer A")
+        pd.testing.assert_frame_equal(survival_frame(telco), survival_frame(changed))
+
+    def test_training_refuses_generated_or_incomplete_files(self):
+        telco = synthetic_telco(50)
+        with self.assertRaisesRegex(ValueError, "SYNTH"):
+            verify_real_telco(telco)
+        renamed = telco.assign(customer_key=[f"telco:{index:04d}-ABCDE" for index in range(50)])
+        with self.assertRaisesRegex(ValueError, "7043"):
+            verify_real_telco(renamed)
+        with tempfile.TemporaryDirectory() as directory:
+            telco.to_parquet(Path(directory) / "telco_clean.parquet", index=False)
+            with self.assertRaisesRegex(ValueError, "SYNTH"):
+                run_training(Path(directory) / "telco_clean.parquet", Path(directory) / "experience", FAKE_REVISION)
+            self.assertFalse((Path(directory) / "experience").exists())
+
+    def test_model_trained_with_v1_features_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "model_metadata.json").write_text(json.dumps(
+                {"feature_version": "survival_features_v1", "features": [*FEATURES, "Offer"],
+                 "horizons_months": [3, 6, 12]}), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "survival_features_v2"):
+                load_model(Path(directory))
 
     def test_split_is_stratified_reproducible_and_disjoint(self):
         frame = survival_frame(synthetic_telco(500))
@@ -312,7 +344,7 @@ class EndToEndTest(unittest.TestCase):
             repo = Path(__file__).resolve().parents[2]
             environment = {**os.environ, "MLFLOW_DISABLE_AGENT_HINT": "1"}
             subprocess.run([sys.executable, "-m", "models.survival.train", "--telco", str(root / "telco_clean.parquet"),
-                            "--output-dir", str(root / "experience"), "--code-revision", FAKE_REVISION],
+                            "--output-dir", str(root / "experience"), "--code-revision", FAKE_REVISION, "--test-data"],
                            cwd=repo, env=environment, check=True, capture_output=True)
             subprocess.run([sys.executable, "-m", "models.survival.predict", "--telco",
                             str(root / "telco_clean.parquet"), "--model-dir", str(root / "experience"),

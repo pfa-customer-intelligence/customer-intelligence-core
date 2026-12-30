@@ -22,20 +22,20 @@ Avec Python 3.12, depuis la racine du dépôt, dans un venv hors du dépôt. Tou
 python -m pip install -r models/clv/requirements.txt -r models/churn/requirements.txt -r pipelines/feast/requirements.txt
 python -m unittest models.survival.test_survival models.clv.test_clv models.churn.test_churn -v
 
-# Recette sur un telco_clean et un telco_validation synthétiques (générateur des tests T12).
+# Vérifier la chaîne sur des fichiers FABRIQUÉS par les tests : jamais publiés, jamais nommés telco_clean.
 mkdir -p ../data/clv
-python -c "from models.survival.test_survival import synthetic_telco; synthetic_telco(7043, seed=42).to_parquet('../data/clv/telco_clean.parquet', index=False)"
-python -c "import numpy as np, pandas as pd; t = pd.read_parquet('../data/clv/telco_clean.parquet'); t[['source', 'customer_key', 'Customer ID', 'Churn']].assign(CLTV=np.random.default_rng(42).integers(2003, 6501, len(t))).to_csv('../data/clv/telco_validation.csv', index=False)"
+python -c "from models.survival.test_survival import synthetic_telco; synthetic_telco(7043, seed=42).to_parquet('../data/clv/telco_genere_tests.parquet', index=False)"
+python -c "import numpy as np, pandas as pd; t = pd.read_parquet('../data/clv/telco_genere_tests.parquet'); t[['source', 'customer_key', 'Customer ID', 'Churn']].assign(CLTV=np.random.default_rng(42).integers(2003, 6501, len(t))).to_csv('../data/clv/cltv_generee_tests.csv', index=False)"
 
 # Modèle de survie T12, puis CLV Telco avec évaluation contre la CLTV.
-python -m models.survival.train --telco ../data/clv/telco_clean.parquet --code-revision "$(git rev-parse HEAD)" --output-dir ../data/clv/survival-01
-python -m models.clv.telco --telco ../data/clv/telco_clean.parquet --model-dir ../data/clv/survival-01 --output ../data/clv/clv.parquet --validation ../data/clv/telco_validation.csv --evaluation ../data/clv/evaluation.json
+python -m models.survival.train --test-data --telco ../data/clv/telco_genere_tests.parquet --code-revision "$(git rev-parse HEAD)" --output-dir ../data/clv/survival-01
+python -m models.clv.telco --telco ../data/clv/telco_genere_tests.parquet --model-dir ../data/clv/survival-01 --output ../data/clv/clv.parquet --validation ../data/clv/cltv_generee_tests.csv --evaluation ../data/clv/evaluation.json
 
 # KKBox : revenu mensuel sur le vrai export T02, sans CLV.
 python -m models.clv.kkbox --transactions ../data/churn/transactions_clean.parquet --as-of 2017-03-31 --output ../data/clv/kkbox-revenue.parquet --report ../data/clv/kkbox-report.json
 ```
 
-Le vrai `telco_clean.parquet` et le vrai `telco_validation.csv` (T01, T05) se passent de la même façon à `--telco` et `--validation`. Options : `--horizon-months`, `--discount-rate`, `--margin-rate` ; `--validation` et `--evaluation` vont ensemble.
+Le vrai `telco_clean.parquet` et le vrai `telco_validation.csv` (T01, T05) se passent à `--telco` et `--validation`, avec un modèle entraîné **sans** `--test-data`. Résultats : [telco_clv_v1.md](reports/telco_clv_v1.md). Options : `--horizon-months`, `--discount-rate`, `--margin-rate` ; `--validation` et `--evaluation` vont ensemble.
 
 `models.clv.telco` vérifie l'empreinte du modèle T12 avant de le charger et écrit `clv.parquet` et, avec `--validation`, `evaluation.json`.
 

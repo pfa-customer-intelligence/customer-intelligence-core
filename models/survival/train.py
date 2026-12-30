@@ -36,7 +36,7 @@ from lifelines.utils import concordance_index
 
 from .dataset import (
     DATA_ORIGIN, DURATION_UNIT, EXCLUDED_FROM_FEATURES, FEATURE_VERSION, FEATURES, HORIZONS_MONTHS, SEED, SOURCE,
-    SPLIT_FRACTIONS, fit_preprocessor, partition_counts, read_telco, split, survival_frame, transform,
+    SPLIT_FRACTIONS, fit_preprocessor, partition_counts, read_telco, split, survival_frame, transform, verify_real_telco,
 )
 
 #: Grille du penalizer (ridge) de Cox ; tous > 0 car l'encodage garde des colonnes corrélées.
@@ -233,8 +233,11 @@ def output_outside_repo(path: Path) -> Path:
     return resolved
 
 
-def run_training(telco_path: Path, output_dir: Path, code_revision: str) -> dict:
-    """Chaîne complète : lecture, entraînement, manifeste, évaluation, MLflow (hors dépôt)."""
+def run_training(telco_path: Path, output_dir: Path, code_revision: str, test_data: bool = False) -> dict:
+    """Chaîne complète : lecture, entraînement, manifeste, évaluation, MLflow (hors dépôt).
+
+    ``test_data`` lève le contrôle du vrai export et marque le manifeste ; réservé aux tests.
+    """
     import mlflow
 
     if not re.fullmatch(r"[a-f0-9]{40}", code_revision):
@@ -242,7 +245,10 @@ def run_training(telco_path: Path, output_dir: Path, code_revision: str) -> dict
     output = output_outside_repo(output_dir)
     if output.exists():
         raise ValueError("Choisir un nouveau dossier pour l'expérience.")
-    parts = split(survival_frame(read_telco(telco_path)))
+    telco = read_telco(telco_path)
+    if not test_data:
+        verify_real_telco(telco)
+    parts = split(survival_frame(telco))
     model, report = train(parts)
     metadata = {
         "source": SOURCE,
@@ -261,6 +267,7 @@ def run_training(telco_path: Path, output_dir: Path, code_revision: str) -> dict
         "code_revision": code_revision,
         "python": platform.python_version(),
         "dataset_sha256": {"telco": file_digest(telco_path)},
+        "test_data": test_data,
         "partitions": report["partitions"],
     }
     output.mkdir(parents=True)
@@ -295,12 +302,13 @@ def main() -> None:
     parser.add_argument("--telco", type=Path, required=True, help="telco_clean (.parquet ou .csv).")
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--code-revision", required=True)
+    parser.add_argument("--test-data", action="store_true", help="Jeu fabriqué par les tests : aucun résultat à publier.")
     args = parser.parse_args()
     # Sous ``python -m``, ce module s'appelle ``__main__`` : le pickle doit référencer les
     # classes du module importable, sinon predict ne peut pas le relire.
     canonical = importlib.import_module("models.survival.train")
     try:
-        canonical.run_training(args.telco, args.output_dir, args.code_revision)
+        canonical.run_training(args.telco, args.output_dir, args.code_revision, args.test_data)
     except ValueError as error:
         parser.error(str(error))
 

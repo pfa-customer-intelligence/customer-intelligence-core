@@ -57,7 +57,7 @@ AMEX_NUMERIC_FEATURES = ("n_statements",) + tuple(
     name for name in AMEX_FEATURES if name not in AMEX_CATEGORICAL_FEATURES
 )
 
-# Variables T12 / contrat survival-v1 (survival_features_v1).
+# Variables T12 / contrat survival-v1 (survival_features_v2).
 TELCO_NUMERIC_FEATURES = (
     "Age", "Avg Monthly GB Download", "Avg Monthly Long Distance Charges", "Dependents",
     "Device Protection Plan", "Internet Service", "Married", "Monthly Charge", "Multiple Lines",
@@ -67,7 +67,7 @@ TELCO_NUMERIC_FEATURES = (
     "Under 30", "Unlimited Data",
 )
 TELCO_CATEGORICAL_FEATURES = (
-    "Contract", "Gender", "Internet Type", "Offer", "Payment Method",
+    "Contract", "Gender", "Internet Type", "Payment Method",
 )
 
 # Variables T15 / contrat segmentation-v1 (bank_activity_v1), sortie de regle.
@@ -114,7 +114,7 @@ SOURCE_CONTRACTS: dict[str, SourceContract] = {
     ),
     "telco": SourceContract(
         source="telco",
-        feature_version="survival_features_v1",
+        feature_version="survival_features_v2",
         numerical_features=TELCO_NUMERIC_FEATURES,
         categorical_features=TELCO_CATEGORICAL_FEATURES,
     ),

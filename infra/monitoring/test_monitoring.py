@@ -1524,8 +1524,9 @@ def test_contrats_sources_et_model_metrics(tmp_path, monkeypatch):
     )
     telco_contract = SOURCE_CONTRACTS["telco"]
     assert len(telco["NUMERIC_FEATURES"]) == 23
-    assert len(telco["CATEGORICAL_FEATURES"]) == 5
-    assert telco_contract.feature_version == telco["FEATURE_VERSION"] == "survival_features_v1"
+    assert len(telco["CATEGORICAL_FEATURES"]) == 4
+    assert "Offer" not in telco_contract.features
+    assert telco_contract.feature_version == telco["FEATURE_VERSION"] == "survival_features_v2"
     assert telco_contract.numerical_features == tuple(telco["NUMERIC_FEATURES"])
     assert telco_contract.categorical_features == tuple(telco["CATEGORICAL_FEATURES"])
     for months in telco["HORIZONS_MONTHS"]:
@@ -2466,7 +2467,6 @@ def _make_telco_case() -> dict[str, tuple[pd.DataFrame, pd.DataFrame, pd.DataFra
         "Contract": ["Month-to-Month", "One Year", "Two Year"],
         "Gender": ["Female", "Male"],
         "Internet Type": ["Cable", "DSL", "Fiber Optic"],
-        "Offer": ["None", "Offer A", "Offer B"],
         "Payment Method": ["Bank Withdrawal", "Credit Card", "Mailed Check"],
     }
     for name in TELCO_CATEGORICAL_FEATURES:
@@ -2486,7 +2486,7 @@ def _make_telco_case() -> dict[str, tuple[pd.DataFrame, pd.DataFrame, pd.DataFra
             "customer_key": keys,
             "prediction_at": [prediction_at] * n,
             "batch_id": [batch_id] * n,
-            "feature_version": ["survival_features_v1"] * n,
+            "feature_version": ["survival_features_v2"] * n,
             "data_origin": ["synthetic"] * n,
         })
         for name, values in feature_values.items():
@@ -2532,11 +2532,11 @@ def test_13_source_telco_survie_bout_en_bout(tmp_path):
     assert summary["status"] == "alerte"
     assert summary["source"] == "telco"
     assert summary["score_kind"] == "survival_3m"
-    assert summary["feature_version"] == "survival_features_v1"
+    assert summary["feature_version"] == "survival_features_v2"
     assert summary["batches"]["current"]["score_input_format"] == "tuples_scores"
     assert summary["batches"]["current"]["predicted_label_present"] is True
     assert len(summary["batches"]["current"]["numeric_features"]) == 23
-    assert len(summary["batches"]["current"]["categorical_features"]) == 5
+    assert len(summary["batches"]["current"]["categorical_features"]) == 4
     assert summary["batches"]["current"]["score_column"] == "survival_3m"
 
     columns = summary["drift"]["columns"]
@@ -2725,7 +2725,6 @@ def _make_telco_clv_case() -> dict[str, tuple[pd.DataFrame, pd.DataFrame, pd.Dat
         "Contract": ["Month-to-Month", "One Year", "Two Year"],
         "Gender": ["Female", "Male"],
         "Internet Type": ["Cable", "DSL", "Fiber Optic"],
-        "Offer": ["None", "Offer A", "Offer B"],
         "Payment Method": ["Bank Withdrawal", "Credit Card", "Mailed Check"],
     }
     for name in TELCO_CATEGORICAL_FEATURES:
@@ -2745,7 +2744,7 @@ def _make_telco_clv_case() -> dict[str, tuple[pd.DataFrame, pd.DataFrame, pd.Dat
             "customer_key": keys,
             "prediction_at": [prediction_at] * n,
             "batch_id": [batch_id] * n,
-            "feature_version": ["survival_features_v1"] * n,
+            "feature_version": ["survival_features_v2"] * n,
             "data_origin": [DATA_ORIGIN] * n,
         })
         for name, values in feature_values.items():
@@ -2754,7 +2753,7 @@ def _make_telco_clv_case() -> dict[str, tuple[pd.DataFrame, pd.DataFrame, pd.Dat
             "customer_key": keys,
             "prediction_at": [prediction_at] * n,
             "batch_id": [batch_id] * n,
-            "feature_version": ["survival_features_v1"] * n,
+            "feature_version": ["survival_features_v2"] * n,
             "model_version": ["t26-telco-clv-v1"] * n,
             "data_origin": [DATA_ORIGIN] * n,
             "revenue_clv": predicted,
@@ -2804,11 +2803,11 @@ def test_15_source_telco_clv_regression_bout_en_bout(tmp_path):
     assert summary["status"] == "alerte"
     assert summary["source"] == "telco"
     assert summary["score_kind"] == "revenue_clv"
-    assert summary["feature_version"] == "survival_features_v1"
+    assert summary["feature_version"] == "survival_features_v2"
     assert summary["batches"]["current"]["score_input_format"] == "tuples_scores"
     assert summary["batches"]["current"]["score_column"] == "revenue_clv"
     assert len(summary["batches"]["current"]["numeric_features"]) == 23
-    assert len(summary["batches"]["current"]["categorical_features"]) == 5
+    assert len(summary["batches"]["current"]["categorical_features"]) == 4
     assert summary["batches"]["current"]["predicted_label_present"] is False
     assert summary["population"]["horizon"] == "12 mois"
     assert summary["population"]["horizon_days"] == 365

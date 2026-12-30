@@ -17,7 +17,7 @@ dans ``unavailable_reason``, par ordre de priorité :
 | Motif | Condition |
 | --- | --- |
 | ``invalid_tenure`` | ancienneté manquante ou négative |
-| ``no_features`` | aucune variable de ``survival_features_v1`` renseignée |
+| ``no_features`` | aucune variable de ``survival_features_v2`` renseignée |
 | ``already_churned`` | ``Churn = 1`` : le client est déjà parti |
 | ``invalid_revenue`` | ``Monthly Charge`` manquante, non numérique ou négative |
 | ``horizon_beyond_follow_up`` | T + H dépasse l'ancienneté maximale vue à l'apprentissage |

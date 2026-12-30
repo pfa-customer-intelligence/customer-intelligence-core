@@ -13,14 +13,17 @@ Le modèle de survie donne, pour chaque client, des **probabilités** de rester 
 | Censure | À droite, à l'ancienneté, pour tous les autres clients (`Churn = 0`), y compris les 454 clients arrivés dans le trimestre |
 | Origine | `synthetic`, imposée par la source (jeu fictif IBM) |
 
-**Variables `survival_features_v1`** (liste explicite dans `models/survival/dataset.py`) : 23 numériques (imputation médiane puis standardisation) et 5 catégorielles (`Contract`, `Gender`, `Internet Type`, `Offer`, `Payment Method` ; modalité la plus fréquente, puis encodage 0/1 sans la première modalité). Toutes les transformations sont ajustées sur l'apprentissage seulement.
+**Variables `survival_features_v2`** (liste explicite dans `models/survival/dataset.py`) : 23 numériques (imputation médiane puis standardisation) et 4 catégorielles (`Contract`, `Gender`, `Internet Type`, `Payment Method` ; modalité la plus fréquente, puis encodage 0/1 sans la première modalité). Toutes les transformations sont ajustées sur l'apprentissage seulement.
 
 | Exclusion | Colonnes |
 | --- | --- |
 | Identifiants et localisation | `customer_key`, `source`, `Customer ID`, `City`, `Zip Code`, `Latitude`, `Longitude` |
 | Fuites (`models.churn.telco`) | `Satisfaction Score`, `Churn`, `Customer Status`, `Churn Reason`, `Churn Category`, `Churn Score`, `CLTV` |
 | Cumuls qui encodent l'ancienneté | `Total Charges`, `Total Revenue`, `Total Long Distance Charges`, `Total Extra Data Charges`, `Total Refunds`, `Number of Referrals`, `Referred a Friend` |
+| Modalités qui découpent l'ancienneté | `Offer` |
 | Durée | `Tenure in Months` |
+
+**Passage de v1 à v2** : `survival_features_v1` contenait `Offer`. Sur les 7 043 clients, chaque offre correspond à une plage d'ancienneté : Offer E = 1 à 10 mois, D = 10 à 23, C = 24 à 39, B = 40 à 65, A = 66 à 72. La variable donnait donc la durée au modèle. Elle est exclue pour cette raison, et non à cause d'un score. `predict.py` refuse un modèle entraîné avec la v1.
 
 **Partitions** : aléatoires 60/20/20, stratifiées sur `Churn`, graine 42. Telco ne couvre qu'un trimestre : aucune partition chronologique n'est possible, c'est une limite.
 
@@ -61,7 +64,7 @@ Une ligne par client de l'entrée, **sans aucune colonne de date**.
 | Motif | Condition | Effet |
 | --- | --- | --- |
 | `invalid_tenure` | Ancienneté manquante ou négative | Trois probabilités nulles |
-| `no_features` | Aucune variable `survival_features_v1` renseignée | Trois probabilités nulles |
+| `no_features` | Aucune variable `survival_features_v2` renseignée | Trois probabilités nulles |
 | `already_churned` | `Churn = 1` dans l'entrée | Trois probabilités nulles |
 | `horizon_beyond_follow_up` | T + h dépasse l'ancienneté maximale de l'apprentissage | Seuls les horizons concernés sont nuls |
 

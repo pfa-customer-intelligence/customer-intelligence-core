@@ -13,7 +13,7 @@ Une probabilité reste **nulle** (jamais un zéro artificiel) avec un motif dans
 | Motif | Condition |
 | --- | --- |
 | ``invalid_tenure`` | ancienneté manquante ou négative |
-| ``no_features`` | aucune variable de ``survival_features_v1`` renseignée |
+| ``no_features`` | aucune variable de ``survival_features_v2`` renseignée |
 | ``already_churned`` | ``Churn = 1`` dans l'entrée : le client est déjà parti |
 | ``horizon_beyond_follow_up`` | T + h dépasse l'ancienneté maximale vue à l'apprentissage ; seuls ces horizons restent nuls |
 
@@ -43,7 +43,7 @@ def load_model(model_dir: Path) -> tuple[SurvivalModel, dict]:
     """Charge le modèle après vérification de son empreinte et du contrat de variables."""
     metadata = json.loads((Path(model_dir) / "model_metadata.json").read_text(encoding="utf-8"))
     if metadata.get("feature_version") != FEATURE_VERSION or metadata.get("features") != FEATURES:
-        raise ValueError("Le modèle doit utiliser le même contrat de variables (survival_features_v1).")
+        raise ValueError("Le modèle doit utiliser le même contrat de variables (survival_features_v2).")
     if list(metadata.get("horizons_months", [])) != list(HORIZONS_MONTHS):
         raise ValueError("Horizons du modèle différents de 3, 6 et 12 mois.")
     path = Path(model_dir) / MODEL_FILE
@@ -59,7 +59,7 @@ def load_model(model_dir: Path) -> tuple[SurvivalModel, dict]:
 def conditional_survival(model: SurvivalModel, frame: pd.DataFrame, tenure: np.ndarray, horizons) -> np.ndarray:
     """Matrice lignes × horizons de S(T + h) / S(T) = exp(-(H0(T + h) - H0(T)) × risque relatif).
 
-    ``frame`` : lignes à évaluer (variables ``survival_features_v1``) ; ``tenure`` : ancienneté T
+    ``frame`` : lignes à évaluer (variables ``survival_features_v2``) ; ``tenure`` : ancienneté T
     de chaque ligne, en mois ; ``horizons`` : h en mois. Aucun masque n'est appliqué : l'appelant
     écarte les horizons au-delà du suivi de l'apprentissage.
     """

@@ -7,7 +7,7 @@ Kaplan-Meier (référence) et Cox (lifelines, modèle retenu) sur Telco, donnée
 ## Définitions
 
 - **Telco** : durée = `Tenure in Months` ; événement = `Churn = 1` (départ dans le trimestre) ; tous les autres clients sont censurés à droite à leur ancienneté, y compris ceux arrivés dans le trimestre.
-- **Variables** : liste versionnée `survival_features_v1` (`dataset.py`), 28 variables (23 numériques, 5 catégorielles). Exclues : identifiants et localisation, fuites de `models.churn.telco`, cumuls qui encodent l'ancienneté (`Total Charges`, `Total Revenue`, `Total Long Distance Charges`, `Total Extra Data Charges`, `Total Refunds`, `Number of Referrals`, `Referred a Friend`).
+- **Variables** : liste versionnée `survival_features_v2` (`dataset.py`), 27 variables (23 numériques, 4 catégorielles). Exclues : identifiants et localisation, fuites de `models.churn.telco`, cumuls qui encodent l'ancienneté (`Total Charges`, `Total Revenue`, `Total Long Distance Charges`, `Total Extra Data Charges`, `Total Refunds`, `Number of Referrals`, `Referred a Friend`) et `Offer`, dont chaque modalité correspond à une plage d'ancienneté.
 - **Partitions** : aléatoires 60/20/20, stratifiées sur `Churn`, graine 42. Un seul trimestre : aucune partition chronologique possible.
 - **Protocole** : transformations ajustées sur l'apprentissage ; `penalizer` de Cox choisi sur la validation (C-index) ; test final utilisé une seule fois.
 - **Métriques** (validation et test, deux modèles) : C-index de Harrell, Brier IPCW à 3, 6 et 12 mois, Brier intégré de 1 à 12 mois, calibration (S(t) prédite moyenne contre Kaplan-Meier observé), effectifs, événements et part censurée. L'IPCW est codé dans `train.py` (Kaplan-Meier de la censure de l'apprentissage) et vérifié sur un exemple calculé à la main.
@@ -21,19 +21,19 @@ Avec Python 3.12, depuis la racine du dépôt. Toutes les sorties vont hors du d
 python -m pip install -r models/survival/requirements.txt
 python -m unittest models.survival.test_survival -v
 
-# Recette sur un telco_clean synthétique (générateur des tests).
+# Vérifier la chaîne sur le jeu FABRIQUÉ par les tests : jamais publié, jamais nommé telco_clean.
 mkdir -p ../data/survival
-python -c "from models.survival.test_survival import synthetic_telco; synthetic_telco(7043, seed=42).to_parquet('../data/survival/telco_clean.parquet', index=False)"
+python -c "from models.survival.test_survival import synthetic_telco; synthetic_telco(7043, seed=42).to_parquet('../data/survival/telco_genere_tests.parquet', index=False)"
 
 # Entraînement + MLflow (SHA Git complet), puis prédiction.
-python -m models.survival.train --telco ../data/survival/telco_clean.parquet --code-revision "$(git rev-parse HEAD)" --output-dir ../data/survival/experience-01
-python -m models.survival.predict --telco ../data/survival/telco_clean.parquet --model-dir ../data/survival/experience-01 --output ../data/survival/predictions.parquet
+python -m models.survival.train --test-data --telco ../data/survival/telco_genere_tests.parquet --code-revision "$(git rev-parse HEAD)" --output-dir ../data/survival/experience-01
+python -m models.survival.predict --telco ../data/survival/telco_genere_tests.parquet --model-dir ../data/survival/experience-01 --output ../data/survival/predictions.parquet
 
 # KKBox : durées et rapport d'insuffisance, sans entraînement.
 python -m models.survival.kkbox --transactions ../data/churn/transactions_clean.parquet --members ../data/churn/members_clean.parquet --coverage-through 2017-03-31 --output ../data/survival/kkbox-durations.parquet --report ../data/survival/kkbox-report.json
 ```
 
-Le vrai `telco_clean.parquet` (T05, `storage/README.md`) se passe de la même façon à `--telco`.
+**Vrai export T01** : même commande **sans** `--test-data`. L'entraînement refuse alors tout fichier qui n'a pas 7 043 clients, 45 colonnes et 1 869 départs, ou dont un identifiant contient `SYNTH`. Résultats : [telco_survival_v1.md](reports/telco_survival_v1.md).
 
 `train.py` écrit `model.pkl`, `model_metadata.json` (empreintes SHA-256 des entrées et du modèle, SHA Git complet, `data_origin`, variables, horizons, `penalizer`), `evaluation.json`, `tracking.db` (MLflow SQLite) et `artifacts/`. `predict.py` vérifie l'empreinte du modèle avant de le charger.
 

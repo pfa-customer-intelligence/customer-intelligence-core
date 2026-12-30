@@ -211,7 +211,7 @@ class EndToEndTest(unittest.TestCase):
             repo = Path(__file__).resolve().parents[2]
             environment = {**os.environ, "MLFLOW_DISABLE_AGENT_HINT": "1"}
             subprocess.run([sys.executable, "-m", "models.survival.train", "--telco", str(root / "telco_clean.parquet"),
-                            "--output-dir", str(root / "experience"), "--code-revision", FAKE_REVISION],
+                            "--output-dir", str(root / "experience"), "--code-revision", FAKE_REVISION, "--test-data"],
                            cwd=repo, env=environment, check=True, capture_output=True)
             command = [sys.executable, "-m", "models.clv.telco", "--telco", str(root / "telco_clean.parquet"),
                        "--model-dir", str(root / "experience"), "--output", str(root / "clv.parquet"),

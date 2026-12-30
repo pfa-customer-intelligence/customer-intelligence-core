@@ -58,7 +58,7 @@ Une ligne par client de l'entrée, **sans aucune colonne de date**. L'entrée ne
 | Motif | Condition |
 | --- | --- |
 | `invalid_tenure` | Ancienneté manquante ou négative |
-| `no_features` | Aucune variable `survival_features_v1` renseignée |
+| `no_features` | Aucune variable `survival_features_v2` renseignée |
 | `already_churned` | `Churn = 1` dans l'entrée : le client est déjà parti |
 | `invalid_revenue` | `Monthly Charge` manquante, non numérique ou négative |
 | `horizon_beyond_follow_up` | T + H dépasse l'ancienneté maximale de l'apprentissage |
