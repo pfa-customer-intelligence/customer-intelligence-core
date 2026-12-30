@@ -14,6 +14,7 @@ from langgraph.graph import END, START, StateGraph
 from app.agents.copilot.execution import QueryFailed, QueryResult, load_exposure, run_query
 from app.agents.copilot.exposure import SOURCE_LABELS, Exposure
 from app.agents.copilot.results import chart, context_block
+from app.agents.copilot.semantics import Requirement, check_meaning, focus_exposure, mentions_period, requested_scores
 from app.agents.copilot.sqlcheck import CheckedSql, SqlRejected, check_sql
 from app.agents.copilot.text import (COMMENT_SCHEMA, FRAME_SCHEMA, SQL_SCHEMA, Frame, asks_for_action, comment_messages,
                                      focus_question, frame_messages, mentioned_sources, parse_frame, parse_sql, sql_messages,
@@ -32,6 +33,9 @@ MESSAGES = {
                "sur les données qui vous sont autorisées sont possibles.",
     "empty": "Aucune ligne ne correspond à cette question pour cette source et cette période.",
     "sql_rejected": "La requête proposée a été refusée par le contrôle de sécurité : aucune donnée n'a été lue.",
+    "answer_unverified": "Aucune requête fiable n'a pu être construite pour cette question : aucun résultat n'est affiché. "
+                         "Reformulez-la avec une seule mesure et une seule répartition.",
+    "indicator_unavailable": "L'indicateur demandé n'est pas publié pour cette source : aucun résultat n'est disponible.",
     "sql_error": "La requête n'a pas pu être exécutée : aucun résultat n'est disponible.",
     "query_timeout": "La requête a dépassé la durée maximale autorisée : aucun résultat n'est disponible.",
     "source_unavailable": "Aucun lot publié n'est disponible pour cette source.",
@@ -67,6 +71,7 @@ class CopilotState(TypedDict, total=False):
     pending: list[str]
     sections: list[dict[str, Any]]
     exposure: Exposure | None
+    requirement: Requirement | None
     attempts: int
     feedback: list[str]
     candidate: str | None
@@ -96,7 +101,7 @@ def _section(source: str, status: str, code: str | None = None, **values: Any) -
 
 def _next(state: CopilotState, section: dict[str, Any]) -> dict[str, Any]:
     return {"sections": [*(state.get("sections") or []), section], "pending": (state.get("pending") or [])[1:],
-            "exposure": None, "attempts": 0, "feedback": [], "candidate": None, "checked": None, "query": None, "llm_error": None}
+            "exposure": None, "requirement": None, "attempts": 0, "feedback": [], "candidate": None, "checked": None, "query": None, "llm_error": None}
 
 
 def build_graph(deps: Dependencies) -> StateGraph:
@@ -134,8 +139,10 @@ def build_graph(deps: Dependencies) -> StateGraph:
             # Aucune source citée : plusieurs sources supposées par le modèle ne valent pas une demande explicite.
             requested = set()
         sources = sorted(requested) if requested else (list(allowed) if len(allowed) == 1 else [])
-        if frame.intention == "ambigu" or not sources:
-            text = frame.question_precision if frame.intention == "ambigu" and frame.question_precision else None
+        # Un score reconnu par le code n'est pas ambigu, même si le petit modèle hésite.
+        ambiguous = frame.intention == "ambigu" and not requested_scores(question).groups
+        if ambiguous or not sources:
+            text = frame.question_precision if ambiguous and frame.question_precision else None
             if not sources:
                 labels = ", ".join(SOURCE_LABELS[source] for source in allowed)
                 text = text or f"Sur quelle source souhaitez-vous cette analyse ({labels}) ?"
@@ -143,7 +150,7 @@ def build_graph(deps: Dependencies) -> StateGraph:
             if mentioned_sources(text) - set(allowed):
                 text = DEFAULT_CLARIFICATION
             return {"outcome": "clarification_needed", "clarification_question": text, "sources": sources}
-        period = (frame.periode_debut, frame.periode_fin) if frame.periode_debut else None
+        period = (frame.periode_debut, frame.periode_fin) if frame.periode_debut and mentions_period(question) else None
         return {"sources": sources, "pending": sources, "period": period, "sections": []}
 
     def preparer(state: CopilotState) -> dict[str, Any]:
@@ -155,7 +162,12 @@ def build_graph(deps: Dependencies) -> StateGraph:
             return _next(state, _section(source, "error", exc.code))
         if exposure is None or not exposure.columns:
             return _next(state, _section(source, "error", "source_unavailable"))
-        return {"exposure": exposure, "attempts": 0, "feedback": [], "candidate": None, "llm_error": None}
+        question = focus_question(state["question"], source)
+        requirement = requested_scores(question)
+        if any(not set(group) & set(exposure.kinds) for group in requirement.groups):
+            return _next(state, _section(source, "error", "indicator_unavailable"))
+        exposure = focus_exposure(exposure, requirement, question)
+        return {"exposure": exposure, "requirement": requirement, "attempts": 0, "feedback": [], "candidate": None, "llm_error": None}
 
     def generer(state: CopilotState) -> dict[str, Any]:
         attempts = state.get("attempts", 0) + 1
@@ -163,7 +175,7 @@ def build_graph(deps: Dependencies) -> StateGraph:
             # Chaque branche ne voit que la partie de la question qui concerne sa source.
             question = focus_question(state["question"], state["pending"][0])
             messages = sql_messages(question, state["exposure"], state.get("period"), settings.agent_max_context_chars,
-                                    state.get("feedback"))
+                                    state.get("feedback"), state["requirement"])
         except ContextLimitExceeded:
             raise AgentStop("context_limit") from None
         try:
@@ -178,17 +190,21 @@ def build_graph(deps: Dependencies) -> StateGraph:
         if state.get("llm_error"):
             return _next(state, _section(source, "error", state["llm_error"])) if exhausted else {}
         if state.get("candidate") is None:
-            reasons = ["invalid_schema"]
+            reasons, safe = ["invalid_schema"], False
         else:
+            safe = False
             try:
-                return {"checked": check_sql(state["candidate"], state["exposure"])}
+                checked = check_sql(state["candidate"], state["exposure"])
+                safe = True
+                check_meaning(focus_question(state["question"], source), checked, state["exposure"], state["requirement"])
+                return {"checked": checked}
             except SqlRejected as exc:
                 reasons = [f"{exc.reason}:{exc.detail}" if exc.detail else exc.reason]
                 # Motif interne (journal et retour au LLM) ; jamais renvoyé à l'utilisateur.
                 logger.info("Copilot run %s: SQL refused for %s (%s, attempt %s)", state["run_id"], source, exc.reason, state["attempts"])
                 logger.debug("Copilot run %s: refused SQL %s", state["run_id"], state["candidate"])
         if exhausted:
-            code = "invalid_llm_output" if reasons == ["invalid_schema"] else "sql_rejected"
+            code = "invalid_llm_output" if reasons == ["invalid_schema"] else "answer_unverified" if safe else "sql_rejected"
             return _next(state, _section(source, "error", code))
         return {"feedback": reasons}
 

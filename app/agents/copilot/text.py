@@ -12,12 +12,13 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from app.agents.copilot.semantics import CATEGORICAL, HINTS, KINDS, Requirement
 from app.agents.copilot.exposure import SOURCE_LABELS, SOURCE_NOTES, Exposure, date_column
 from app.agents.retention.text import (DATA_END, DATA_START, FORBIDDEN, NUMBER, PERCENT, ContextLimitExceeded, _neutralize,
                                       french_number, plain)
 
 PROMPTS = Path(__file__).with_name("prompts")
-FRAME_PROMPT, SQL_PROMPT, ANSWER_PROMPT = "copilot_frame_v1", "copilot_sql_v1", "copilot_answer_v2"
+FRAME_PROMPT, SQL_PROMPT, ANSWER_PROMPT = "copilot_frame_v2", "copilot_sql_v2", "copilot_answer_v2"
 SOURCE_NAMES = ("telco", "kkbox", "amex", "bank")
 
 # Mentions explicites d'une source : un nom cité hors périmètre suffit à refuser, même si le LLM l'omet.
@@ -173,7 +174,7 @@ SQL_SCHEMA: dict[str, Any] = {"type": "object", "properties": {"sql": {"type": "
                               "additionalProperties": False}
 
 
-def describe_objects(exposure: Exposure, period) -> dict[str, Any]:
+def describe_objects(exposure: Exposure, period, requirement: Requirement | None = None) -> dict[str, Any]:
     """Objets sous forme de signature ``nom(colonne type, ...)``, la forme la mieux suivie par les petits modèles au banc."""
     objects, dated = {}, {}
     for name, columns in sorted(exposure.columns.items()):
@@ -181,7 +182,14 @@ def describe_objects(exposure: Exposure, period) -> dict[str, Any]:
         column = date_column(name)
         if column and column in exposure.column_names(name):
             dated[name] = column
-    return {"source": exposure.source, "libelle": SOURCE_LABELS[exposure.source], "note": SOURCE_NOTES.get(exposure.source),
+    used = {column for name in objects for column in exposure.column_names(name)}
+    scores = {}
+    if requirement and requirement.groups:
+        scores = {"score_impose": {"objet": "model_metrics", "kinds": {
+            kind: KINDS[kind] + (f" ; labels : {', '.join(exposure.kinds[kind])}" if kind in CATEGORICAL else "")
+            for kind in requirement.kinds if kind in exposure.kinds}}}
+    return {**scores, "valeurs": {name: items for name, items in exposure.values.items() if name in used},
+            "source": exposure.source, "libelle": SOURCE_LABELS[exposure.source], "note": SOURCE_NOTES.get(exposure.source),
             "periode_appliquee": {"debut": period[0].isoformat(), "fin": period[1].isoformat()} if period else None,
             "objets": objects, "colonnes_de_date": dated}
 
@@ -204,6 +212,7 @@ SQL_HINTS = {
     "missing_as_zero": "ne remplace pas une valeur absente par zéro",
     "too_many_tables": "lis moins d'objets",
     "cte_shadows_object": "ne nomme pas un WITH comme un objet listé",
+    **HINTS,
     "identifier_not_allowed": "noms d'objets, de WITH et d'alias en minuscules, sans guillemets",
 }
 
@@ -214,13 +223,18 @@ def _sql_hint(item: str, source: str) -> str:
     hint = f"{reason} ({SQL_HINTS[reason]})" if reason in SQL_HINTS else reason
     if detail and reason == "unknown_column":
         hint += f" : « {detail} » n'existe pas dans les objets de {SOURCE_LABELS[source]} ; ignore la partie de la question qui concerne une autre source"
+    elif detail and reason == "label_mismatch":
+        hint += f" : label = '{detail}'"
+    elif detail and reason in HINTS:
+        hint += f" : colonne « {detail} »"
     elif detail and reason == "function_not_allowed":
         hint += f" : « {detail} » est interdite"
     return hint
 
 
-def sql_messages(question: str, exposure: Exposure, period, max_chars: int, feedback: list[str] | None = None) -> list[dict[str, str]]:
-    data = {"question": question, **describe_objects(exposure, period)}
+def sql_messages(question: str, exposure: Exposure, period, max_chars: int, feedback: list[str] | None = None,
+                 requirement: Requirement | None = None) -> list[dict[str, str]]:
+    data = {"question": question, **describe_objects(exposure, period, requirement)}
     hints = [_sql_hint(item, exposure.source) for item in feedback or []]
     return _messages(SQL_PROMPT, data, f"Écris la requête pour la seule source « {exposure.source} », en JSON, sur une seule ligne.",
                      max_chars, hints)

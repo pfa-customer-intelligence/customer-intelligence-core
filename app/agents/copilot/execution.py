@@ -18,7 +18,7 @@ import duckdb
 import psycopg
 from psycopg.rows import dict_row, tuple_row
 
-from app.agents.copilot.exposure import Exposure, introspect
+from app.agents.copilot.exposure import Exposure, introspect, published_values
 from app.agents.copilot.sqlcheck import CheckedSql
 from app.core.config import Settings
 from app.gold import Database
@@ -85,7 +85,9 @@ def load_exposure(settings: Settings, source: str) -> Exposure | None:
                 info = publications(db, [source]).get(source)
             if info is None:
                 return None
-            return introspect(db, source, info, via_views=via_views(settings))
+            exposure = introspect(db, source, info, via_views=via_views(settings))
+            published_values(db, exposure)
+            return exposure
     except (duckdb.Error, psycopg.Error, OSError) as exc:
         raise QueryFailed("gold_unavailable") from exc
 

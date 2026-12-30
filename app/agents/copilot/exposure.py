@@ -102,6 +102,11 @@ class Exposure:
     info: dict
     columns: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
     via_views: bool = False
+    # Kinds publiés de ``model_metrics`` et leurs labels ; valeurs des colonnes à peu de modalités.
+    kinds: dict[str, list[str]] = field(default_factory=dict)
+    values: dict[str, list[str]] = field(default_factory=dict)
+    # Kinds imposés par la question : aucune autre ligne de ``model_metrics`` n'est lisible.
+    only_kinds: tuple[str, ...] = ()
 
     def names(self) -> set[str]:
         return set(self.columns)
@@ -110,7 +115,15 @@ class Exposure:
         return {column for column, _ in self.columns[name]}
 
     def cte(self, name: str, period) -> tuple[str, list]:
-        """Corps de la CTE ``name`` et ses paramètres ; seule la période est ajoutée pour les objets datés."""
+        """Corps de la CTE ``name`` et ses paramètres ; la période est ajoutée aux objets datés, les kinds imposés à
+        ``model_metrics``."""
+        body, params = self._body(name, period)
+        if name == MODEL_METRICS and self.only_kinds:
+            return (f"SELECT * FROM ({body}) AS scores WHERE kind IN ({','.join('?' for _ in self.only_kinds)})",
+                    [*params, *self.only_kinds])
+        return body, params
+
+    def _body(self, name: str, period) -> tuple[str, list]:
         columns = ", ".join(f'"{column}"' for column, _ in self.columns[name])
         dated = date_column(name)
         applied = period if dated else None
@@ -126,6 +139,30 @@ class Exposure:
         else:
             query, params = table_selection(self.source, self.info, name, dated, applied)
         return f"SELECT {columns} FROM ({query}) AS selected", params
+
+
+#: Colonnes de texte dont les modalités sont données au LLM et contrôlées dans les filtres.
+VALUE_COLUMNS = {"telco": ("gold_telco_customers", ("contract", "internet_type", "offer", "payment_method"))}
+MAX_VALUES = 12
+
+
+def published_values(db, exposure: Exposure) -> None:
+    """Complète ``exposure`` : kinds publiés avec leurs labels, et modalités des colonnes de ``VALUE_COLUMNS``."""
+    if MODEL_METRICS in exposure.columns:
+        body, params = exposure.cte(MODEL_METRICS, None)
+        for row in db.rows(f"SELECT DISTINCT kind, label FROM ({body}) AS scores ORDER BY kind, label", params):
+            labels = exposure.kinds.setdefault(row["kind"], [])
+            if row["label"] is not None:
+                labels.append(row["label"])
+    table, names = VALUE_COLUMNS.get(exposure.source, (None, ()))
+    for name in names:
+        if table not in exposure.columns or name not in exposure.column_names(table):
+            continue
+        body, params = exposure.cte(table, None)
+        rows = db.rows(f'SELECT DISTINCT "{name}" AS item FROM ({body}) AS data WHERE "{name}" IS NOT NULL ORDER BY 1 LIMIT {MAX_VALUES + 1}',
+                       params)
+        if len(rows) <= MAX_VALUES:
+            exposure.values[name] = [str(row["item"]) for row in rows]
 
 
 def introspect(db, source: str, info: dict, *, via_views: bool) -> Exposure:

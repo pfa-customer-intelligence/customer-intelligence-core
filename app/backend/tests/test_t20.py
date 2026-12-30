@@ -375,6 +375,7 @@ def test_cop02_slow_query_is_interrupted(settings, monkeypatch):
         run_query(settings, slow_check(None, None), load_exposure(settings, "telco"), None)
     assert failed.value.code == "query_timeout"
     monkeypatch.setattr(copilot_graph, "check_sql", slow_check)
+    monkeypatch.setattr(copilot_graph, "check_meaning", lambda *_: None)
     run = ask(settings, "Combien de clients Telco ?", FakeLLM(frame=frame(sources=["telco"]), sql="SELECT 1"))
     assert run["status"] == "failed" and run["error_code"] == "query_timeout"
     item = section(run, "telco")
@@ -481,7 +482,7 @@ def test_cop02_llm_down_ends_without_numbers(settings):
 
 def test_t16_sql_error_gives_no_number(settings):
     llm = FakeLLM(frame=frame(sources=["telco"]), sql="SELECT CAST(contract AS integer) AS c FROM gold_telco_customers")
-    run = ask(settings, "Contrat en nombre ?", llm)
+    run = ask(settings, "Codes de contrat ?", llm)
     item = section(run, "telco")
     assert (run["status"], run["error_code"]) == ("failed", "sql_error")
     assert item["status"] == "error" and item["rows"] == [] and item["comment"] is None and item["chart"] is None
@@ -489,8 +490,8 @@ def test_t16_sql_error_gives_no_number(settings):
 
 
 def test_t16_empty_result_is_explicit(settings):
-    llm = FakeLLM(frame=frame(sources=["telco"]), sql="SELECT contract, count(*) AS n FROM gold_telco_customers WHERE contract = 'Inexistant' GROUP BY contract")
-    run = ask(settings, "Combien de clients au contrat Inexistant ?", llm)
+    llm = FakeLLM(frame=frame(sources=["telco"]), sql="SELECT contract, count(*) AS n FROM gold_telco_customers WHERE tenure_in_months > 900 GROUP BY contract")
+    run = ask(settings, "Combien de clients par contrat avec une ancienneté supérieure à 900 mois ?", llm)
     item = section(run, "telco")
     assert run["status"] == "succeeded" and run["result"]["outcome"] == "empty"
     assert item["status"] == "empty" and item["rows"] == [] and item["chart"] is None and no_digit(item["message"])
@@ -832,7 +833,7 @@ def test_multi_source_answers_are_separate_and_amex_is_default(settings):
     comments = {"telco": "La valeur churn 0 regroupe 3 clients.", "amex": "Le taux de défaut de paiement à 120 jours vaut 0,25."}
     llm = FakeLLM(frame=frame(sources=["telco", "amex"]), sql=sql, comment=lambda messages: comments[
         {"Telco": "telco", "AmEx": "amex"}[data_of(messages)["source"]]])
-    run = ask(settings, "Taux de churn Telco et taux de défaut AmEx", llm)
+    run = ask(settings, "Nombre de clients Telco par churn observé et taux de défaut AmEx", llm)
     assert run["source"] == "amex,telco" and [item["source"] for item in run["result"]["sections"]] == ["amex", "telco"]
     amex, telco = section(run, "amex"), section(run, "telco")
     assert amex["rows"] == [[0.25, 4]] and telco["rows"] == [[0, 3], [1, 1]]
@@ -840,8 +841,7 @@ def test_multi_source_answers_are_separate_and_amex_is_default(settings):
     assert amex["comment"] == comments["amex"] and amex["context"]["origin_label"] == "données observées"
     sql_prompts = [data_of(messages) for kind, messages in llm.calls if kind == "sql"]
     assert [set(prompt["objets"]) for prompt in sql_prompts] == [
-        {"gold_amex_labels", "gold_amex_statements", "model_metrics", "indicator_dictionary"},
-        {"gold_telco_customers", "model_metrics", "indicator_dictionary"}]
+        {"gold_amex_labels", "gold_amex_statements"}, {"gold_telco_customers"}]
     assert "sum" not in json.dumps(run["result"]).lower().replace("summary", "")
 
 
@@ -858,9 +858,9 @@ def test_filters_follow_published_batch_registry_and_period(settings):
     item = section(run, "kkbox")
     assert [row[1:] for row in item["rows"]] == [[2, 248.0]] and run["result"]["period"] == {"start": "2017-02-01", "end": "2017-02-28"}
     assert item["context"]["period"]["label"] == "du 2017-02-01 au 2017-02-28"
-    llm = FakeLLM(frame=frame(sources=["kkbox"]), sql="SELECT customer_key, kind, value FROM model_metrics",
+    llm = FakeLLM(frame=frame(sources=["kkbox"]), sql="SELECT customer_key, kind, value FROM model_metrics WHERE kind = 'churn_probability'",
                   comment="Le score vaut 0,8.")
-    item = section(ask(settings, "Scores kkbox", llm), "kkbox")
+    item = section(ask(settings, "Probabilité de churn par membre kkbox", llm), "kkbox")
     assert item["rows"] == [[MSNO_A, "churn_probability", 0.8]] and item["columns"] == ["customer_key", "kind", "value"]
     llm = FakeLLM(frame=frame(sources=["kkbox"]), sql="SELECT customer_key FROM gold_kkbox_members ORDER BY customer_key",
                   comment="Deux membres sont listés.")
