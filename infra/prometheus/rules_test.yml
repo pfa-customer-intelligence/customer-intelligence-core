@@ -1,0 +1,12 @@
+# Un run réussi ne doit pas déclencher PipelineEnEchec ; un échec doit le faire, que le compteur parte de 0 ou de 1.
+rule_files: [rules.yml]
+evaluation_interval: 15s
+tests:
+  - interval: 15s
+    input_series:
+      - {series: 'airflow_task_finished_total{state="failed",dag_id="d",task_id="reussie"}', values: '_x4 0x100'}
+      - {series: 'airflow_task_finished_total{state="failed",dag_id="d",task_id="zero_puis_un"}', values: '_x4 0x40 1x60'}
+      - {series: 'airflow_task_finished_total{state="failed",dag_id="d",task_id="directement_un"}', values: '_x44 1x60'}
+    promql_expr_test:
+      - {expr: 'count(ALERTS{alertname="PipelineEnEchec",task_id="reussie"}) or vector(0)', eval_time: 12m, exp_samples: [{value: 0}]}
+      - {expr: 'count(ALERTS{alertname="PipelineEnEchec"})', eval_time: 12m, exp_samples: [{value: 2}]}

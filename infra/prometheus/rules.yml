@@ -1,0 +1,93 @@
+# Alertes techniques T27. Période = durée `for` et fenêtre de l'expression.
+groups:
+  - name: customer-intelligence
+    rules:
+      - alert: ServiceIndisponible
+        expr: "ci_service_up == 0"
+        for: 1m
+        labels: { severity: critique }
+        annotations:
+          component: "{{ $labels.component }}"
+          summary: "{{ $labels.component }} ne répond pas"
+          action: "docker compose ps puis docker compose logs {{ $labels.component }}"
+      - alert: CibleSupervisionAbsente
+        expr: "up{job=~\"exporter|api\"} == 0"
+        for: 2m
+        labels: { severity: critique }
+        annotations:
+          component: "{{ $labels.job }}"
+          summary: "Métriques de {{ $labels.job }} non collectées"
+          action: "Vérifier le conteneur et la page Targets de Prometheus"
+      - alert: CollecteIncomplete
+        expr: "ci_exporter_section_ok == 0"
+        for: 5m
+        labels: { severity: moyenne }
+        annotations:
+          component: "exporter"
+          summary: "Section {{ $labels.section }} non collectée"
+          action: "docker compose logs exporter ; vérifier les droits ci_monitor"
+      - alert: ErreursApi
+        expr: "sum(rate(ci_api_requests_total{status=~\"5..\"}[5m])) / sum(rate(ci_api_requests_total[5m])) > 0.05"
+        for: 5m
+        labels: { severity: haute }
+        annotations:
+          component: "api"
+          summary: "Plus de 5 % de réponses 5xx"
+          action: "docker compose logs api ; identifier la route dans Grafana"
+      - alert: ApiLente
+        expr: "histogram_quantile(0.95, sum by (le, route) (rate(ci_api_request_duration_seconds_bucket[5m]))) > 2"
+        for: 10m
+        labels: { severity: moyenne }
+        annotations:
+          component: "api"
+          summary: "p95 > 2 s sur {{ $labels.route }}"
+          action: "Vérifier PostgreSQL et Ollama"
+      # Airflow publie d'avance chaque état à 0 : seul un compteur > 0 est un échec.
+      - alert: PipelineEnEchec
+        expr: "increase(airflow_task_finished_total{state=\"failed\"}[15m]) > 0 or (airflow_task_finished_total{state=\"failed\"} > 0 unless airflow_task_finished_total{state=\"failed\"} offset 15m)"
+        for: 0m
+        labels: { severity: haute }
+        annotations:
+          component: "airflow"
+          summary: "Échec de {{ $labels.dag_id }}.{{ $labels.task_id }}"
+          action: "Lire le journal de la tâche ; reprise : pipelines/airflow/README.md"
+      - alert: RetardKafka
+        expr: "sum by (topic) (ci_kafka_consumer_lag) > 1000"
+        for: 10m
+        labels: { severity: moyenne }
+        annotations:
+          component: "consumer"
+          summary: "Retard sur {{ $labels.topic }}"
+          action: "docker compose logs consumer"
+      - alert: RejetsKafka
+        expr: "ci_kafka_rejected_events > 0"
+        for: 5m
+        labels: { severity: moyenne }
+        annotations:
+          component: "consumer"
+          summary: "Rejets sur {{ $labels.topic }}"
+          action: "python pipelines/kafka/consumer.py rejects"
+      - alert: EchecsAgents
+        expr: "sum by (kind) (ci_agent_runs{status=\"failed\"}) > 0"
+        for: 5m
+        labels: { severity: moyenne }
+        annotations:
+          component: "agents"
+          summary: "Échecs de l'agent {{ $labels.kind }} sur 24 h"
+          action: "Vérifier Ollama et GET /api/v1/runs/{id}"
+      - alert: ScoringEnEchec
+        expr: "ci_job_last_exit_code != 0"
+        for: 0m
+        labels: { severity: haute }
+        annotations:
+          component: "{{ $labels.name }}"
+          summary: "Le traitement {{ $labels.name }} a échoué"
+          action: "Relancer la commande et lire sa sortie"
+      - alert: AlerteDonneesModeleT26
+        expr: "sum by (run, source) (t26_alerts) > 0"
+        for: 0m
+        labels: { severity: moyenne }
+        annotations:
+          component: "surveillance T26"
+          summary: "Alerte qualité, dérive ou performance ({{ $labels.source }}, {{ $labels.run }})"
+          action: "Lire evidently_report.html ; aucune promotion sans validation humaine"
