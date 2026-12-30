@@ -10,7 +10,9 @@ Kaplan-Meier (référence) et Cox (lifelines, modèle retenu) sur Telco, donnée
 - **Variables** : liste versionnée `survival_features_v2` (`dataset.py`), 27 variables (23 numériques, 4 catégorielles). Exclues : identifiants et localisation, fuites de `models.churn.telco`, cumuls qui encodent l'ancienneté (`Total Charges`, `Total Revenue`, `Total Long Distance Charges`, `Total Extra Data Charges`, `Total Refunds`, `Number of Referrals`, `Referred a Friend`) et `Offer`, dont chaque modalité correspond à une plage d'ancienneté.
 - **Partitions** : aléatoires 60/20/20, stratifiées sur `Churn`, graine 42. Un seul trimestre : aucune partition chronologique possible.
 - **Protocole** : transformations ajustées sur l'apprentissage ; `penalizer` de Cox choisi sur la validation (C-index) ; test final utilisé une seule fois.
-- **Métriques** (validation et test, deux modèles) : C-index de Harrell, Brier IPCW à 3, 6 et 12 mois, Brier intégré de 1 à 12 mois, calibration (S(t) prédite moyenne contre Kaplan-Meier observé), effectifs, événements et part censurée. L'IPCW est codé dans `train.py` (Kaplan-Meier de la censure de l'apprentissage) et vérifié sur un exemple calculé à la main.
+- **Entrée retardée** (`survival_v2`) : un client n'est à risque que pendant le trimestre observé, donc à partir de `max(ancienneté - 3, 0)`. Hypothèse : fenêtre de 3 mois. Le risque de base (Breslow) est calculé dans `train.py`, celui de lifelines ignorant l'entrée.
+- **Métriques** (validation et test, deux modèles) : C-index sur les paires à risque au même moment ; probabilité de départ sur la fenêtre observée (moyenne contre taux observé, Brier, calibration par dixième de risque). Calculs vérifiés sur des exemples faits à la main.
+- **Contrôle bloquant** : le total des départs prédits sur l'apprentissage doit être proche du total observé.
 - **Prédiction** : P(encore client à T + h | client à T) = S(T + h) / S(T), h = 3, 6, 12 mois. Une probabilité non calculable reste nulle avec un motif (`invalid_tenure`, `no_features`, `already_churned`, `horizon_beyond_follow_up`).
 
 ## Reproduire
@@ -33,7 +35,7 @@ python -m models.survival.predict --telco ../data/survival/telco_genere_tests.pa
 python -m models.survival.kkbox --transactions ../data/churn/transactions_clean.parquet --members ../data/churn/members_clean.parquet --coverage-through 2017-03-31 --output ../data/survival/kkbox-durations.parquet --report ../data/survival/kkbox-report.json
 ```
 
-**Vrai export T01** : même commande **sans** `--test-data`. L'entraînement refuse alors tout fichier qui n'a pas 7 043 clients, 45 colonnes et 1 869 départs, ou dont un identifiant contient `SYNTH`. Résultats : [telco_survival_v1.md](reports/telco_survival_v1.md).
+**Vrai export T01** : même commande **sans** `--test-data`. L'entraînement refuse alors tout fichier qui n'a pas 7 043 clients, 45 colonnes et 1 869 départs, ou dont un identifiant contient `SYNTH`. Résultats : [telco_survival_v2.md](reports/telco_survival_v2.md).
 
 `train.py` écrit `model.pkl`, `model_metadata.json` (empreintes SHA-256 des entrées et du modèle, SHA Git complet, `data_origin`, variables, horizons, `penalizer`), `evaluation.json`, `tracking.db` (MLflow SQLite) et `artifacts/`. `predict.py` vérifie l'empreinte du modèle avant de le charger.
 
@@ -51,6 +53,6 @@ python -m models.survival.kkbox --transactions ../data/churn/transactions_clean.
 **Telco** : données fictives d'un seul trimestre.
 
 - Pas de partition chronologique, donc aucune validation temporelle.
-- Seuls les clients présents pendant le trimestre figurent dans l'extrait : les départs antérieurs manquent (troncature à gauche non corrigée).
+- Seuls les clients présents pendant le trimestre figurent dans l'extrait : les départs antérieurs manquent. L'entrée retardée en tient compte, mais les horizons de 6 et 12 mois prolongent un risque mesuré sur un seul trimestre.
 - Ancienneté plafonnée à 72 mois : au-delà, les horizons restent nuls.
 - Aucune métrique de ce dossier ne vaut résultat sur données observées.

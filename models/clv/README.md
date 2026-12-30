@@ -35,13 +35,13 @@ python -m models.clv.telco --telco ../data/clv/telco_genere_tests.parquet --mode
 python -m models.clv.kkbox --transactions ../data/churn/transactions_clean.parquet --as-of 2017-03-31 --output ../data/clv/kkbox-revenue.parquet --report ../data/clv/kkbox-report.json
 ```
 
-Le vrai `telco_clean.parquet` et le vrai `telco_validation.csv` (T01, T05) se passent à `--telco` et `--validation`, avec un modèle entraîné **sans** `--test-data`. Résultats : [telco_clv_v1.md](reports/telco_clv_v1.md). Options : `--horizon-months`, `--discount-rate`, `--margin-rate` ; `--validation` et `--evaluation` vont ensemble.
+Le vrai `telco_clean.parquet` et le vrai `telco_validation.csv` (T01, T05) se passent à `--telco` et `--validation`, avec un modèle entraîné **sans** `--test-data`. Résultats : [telco_clv_v2.md](reports/telco_clv_v2.md). Options : `--horizon-months`, `--discount-rate`, `--margin-rate` ; `--validation` et `--evaluation` vont ensemble.
 
 `models.clv.telco` vérifie l'empreinte du modèle T12 avant de le charger et écrit `clv.parquet` et, avec `--validation`, `evaluation.json`.
 
 ## Limites
 
-- **Telco** : données fictives d'un seul trimestre ; CLV et CLTV sont toutes deux synthétiques, leur accord ne vaut pas résultat sur données observées. Ancienneté plafonnée à 72 mois : avec H = 12, la CLV n'est calculée que pour T ≤ 60 mois. Troncature à gauche non corrigée (héritée de T12).
+- **Telco** : données fictives d'un seul trimestre ; CLV et CLTV sont toutes deux synthétiques, leur accord ne vaut pas résultat sur données observées. Ancienneté plafonnée à 72 mois : avec H = 12, la CLV n'est calculée que pour T ≤ 60 mois. La survie corrige la troncature à gauche (entrée retardée), mais prolonge sur 12 mois un risque mesuré sur un seul trimestre.
 - **Revenu** : `Monthly Charge` constante, sans coût ni marge déclarés ; unité monétaire inconnue.
 - **KKBox** : revenu observé seulement ; aucune CLV tant qu'aucun modèle de survie KKBox n'est entraîné (voir `models/survival/README.md`).
 - **Banque et AmEx** : aucune CLV (TTRS sans revenu, marge ni devise ; AmEx = défaut de paiement, jamais churn). Aucune jointure entre sources.

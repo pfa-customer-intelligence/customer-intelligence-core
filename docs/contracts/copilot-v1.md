@@ -35,9 +35,9 @@ cadrer → (refus | précision) ou, pour chaque source : préparer → générer
 | Nœud | Rôle |
 |---|---|
 | `cadrer` | demande d'action ou d'écriture (approuver, `DELETE`, `UPDATE … SET`…) → refus sans LLM ; sinon cadrage LLM (`Frame`) ; source citée ou retenue hors périmètre, ou `hors_perimetre` → refus ; aucune source citée et plusieurs devinées, ou `ambigu` → demande de précision ; une seule source autorisée → elle est retenue |
-| `preparer` | objets exposés de la source (lot publié), période appliquée aux objets datés |
+| `preparer` | objets exposés de la source (lot publié), période appliquée aux objets datés si la question en donne une ; **indicateur demandé détecté par le code** (§4 bis), objets limités en conséquence |
 | `generer` | SQL écrit par le LLM pour **la seule source courante**, à partir de la partie de la question qui la concerne |
-| `valider` | contrôle `sqlglot` (§4) ; refus → nouvelle tentative avec le motif (et la colonne ou fonction fautive si c'est un identifiant simple) |
+| `valider` | contrôle de sûreté `sqlglot` (§4) puis contrôle du sens (§4 bis) ; refus → nouvelle tentative avec le motif (et la colonne ou fonction fautive si c'est un identifiant simple) |
 | `executer` | requête enveloppée, transaction en lecture seule, délai, `LIMIT N+1`, plafond d'octets (§5) |
 | `repondre` | bloc de contexte, graphique, commentaire LLM vérifié (§6) |
 
@@ -47,8 +47,9 @@ AGENT_MAX_STEPS`. Cadrage : `Frame` pydantic `extra=forbid` (`intention` ∈ `an
 `question_precision` ≤ 300 caractères). Une question de précision du LLM qui cite une source hors
 périmètre est remplacée par un message fixe.
 
-Prompts versionnés : `prompts/copilot_frame_v1.md`, `copilot_sql_v1.md`, `copilot_answer_v2.md`
-(`copilot_answer_v1.md` reste dans le dépôt : v2 interdit comparaison, classement et généralisation,
+Prompts versionnés : `prompts/copilot_frame_v2.md`, `copilot_sql_v2.md`, `copilot_answer_v2.md`
+(les versions précédentes restent dans le dépôt ; les v2 du cadrage et du SQL décrivent les scores et donnent un exemple ;
+`copilot_answer_v1.md` reste dans le dépôt : v2 interdit comparaison, classement et généralisation,
 et demande de citer chaque nombre avec sa ligne).
 Données transmises dans le bloc `<<<DONNEES>>> … <<<FIN_DONNEES>>>` de T21, balises neutralisées
 dans les valeurs (AI-02).
@@ -90,6 +91,40 @@ qualifiée est contrôlée contre **son** objet ; les alias de colonnes sont acc
 
 Le motif reste interne (journal, retour au LLM) : l'utilisateur ne voit qu'un message fixe. Les
 filtres `WHERE`/`HAVING` validés sont rendus dans le bloc de contexte.
+
+## 4 bis. Accord entre la question et la requête (A28-11)
+
+Une requête sûre peut répondre à une autre question. `semantics.py` compare donc la requête à la question,
+sans LLM.
+
+**Indicateur imposé.** Le code reconnaît le score demandé et impose `model_metrics` avec son `kind` :
+
+| La question parle de | `kind` imposé |
+|---|---|
+| probabilité, score, risque ou prédiction de churn / départ | `churn_probability` |
+| survie, rester client, à 3, 6 ou 12 mois | `survival_3m`, `survival_6m`, `survival_12m` (sans horizon : au moins un des trois, regroupés par `kind`) |
+| CLV, valeur vie, valeur client | `revenue_clv` ; `margin_clv` si la marge est citée |
+| risque / valeur | `risk_value_segment` |
+| segment | `segment` |
+| probabilité ou risque de défaut | `default_probability` |
+
+- Le LLM ne voit alors que `model_metrics`, déjà filtrée sur ces kinds par le code, et la table Gold
+  seulement si la question cite un attribut du client (« par contrat »).
+- Sans mot d'estimation, un churn ou un défaut est **observé** : la table Gold est lue et `model_metrics` est retirée.
+- Un `kind` absent du lot (survie à 9 mois, par exemple) donne `indicator_unavailable`, sans appel au LLM.
+
+**Contrôles de la requête** (motif renvoyé au LLM, puis nouvelle tentative) :
+
+- vue et `kind` : `score_view_required`, `kind_missing`, `kind_not_requested`, `kinds_mixed`, `observed_view_required` ;
+- mesure demandée (moyenne, médiane, nombre, somme, taux, extrême) et colonne mesurée ;
+- regroupement demandé présent, regroupement non demandé refusé ;
+- seuils : tous ceux de la question, aucun autre, dans le bon sens (« plus de » = `>`, « au moins » = `>=`) ;
+- filtres : seulement sur une colonne citée, avec une valeur existante ;
+- comptages : un client sans score n'est pas compté, un client n'est compté qu'une fois ;
+- jointure sur `customer_key` seulement, pas d'arrondi grossier ni de division entière.
+
+Après `AGENT_MAX_LLM_ATTEMPTS` : `answer_unverified`, message fixe, **aucun résultat ni requête affichés**.
+Le contrôle est lexical et volontairement strict : il refuse parfois une requête juste.
 
 ## 5. Exécution bornée
 
@@ -159,6 +194,8 @@ Commentaire LLM (une à trois phrases), purement descriptif (COP-03), accepté s
   « succès »), « plus » et « moins » seuls, et interprétation
   (« indique », « reflète », « traduit », « préfèrent », « donc ») ; une valeur du résultat écrite
   telle quelle (« le forfait Plus »), hors tête de phrase, n'est pas lue comme un terme de comparaison ;
+- aucune unité de durée que les colonnes lues ou la question ne donnent pas (« 32,39 années » pour une
+  ancienneté en mois, `wrong_unit`) ;
 - aucun total sur un résultat tronqué, aucun churn AmEx, aucune décision ni approbation, aucune
   devise, aucune autre source citée (une valeur du résultat comme « Bank transfer (automatic) » chez
   Telco n'est pas la source Bank).
@@ -223,9 +260,11 @@ précision (aucune source citée, plusieurs devinées).
 
 ## 11. Known limits
 
+- Le contrôle du sens (§4 bis) repose sur une liste de mots. Une formulation absente de cette liste peut encore
+  donner une réponse à côté de la question : la requête reste affichée pour relecture.
 - Qualité SQL du modèle 1,5 B (7 Go de RAM, sans GPU) : une partie des questions finit en
-  `sql_rejected` après les tentatives, ou en `sql_error` (moyenne d'une date, par exemple) ; le
-  modèle ajoute parfois un filtre ou une période non demandés, visibles dans « Filtres de la requête ».
+  `answer_unverified` ou `sql_rejected` après les tentatives, ou en `sql_error` (moyenne d'une date, par exemple) ; le
+  filtre ou une période non demandés sont refusés.
   `qwen2.5:7b-instruct` est conseillé à partir de 16 Go.
 - Les contrôles du commentaire sont lexicaux : ils peuvent écarter un commentaire juste (tableau seul,
   « Commentaire non vérifiable »), et une comparaison formulée hors de la liste de mots, dans une

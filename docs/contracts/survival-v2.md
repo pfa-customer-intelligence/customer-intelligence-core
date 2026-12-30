@@ -1,6 +1,8 @@
-# Contrat proposé T12 — Survie v1
+# Contrat T12 / T32 — Survie v2
 
 Le modèle de survie donne, pour chaque client, des **probabilités** de rester client à des horizons explicites. Il n'annonce jamais de date de départ certaine ni de durée « restante » ponctuelle. Code : `models/survival/`.
+
+**Changement de v1 à v2 (T32)** : les clients ne sont plus comptés à risque depuis le mois 0, mais depuis leur entrée dans la fenêtre observée. Un modèle v1 est refusé par `predict.py` (`survival_version` attendue : `survival_v2`). Résultats et comparaison : [rapport](../../models/survival/reports/telco_survival_v2.md).
 
 ## Telco (apprentissage et évaluation)
 
@@ -9,6 +11,7 @@ Le modèle de survie donne, pour chaque client, des **probabilités** de rester 
 | Élément | Définition |
 | --- | --- |
 | Durée | `Tenure in Months`, ancienneté en mois à la fin du trimestre observé (strictement positive) |
+| Entrée | `max(Tenure in Months - 3, 0)` : le client n'est à risque que pendant le trimestre observé. **Hypothèse : fenêtre d'observation de 3 mois** |
 | Événement | `Churn = 1` : départ pendant le trimestre |
 | Censure | À droite, à l'ancienneté, pour tous les autres clients (`Churn = 0`), y compris les 454 clients arrivés dans le trimestre |
 | Origine | `synthetic`, imposée par la source (jeu fictif IBM) |
@@ -27,16 +30,19 @@ Le modèle de survie donne, pour chaque client, des **probabilités** de rester 
 
 **Partitions** : aléatoires 60/20/20, stratifiées sur `Churn`, graine 42. Telco ne couvre qu'un trimestre : aucune partition chronologique n'est possible, c'est une limite.
 
-**Modèles** : Kaplan-Meier (référence, sans variable) et Cox à pénalité ridge (lifelines). Le `penalizer` est choisi parmi 0,001, 0,01, 0,1 et 1 sur la validation (C-index maximal, le plus fort à égalité). Le test final n'est utilisé qu'une fois, après ce choix.
+**Modèles**, tous deux avec entrée retardée (ensemble à risque {entrée < t ≤ durée}) : Kaplan-Meier (référence, sans variable) et Cox à pénalité ridge (coefficients lifelines, `entry_col`). Le risque de base est calculé par notre fonction `breslow_cumulative_hazard`, car celui de lifelines 0.30.3 ignore l'entrée. Le `penalizer` est choisi parmi 0,001, 0,01, 0,1 et 1 sur la validation (C-index tronqué maximal, le plus fort à égalité). Le test final n'est utilisé qu'une fois, après ce choix.
 
 **Évaluation** (validation et test, pour les deux modèles) :
 
-- C-index de Harrell ;
-- Brier IPCW à 3, 6 et 12 mois (Graf et al.), avec G = Kaplan-Meier de la censure sur l'apprentissage ; Brier intégré de 1 à 12 mois (trapèzes sur les mois entiers, divisé par 11) ;
-- calibration à 3, 6 et 12 mois : moyenne de S(t) prédite contre Kaplan-Meier observé sur la partition ;
+- C-index limité aux paires où les deux clients sont à risque au même moment ;
+- probabilité de départ sur la fenêtre observée, `1 − S(durée) / S(entrée)` : moyenne prédite contre taux observé, score de Brier et calibration par dixième de risque ;
 - effectifs, événements et part censurée par partition.
 
-**Limites connues** : jeu fictif d'un seul trimestre, en Californie. L'extrait ne contient que les clients présents pendant le trimestre : les clients partis avant n'y figurent pas (troncature à gauche non corrigée), ce qui peut biaiser S(t) aux faibles anciennetés. L'ancienneté est plafonnée à 72 mois.
+**Contrôle bloquant** : sur l'apprentissage, la somme des risques cumulés doit être à moins de 1 % des départs observés, et la somme des probabilités à moins de 25 %. Sinon l'entraînement s'arrête sans écrire de modèle.
+
+Les Brier IPCW et le C-index de Harrell de la v1 sont retirés : ils supposaient un suivi depuis le mois 0.
+
+**Limites connues** : les horizons de 6 et 12 mois prolongent un risque mesuré sur un seul trimestre, sans vérification possible ; jeu fictif d'un seul trimestre, en Californie. L'extrait ne contient que les clients présents pendant le trimestre : les clients partis avant n'y figurent pas, d'où l'entrée retardée. Le mois exact du départ dans le trimestre n'est pas connu. L'ancienneté est plafonnée à 72 mois.
 
 ## Horizons et unité
 

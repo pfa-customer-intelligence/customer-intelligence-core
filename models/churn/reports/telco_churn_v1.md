@@ -96,7 +96,7 @@ Les contributions reconstituent la marge sur 1409 clients (écart maximal 1.6e-0
 
 ## Rôle de l'ancienneté
 
-`Offer` est exclue : ses catégories découpent l'ancienneté en tranches (voir le [rapport de survie](../../survival/reports/telco_survival_v1.md)). Pour le churn, l'ancienneté est une variable autorisée (`Tenure in Months`), connue au moment du score. Elle est donc utilisée directement, sans passer par `Offer`.
+`Offer` est exclue : ses catégories découpent l'ancienneté en tranches (voir le [rapport de survie](../../survival/reports/telco_survival_v2.md)). Pour le churn, l'ancienneté est une variable autorisée (`Tenure in Months`), connue au moment du score. Elle est donc utilisée directement, sans passer par `Offer`.
 
 ## Limites
 

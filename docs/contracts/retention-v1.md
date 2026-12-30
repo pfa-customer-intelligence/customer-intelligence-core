@@ -52,7 +52,7 @@ motif `recent_action`). Ce mode n'est jamais accessible par l'API.
 
 ## 2. Constat sur les données publiées
 
-- **Telco** (T32) : churn, CLV et croisement risque / valeur sont publiés ; des clients sont éligibles.
+- **Telco** (T32) : churn, CLV et croisement risque / valeur sont publiés ; des clients sont éligibles. Le croisement suit `risk_value_v2` (seuil = médiane des CLV du lot).
   Le lot est fictif, donc chaque proposition porte `is_simulated = true`. Sans score de churn publié,
   le moteur n'est pas sollicité : run `no_eligible`, motif `no_churn_score` pour chaque client.
 - **kkbox** : `revenue_clv` est nul avec `unavailable_reason = no_survival_model`. Run `no_eligible`
