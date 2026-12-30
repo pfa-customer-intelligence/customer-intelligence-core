@@ -354,6 +354,11 @@ def _check_measures(tree: exp.Expression, text: str, checked: CheckedSql, requir
         _reject("measure_column")
     if numeric and "avg" in wanted and not any(column.name.lower() == "value" for item in tree.find_all(exp.Avg) for column in item.find_all(exp.Column)):
         _reject("measure_column", "value")
+    for select in tree.find_all(exp.Select):
+        # Un agrégat sans regroupement rend une seule ligne : le tri n'y change rien, mais serait une erreur SQL. On le retire.
+        if select.args.get("order") and not select.args.get("group") and any(item.find(exp.AggFunc) for item in select.expressions) \
+                and not select.find(exp.Window):
+            select.set("order", None)
     _check_counts(tree, text, checked, numeric)
     for division in tree.find_all(exp.Div):
         if not division.find(exp.Avg, exp.Cast, exp.TryCast) and not any("." in item.this for item in _literals(division)):
@@ -411,6 +416,12 @@ def _check_filters(tree: exp.Expression, text: str, exposure: Exposure, requirem
     used: list[float] = []
     filtered: set[str] = set()
     labels_read: set[str] = set()
+    # Toute colonne d'un WHERE ou d'un HAVING restreint les lignes, y compris « offer IS NOT NULL » ou « NOT internet_service ».
+    for holder in tree.find_all(exp.Where, exp.Having):
+        for column in holder.find_all(exp.Column):
+            name = column.name.lower()
+            if name in known and name not in ("kind", *KEYS) and not cited(name, text):
+                _reject("filter_unrequested", name)
     for condition in _filters(tree):
         columns = {column.name.lower() for column in condition.find_all(exp.Column)}
         if columns <= {"kind", *KEYS} or "source" in columns:
@@ -432,7 +443,7 @@ def _check_filters(tree: exp.Expression, text: str, exposure: Exposure, requirem
                 continue
             value = float(literal.this)
             used.append(value)
-            binary = value in (0, 1) and isinstance(condition, (exp.EQ, exp.NEQ, exp.GT))and columns <= _binary(columns)
+            binary = value in (0, 1) and isinstance(condition, (exp.EQ, exp.NEQ, exp.GT)) and columns <= _binary(columns)
             if not binary and not any(value in forms for forms in numbers):
                 _reject("threshold_invented")
             if not binary:

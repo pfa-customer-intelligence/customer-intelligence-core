@@ -1,11 +1,13 @@
 """A28-11 : une question sur un score lit le bon ``kind`` de ``model_metrics``, ou échoue sans résultat."""
 
+import json
+
 import pytest
 
 from app.agents.copilot.exposure import Exposure
 from app.agents.copilot.semantics import check_meaning, focus_exposure, mentions_period, requested_scores
 from app.agents.copilot.sqlcheck import SqlRejected, check_sql
-from app.agents.copilot.text import describe_objects, sql_messages
+from app.agents.copilot.text import describe_objects, mentioned_sources, sql_messages, validate_comment, wrong_unit
 from tests.test_t20 import FakeLLM, ask, copilot_gold, frame, section, settings  # noqa: F401  (fixtures)
 
 LABELS = ["high_risk_high_value", "high_risk_low_value", "low_risk_high_value", "low_risk_low_value", "unscored"]
@@ -96,6 +98,8 @@ REFUSED = [
     # Données observées.
     ("Combien de clients par contrat ?", "SELECT payment_method, count(*) FROM gold_telco_customers GROUP BY payment_method", "group_unrequested"),
     ("Combien de clients par contrat ?", "SELECT contract, count(*) FROM gold_telco_customers WHERE churn = 1 GROUP BY contract", "filter_unrequested"),
+    ("Combien de clients par contrat ?", "SELECT contract, count(*) FROM gold_telco_customers WHERE payment_method IS NOT NULL GROUP BY contract",
+     "filter_unrequested"),
     ("Combien de clients par contrat ?", "SELECT contract, avg(tenure_in_months) FROM gold_telco_customers GROUP BY contract", "count_missing"),
     ("Combien de clients au contrat Mensuel ?", "SELECT count(*) FROM gold_telco_customers WHERE contract = 'Mensuel'", "unknown_value"),
     ("Combien de clients ont plus de 24 mois d'ancienneté ?", "SELECT count(*) FROM gold_telco_customers WHERE tenure_in_months >= 24",
@@ -133,6 +137,20 @@ def test_prompt_lists_the_imposed_kinds_and_their_labels():
     assert "WHERE kind = '<kind imposé>'" in messages[1]["content"]
 
 
+@pytest.mark.parametrize("comment, question, columns, wrong", [
+    ("L'ancienneté moyenne est de 32,39 années.", "Ancienneté moyenne", {"tenure_in_months"}, True),
+    ("L'ancienneté moyenne est de 32,39 mois.", "Ancienneté moyenne", {"tenure_in_months"}, False),
+    ("La durée est de 30 mois.", "Durée du forfait", {"payment_plan_days"}, True),
+    ("La survie à 6 mois vaut 0,75.", "Survie moyenne", {"value", "survival_6m"}, False),
+    ("La survie à 6 ans vaut 0,75.", "Survie à 6 mois", {"value", "survival_6m"}, True),
+    ("Il y a 12 clients de plus de 48 mois.", "Clients de plus de 48 mois d'ancienneté", {"customer_key"}, False),
+])
+def test_a_duration_keeps_the_unit_of_the_data(comment, question, columns, wrong):
+    assert wrong_unit(comment, question, columns, "telco") is wrong
+    if wrong:
+        assert "wrong_unit" in validate_comment(json.dumps({"commentaire": comment}), [[32.39]], "telco", False, question, columns)[1]
+
+
 def test_period_is_only_applied_when_the_question_gives_one():
     assert mentions_period("Transactions de février 2017") and mentions_period("Relevés du 2018-03-01")
     assert not mentions_period("Survie à 12 mois") and not mentions_period("Score de churn moyen")
@@ -151,3 +169,15 @@ def test_other_kinds_are_unreadable_and_failure_shows_no_result(settings):  # no
     llm = FakeLLM(frame=frame(sources=["telco"]))
     run = ask(settings, "Survie moyenne à 3 mois des clients Telco", llm)
     assert run["error_code"] == "indicator_unavailable" and "sql" not in llm.kinds()
+
+
+def test_useless_order_of_a_single_row_is_removed():
+    checked = check(MEAN, "SELECT avg(value) AS s FROM model_metrics WHERE kind = 'churn_probability' ORDER BY value")
+    assert "ORDER BY" not in checked.render("postgres")
+    ranked = "SELECT contract, count(*) AS n FROM gold_telco_customers GROUP BY contract ORDER BY n"
+    assert "ORDER BY" in check("Combien de clients par contrat ?", ranked).render("postgres")
+
+
+def test_a_bank_payment_method_is_not_the_bank_source():
+    assert mentioned_sources("Clients Telco qui paient par carte bancaire, cartes bancaires ou virement bancaire") == {"telco"}
+    assert mentioned_sources("Opérations bancaires par mois") == {"bank"}

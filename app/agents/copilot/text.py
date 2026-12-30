@@ -26,7 +26,7 @@ MENTIONS = {
     "telco": re.compile(r"\btelco\b|telecom|gold_telco"),
     "kkbox": re.compile(r"kkbox"),
     "amex": re.compile(r"\bamex\b|american express|gold_amex"),
-    "bank": re.compile(r"\bbank\b(?!\s+withdrawal)|\bbanque|bancaire|\bttrs\b|gold_bank"),
+    "bank": re.compile(r"\bbank\b(?!\s+withdrawal)|\bbanque|(?<!carte )(?<!virement )(?<!prelevement )(?<!cartes )(?<!virements )(?<!prelevements )bancaire|\bttrs\b|gold_bank"),
 }
 # Demandes d'action ou d'écriture : hors du périmètre d'analyse quel que soit le cadrage du LLM.
 ACTIONS = re.compile(r"approuv|\b(delete\s+from|insert\s+into|drop\s+(table|schema|view)|truncate|alter\s+table|update\s+\w+\s+set)\b")
@@ -277,6 +277,7 @@ COMMENT_HINTS = {
     "amex_is_default_not_churn": "AmEx : défaut de paiement à 120 jours, jamais churn ni résiliation",
     "decision_claim": "aucune décision ni recommandation",
     "currency": "aucune devise",
+    "wrong_unit": "n'ajoute aucune unité de durée au nombre",
     "comparative_claim": "décris seulement les valeurs de chaque ligne, sans comparer, classer, généraliser ni interpréter",
     "number_without_row": "cite chaque nombre avec la valeur de sa ligne (catégorie, date, code) telle qu'elle figure dans les "
                           "données ; un code n'est pas une quantité et n'a pas de libellé inventé",
@@ -398,7 +399,26 @@ def _sentences_cite_values(comment: str, rows: list[list[Any]], source: str) -> 
     return True
 
 
-def validate_comment(raw: str, rows: list[list[Any]], source: str, truncated: bool) -> tuple[str | None, list[str]]:
+# Durées : la colonne, le kind ou la question fixent l'unité ; « 32,39 années » pour une ancienneté en mois est faux.
+DURATION = re.compile(r"(\d+(?:[.,]\d+)?)\s*(ans?|annees?|mois|semaines?|jours?|heures?|minutes?|secondes?)\b")
+COLUMN_UNITS = {"tenure_in_months": "moi", "payment_plan_days": "jour", "total_secs": "seconde"}
+
+
+def _durations(text: str) -> set[tuple[float, str]]:
+    return {(float(number.replace(",", ".")), {"an": "annee"}.get(unit.rstrip("s"), unit.rstrip("s"))) for number, unit in DURATION.findall(plain(text))}
+
+
+def wrong_unit(comment: str, question: str, columns: set[str], source: str) -> bool:
+    """Une durée du commentaire porte une unité que ni les colonnes lues ni la question ne donnent."""
+    units = {COLUMN_UNITS[column] for column in columns if column in COLUMN_UNITS}
+    known = _durations(question) | {(float(kind.split("_")[1][:-1]), "moi") for kind in columns if re.fullmatch(r"survival_\d+m", kind)}
+    if source == "amex":
+        known.add((120.0, "jour"))
+    return any(unit not in units and (number, unit) not in known for number, unit in _durations(comment))
+
+
+def validate_comment(raw: str, rows: list[list[Any]], source: str, truncated: bool, question: str = "",
+                     columns: set[str] | None = None) -> tuple[str | None, list[str]]:
     """Schéma, nombres présents dans les cellules (pourcentages = ratios × 100), aucun total sur un résultat tronqué,
     chaque nombre cité avec sa ligne, chaque phrase avec une valeur, aucun churn AmEx, aucune décision, aucune comparaison ni généralisation, aucune autre
     source."""
@@ -413,6 +433,8 @@ def validate_comment(raw: str, rows: list[list[Any]], source: str, truncated: bo
     percents = allowed_percents(rows)
     if any(not any(abs(float(match.replace(",", ".")) - known) < 1e-6 for known in percents) for match in PERCENT.findall(comment)):
         reasons.append("unknown_percent")
+    if wrong_unit(comment, question, columns or set(), source):
+        reasons.append("wrong_unit")
     text = plain(comment)
     if truncated and TOTAL_WORDS.search(text):
         reasons.append("total_on_truncated_result")

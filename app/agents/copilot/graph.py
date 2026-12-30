@@ -11,6 +11,8 @@ from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
+from sqlglot import exp
+
 from app.agents.copilot.execution import QueryFailed, QueryResult, load_exposure, run_query
 from app.agents.copilot.exposure import SOURCE_LABELS, Exposure
 from app.agents.copilot.results import chart, context_block
@@ -227,6 +229,8 @@ def build_graph(deps: Dependencies) -> StateGraph:
         if not result.rows:
             return _next(state, _section(source, "empty", "empty", **base))
         truncated = result.truncation is not None
+        # Colonnes et kinds lus : ils donnent l'unité des durées citées par le commentaire.
+        read_names = {column.name.lower() for column in checked.tree.find_all(exp.Column)} | set(state["requirement"].kinds)
         comment, status, feedback = None, "unverifiable", []
         for _ in range(attempts_max):
             try:
@@ -240,7 +244,8 @@ def build_graph(deps: Dependencies) -> StateGraph:
             except LLMUnavailable:
                 status = "unavailable"
                 continue
-            comment, feedback = validate_comment(raw, result.rows, source, truncated)
+            comment, feedback = validate_comment(raw, result.rows, source, truncated, focus_question(state["question"], source),
+                                                 read_names)
             if comment is not None:
                 status = "verified"
                 break
