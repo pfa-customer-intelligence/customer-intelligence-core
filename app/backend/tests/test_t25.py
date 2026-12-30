@@ -445,9 +445,9 @@ def test_rollback_without_champion_or_previous_is_rejected(api, token_factory):
 
 
 def test_tracking_uri_resolution():
-    assert str(resolve_sqlite_tracking_uri("sqlite:///C:/tmp/tracking.db")) == "C:/tmp/tracking.db"
-    assert str(resolve_sqlite_tracking_uri("sqlite:////tmp/tracking.db")) == "/tmp/tracking.db"
-    assert str(resolve_sqlite_tracking_uri("tracking.db")) == "tracking.db"
+    assert resolve_sqlite_tracking_uri("sqlite:///C:/tmp/tracking.db") == Path("C:/tmp/tracking.db")
+    assert resolve_sqlite_tracking_uri("sqlite:////tmp/tracking.db") == Path("/tmp/tracking.db")
+    assert resolve_sqlite_tracking_uri("tracking.db") == Path("tracking.db")
     with pytest.raises(LifecycleError) as postgres:
         resolve_sqlite_tracking_uri("postgresql://mlflow.example/db")
     assert postgres.value.code == "mlflow_unavailable"

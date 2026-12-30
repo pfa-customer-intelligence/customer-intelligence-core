@@ -164,7 +164,11 @@ def _temp_columns(table, schema):
 
 def load_table(loader, source, origin, batch_pk, table, path, reject_limit):
     """Charge un fichier dans la transaction `loader`. Retourne les compteurs et un échantillon de rejets."""
-    parquet = pq.ParquetFile(path)
+    with pq.ParquetFile(path) as parquet:
+        return _load_parquet(loader, source, origin, batch_pk, table, parquet, reject_limit)
+
+
+def _load_parquet(loader, source, origin, batch_pk, table, parquet, reject_limit):
     schema = parquet.schema_arrow
     ensure_target(loader, table, schema)
     columns = _temp_columns(table, schema)
@@ -436,7 +440,8 @@ def _download(store, files, directory):
         if sha256(path) != stored.sha256:
             raise ImportBlocked(f"Le SHA-256 de {stored.name} diffère de sa clé de stockage : fichier altéré.")
         try:
-            rows = pq.ParquetFile(path).metadata.num_rows
+            with pq.ParquetFile(path) as parquet:
+                rows = parquet.metadata.num_rows
         except (pa.ArrowInvalid, OSError) as exc:
             raise ImportBlocked(f"{stored.name} n'est pas un fichier Parquet lisible.") from exc
         downloaded[table] = (path, stored, rows)
@@ -446,7 +451,8 @@ def _download(store, files, directory):
 def _check_schemas(ledger, batch_pk, contract, downloaded):
     problems = []
     for table, (path, stored, rows) in downloaded.items():
-        errors = check_schema(pq.ParquetFile(path).schema_arrow, contract.tables[table])
+        with pq.ParquetFile(path) as parquet:
+            errors = check_schema(parquet.schema_arrow, contract.tables[table])
         if errors:
             ledger.execute("UPDATE ingestion.batch_files SET status = 'failed', error = %s "
                            "WHERE batch_pk = %s AND table_name = %s", ("; ".join(errors), batch_pk, table))
