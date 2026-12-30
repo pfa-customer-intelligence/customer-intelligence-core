@@ -1,11 +1,14 @@
 """Jeu de survie Telco : durée, événement, censure, variables ``survival_features_v2``.
 
-Définitions (contrat ``docs/contracts/survival-v1.md``) :
+Définitions (contrat ``docs/contracts/survival-v2.md``) :
 
 - **durée** : ``Tenure in Months`` (ancienneté en mois à la fin du trimestre observé) ;
 - **événement** : ``Churn = 1``, départ pendant le trimestre ;
 - **censure à droite** : tous les autres clients, à leur ancienneté, y compris les clients
-  arrivés dans le trimestre (``Churn = 0`` pour eux aussi, T01).
+  arrivés dans le trimestre (``Churn = 0`` pour eux aussi, T01) ;
+- **entrée retardée** (troncature à gauche) : ``max(Tenure in Months - 3, 0)``. Hypothèse : la
+  fenêtre d'observation dure 3 mois. Un client de 40 mois n'est suivi que du mois 37 au mois 40 ;
+  il n'est pas compté à risque avant, car l'extrait ne montre pas ceux qui sont partis plus tôt.
 
 Les variables sont une liste explicite et versionnée. Sont exclus : identifiants et
 localisation, colonnes de fuite de ``models.churn.telco``, cumuls qui encodent
@@ -36,6 +39,8 @@ FEATURE_VERSION = "survival_features_v2"
 DURATION_COLUMN = "Tenure in Months"
 EVENT_COLUMN = "Churn"
 DURATION_UNIT = "months"
+#: Fenêtre d'observation (hypothèse) : Telco décrit un seul trimestre.
+OBSERVATION_WINDOW_MONTHS = 3
 #: Horizons de prédiction et d'évaluation, en mois.
 HORIZONS_MONTHS = (3, 6, 12)
 SEED = 42
@@ -139,11 +144,16 @@ def validate_feature_columns(frame: pd.DataFrame) -> None:
         raise ValueError(f"telco_clean : variables manquantes {missing}.")
 
 
+def observation_entry(duration: pd.Series) -> pd.Series:
+    """Ancienneté au début de la fenêtre observée : ``max(durée - 3, 0)``, en mois."""
+    return (duration.astype("float64") - OBSERVATION_WINDOW_MONTHS).clip(lower=0.0)
+
+
 def survival_frame(telco: pd.DataFrame) -> pd.DataFrame:
-    """Construit une ligne par client : ``customer_key``, ``duration``, ``event``, variables.
+    """Construit une ligne par client : ``customer_key``, ``entry``, ``duration``, ``event``, variables.
 
     ``duration`` = ``Tenure in Months`` (mois, > 0) ; ``event`` = ``Churn`` (1 départ dans
-    le trimestre, 0 censure à droite à l'ancienneté). Les colonnes exclues ne sont jamais
+    le trimestre, 0 censure à droite à l'ancienneté) ; ``entry`` = début du suivi. Les colonnes exclues ne sont jamais
     recopiées. Lève ``ValueError`` si la durée ou l'événement est invalide.
     """
     validate_feature_columns(telco)
@@ -158,6 +168,7 @@ def survival_frame(telco: pd.DataFrame) -> pd.DataFrame:
         raise ValueError("Churn doit valoir 0 ou 1 sur chaque ligne.")
     frame = pd.DataFrame({
         "customer_key": customer_keys(telco).to_numpy(),
+        "entry": observation_entry(duration).to_numpy(),
         "duration": duration.astype("float64").to_numpy(),
         "event": event.astype("int8").to_numpy(),
     })

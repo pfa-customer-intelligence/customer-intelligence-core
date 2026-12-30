@@ -2,7 +2,7 @@
 
 Kaplan-Meier (référence) et Cox (lifelines, modèle retenu) sur Telco, données fictives (`data_origin = synthetic`). Le modèle donne des probabilités de rester client à 3, 6 et 12 mois, sachant l'ancienneté actuelle ; il n'annonce jamais de date de départ. Pour KKBox, le code construit les durées et un rapport d'insuffisance, sans entraînement.
 
-[Contrat survie v1](../../docs/contracts/survival-v1.md) · [Contrat churn KKBox v1](../../docs/contracts/kkbox-churn-v1.md)
+[Contrat survie v2](../../docs/contracts/survival-v2.md) · [Contrat churn KKBox v1](../../docs/contracts/kkbox-churn-v1.md)
 
 ## Définitions
 

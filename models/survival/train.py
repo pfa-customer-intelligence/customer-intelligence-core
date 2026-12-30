@@ -1,22 +1,24 @@
 """Entraîner Kaplan-Meier (référence) et Cox (lifelines) sur Telco, évaluer une fois le test.
 
-Protocole (T12) :
+Protocole ``survival_v2`` :
 
-1. jeu de survie ``dataset.survival_frame`` : durée ``Tenure in Months``, événement
-   ``Churn``, censure à droite des autres clients ;
+1. jeu de survie ``dataset.survival_frame`` : durée ``Tenure in Months``, événement ``Churn``,
+   censure à droite des autres clients, **entrée retardée** ``max(durée - 3, 0)`` ;
 2. découpage aléatoire 60/20/20 stratifié sur ``Churn`` (un seul trimestre : aucune
    partition chronologique possible) ;
-3. transformations (imputation, standardisation, encodage) **ajustées sur
-   l'apprentissage** seulement ;
-4. Kaplan-Meier sur l'apprentissage ; Cox avec un ``penalizer`` choisi sur la validation
-   (C-index de Harrell maximal), puis figé ;
-5. le test final n'est utilisé qu'une fois, après le choix du modèle ;
-6. rapport sur validation et test : C-index, Brier IPCW à 3, 6 et 12 mois, Brier intégré
-   de 1 à 12 mois, calibration (moyenne de S(t) prédite contre Kaplan-Meier observé),
-   effectifs, événements et part censurée.
+3. transformations (imputation, standardisation, encodage) **ajustées sur l'apprentissage** ;
+4. Kaplan-Meier et Cox avec entrée retardée ; ``penalizer`` choisi sur la validation (C-index
+   maximal), puis figé ;
+5. risque de base de Breslow calculé ici, avec l'ensemble à risque {entrée < t <= durée} :
+   celui de lifelines 0.30.3 ignore ``entry_col`` et compte chacun à risque depuis 0 ;
+6. contrôle bloquant : les départs prédits sur l'apprentissage doivent retrouver les départs
+   observés ;
+7. le test final n'est utilisé qu'une fois, après le choix du modèle.
 
-L'IPCW est codé ici : la distribution de la censure G est un Kaplan-Meier des censures de
-l'apprentissage (Graf et al., 1999).
+Un client n'est observé que pendant sa fenêtre. L'évaluation porte donc sur elle : C-index entre
+clients à risque au même moment, probabilité de départ dans la fenêtre contre départ observé
+(moyenne, Brier, calibration par tranche de risque). Les Brier IPCW de la v1 sont retirés : ils
+supposaient tous les clients suivis depuis le mois 0.
 """
 
 import argparse
@@ -32,21 +34,26 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from lifelines import CoxPHFitter
-from lifelines.utils import concordance_index
 
 from .dataset import (
-    DATA_ORIGIN, DURATION_UNIT, EXCLUDED_FROM_FEATURES, FEATURE_VERSION, FEATURES, HORIZONS_MONTHS, SEED, SOURCE,
-    SPLIT_FRACTIONS, fit_preprocessor, partition_counts, read_telco, split, survival_frame, transform, verify_real_telco,
+    DATA_ORIGIN, DURATION_UNIT, EXCLUDED_FROM_FEATURES, FEATURE_VERSION, FEATURES, HORIZONS_MONTHS,
+    OBSERVATION_WINDOW_MONTHS, SEED, SOURCE, SPLIT_FRACTIONS, fit_preprocessor, partition_counts, read_telco, split, survival_frame, transform, verify_real_telco,
 )
 
 #: Grille du penalizer (ridge) de Cox ; tous > 0 car l'encodage garde des colonnes corrélées.
 PENALIZERS = (0.001, 0.01, 0.1, 1.0)
-#: Brier intégré sur les mois entiers de 1 à 12.
-INTEGRATED_BRIER_MONTHS = tuple(range(1, 13))
+#: Version du protocole : v2 = entrée retardée. Un modèle v1 est refusé à la prédiction.
+SURVIVAL_VERSION = "survival_v2"
+#: Tranches de risque de la calibration.
+CALIBRATION_BINS = 10
+#: Contrôle bloquant sur l'apprentissage, écart relatif maximal au nombre de départs observés :
+#: risques cumulés (égalité théorique de Breslow) et probabilités de départ.
+EXPECTED_EVENTS_TOLERANCE = 0.01
+PREDICTED_DEPARTURES_TOLERANCE = 0.25
 MODEL_FILE = "model.pkl"
 REFERENCE_NAME = "kaplan_meier"
 CANDIDATE_NAME = "cox"
-EXPERIMENT_NAME = "t12-telco-survival"
+EXPERIMENT_NAME = "t32-telco-survival-v2"
 
 
 @dataclass(frozen=True)
@@ -63,115 +70,137 @@ class StepFunction:
         return np.where(index >= 0, self.values[np.clip(index, 0, None)] if len(self.values) else self.initial,
                         self.initial)
 
-    def before(self, t) -> np.ndarray:
-        """Limite à gauche en ``t`` (sauts en ``t`` exclus)."""
-        index = np.searchsorted(self.times, np.asarray(t, dtype="float64"), side="left") - 1
-        return np.where(index >= 0, self.values[np.clip(index, 0, None)] if len(self.values) else self.initial,
-                        self.initial)
+
+def at_risk(entries, durations, times) -> np.ndarray:
+    """Effectif {entrée < t <= durée} à chaque temps."""
+    times = np.asarray(times, dtype="float64")
+    return (np.searchsorted(np.sort(entries), times, side="left")
+            - np.searchsorted(np.sort(durations), times, side="left"))
 
 
-def kaplan_meier(durations, events) -> StepFunction:
+def kaplan_meier(durations, events, entries=None) -> StepFunction:
     """Estimateur de Kaplan-Meier : S(t) = prod_{t_j <= t} (1 - d_j / n_j).
 
-    ``n_j`` compte les individus de durée >= t_j ; un individu censuré en t_j reste à
-    risque en t_j (censure après les événements simultanés).
+    ``n_j`` compte les individus tels que entrée < t_j <= durée (entrée 0 par défaut) ; un individu
+    censuré en t_j reste à risque en t_j.
     """
     durations = np.asarray(durations, dtype="float64")
     events = np.asarray(events, dtype=bool)
     if len(durations) == 0:
         raise ValueError("Kaplan-Meier sur un ensemble vide.")
-    ordered = np.sort(durations)
-    times = np.unique(durations[events])
-    at_risk = len(durations) - np.searchsorted(ordered, times, side="left")
-    deaths = np.array([np.count_nonzero(events & (durations == t)) for t in times], dtype="float64")
-    return StepFunction(times, np.cumprod(1.0 - deaths / at_risk))
+    entries = np.zeros(len(durations)) if entries is None else np.asarray(entries, dtype="float64")
+    times, deaths = np.unique(durations[events], return_counts=True)
+    return StepFunction(times, np.cumprod(1.0 - deaths / at_risk(entries, durations, times)))
 
 
-def censoring_distribution(durations, events) -> StepFunction:
-    """G(t) = P(C > t), Kaplan-Meier où l'« événement » est la censure."""
-    return kaplan_meier(durations, ~np.asarray(events, dtype=bool))
+def breslow_cumulative_hazard(durations, events, entries, relative_risk) -> StepFunction:
+    """Risque cumulé de base H0(t) = sum_{t_j <= t} d_j / sum_{i : entrée_i < t_j <= durée_i} r_i."""
+    durations, entries, risk = (np.asarray(v, dtype="float64") for v in (durations, entries, relative_risk))
+    times, deaths = np.unique(durations[np.asarray(events, dtype=bool)], return_counts=True)
+
+    def risk_before(values):
+        """Somme des risques relatifs des individus dont ``values`` < t."""
+        order = np.argsort(values, kind="stable")
+        cumulative = np.concatenate([[0.0], np.cumsum(risk[order])])
+        return cumulative[np.searchsorted(values[order], times, side="left")]
+
+    return StepFunction(times, np.cumsum(deaths / (risk_before(entries) - risk_before(durations))), initial=0.0)
 
 
-def brier_ipcw(durations, events, predicted_survival, t: float, censoring: StepFunction) -> float:
-    """Score de Brier IPCW au temps ``t`` (Graf et al.).
+def truncated_c_index(entries, durations, events, risk) -> tuple[float | None, int]:
+    """C-index de Harrell limité aux paires à risque au même moment, et leur nombre.
 
-    BS(t) = 1/n * sum[ S_i(t)^2 * 1(T_i <= t, d_i = 1) / G(T_i-)
-                     + (1 - S_i(t))^2 * 1(T_i > t) / G(t) ].
-    Les individus censurés avant ``t`` ne contribuent qu'au dénominateur ``n``.
+    Le départ de i en t_i est comparé à j si entrée_j < t_i et si j reste après t_i (durée_j > t_i,
+    ou censuré en t_i). Paire concordante si i a le risque le plus fort ; égalité = 1/2.
     """
-    durations = np.asarray(durations, dtype="float64")
+    entries, durations, risk = (np.asarray(v, dtype="float64") for v in (entries, durations, risk))
     events = np.asarray(events, dtype=bool)
-    survival = np.asarray(predicted_survival, dtype="float64")
-    observed = events & (durations <= t)
-    alive = durations > t
-    weight_event = censoring.before(durations[observed])
-    weight_alive = float(censoring.at(t))
-    if (weight_event <= 0).any() or (alive.any() and weight_alive <= 0):
-        raise ValueError(f"IPCW non défini en t={t} : G nul (plus de suivi de censure).")
-    total = (survival[observed] ** 2 / weight_event).sum() + ((1.0 - survival[alive]) ** 2).sum() / weight_alive
-    return float(total / len(durations))
-
-
-def integrated_brier(brier_by_time: dict[float, float]) -> float:
-    """Intégrale trapézoïdale du Brier, divisée par la longueur de l'intervalle."""
-    times = np.array(sorted(brier_by_time), dtype="float64")
-    values = np.array([brier_by_time[t] for t in sorted(brier_by_time)], dtype="float64")
-    return float(np.trapezoid(values, times) / (times[-1] - times[0]))
-
-
-def cox_cumulative_hazard(model: CoxPHFitter) -> StepFunction:
-    baseline = model.baseline_cumulative_hazard_.iloc[:, 0]
-    return StepFunction(baseline.index.to_numpy(dtype="float64"), baseline.to_numpy(dtype="float64"), initial=0.0)
-
-
-def cox_survival(model: CoxPHFitter, matrix: pd.DataFrame, times) -> np.ndarray:
-    """S(t | x) = exp(-H0(t) * exp(x beta)), matrice individus x temps."""
-    hazard = model.predict_partial_hazard(matrix).to_numpy(dtype="float64")
-    baseline = cox_cumulative_hazard(model).at(np.asarray(times, dtype="float64"))
-    return np.exp(-np.outer(hazard, baseline))
+    concordant, pairs = 0.0, 0
+    for i in np.flatnonzero(events):
+        t = durations[i]
+        others = risk[(entries < t) & ((durations > t) | ((durations == t) & ~events))]
+        pairs += len(others)
+        concordant += np.count_nonzero(others < risk[i]) + 0.5 * np.count_nonzero(others == risk[i])
+    return (float(concordant / pairs) if pairs else None), int(pairs)
 
 
 def fit_cox(matrix: pd.DataFrame, part: pd.DataFrame, penalizer: float) -> CoxPHFitter:
-    frame = matrix.assign(duration=part["duration"].to_numpy(), event=part["event"].to_numpy())
-    return CoxPHFitter(penalizer=penalizer).fit(frame, duration_col="duration", event_col="event")
+    """Coefficients de Cox avec entrée retardée ; le risque de base se calcule à part (Breslow)."""
+    frame = matrix.assign(**{name: part[name].to_numpy() for name in ("entry", "duration", "event")})
+    return CoxPHFitter(penalizer=penalizer).fit(frame, duration_col="duration", event_col="event", entry_col="entry")
 
 
-def evaluate(part: pd.DataFrame, risk_scores, survival_at, censoring: StepFunction) -> dict:
-    """Métriques d'une partition.
+def relative_risk(cox: CoxPHFitter, matrix: pd.DataFrame) -> np.ndarray:
+    return cox.predict_partial_hazard(matrix).to_numpy(dtype="float64")
 
-    ``risk_scores`` : plus grand = départ plus tôt (constant pour Kaplan-Meier).
-    ``survival_at(times)`` : matrice individus x temps de S(t | x).
+
+def window_hazard(baseline: StepFunction, part: pd.DataFrame, risk) -> np.ndarray:
+    """Risque cumulé de chaque client entre son entrée et sa durée."""
+    return (baseline.at(part["duration"]) - baseline.at(part["entry"])) * np.asarray(risk, dtype="float64")
+
+
+def calibration_by_risk(predicted, events, bins: int = CALIBRATION_BINS) -> list[dict]:
+    """Probabilité moyenne prédite et taux observé, par tranche de probabilité prédite."""
+    frame = pd.DataFrame({"predicted": predicted, "observed": np.asarray(events, dtype="float64")})
+    groups = pd.qcut(frame["predicted"], bins, labels=False, duplicates="drop").fillna(0)
+    return [{"rows": int(len(group)), "predicted": float(group["predicted"].mean()),
+             "observed": float(group["observed"].mean())} for _, group in frame.groupby(groups)]
+
+
+def evaluate(part: pd.DataFrame, risk, probability) -> dict:
+    """Métriques d'une partition sur la fenêtre observée de chaque client.
+
+    ``risk`` : plus grand = départ plus tôt (constant pour Kaplan-Meier) ; ``probability`` :
+    probabilité de départ entre l'entrée et la durée.
     """
-    durations = part["duration"].to_numpy(dtype="float64")
-    events = part["event"].to_numpy(dtype=bool)
-    horizons = sorted(set(HORIZONS_MONTHS) | set(INTEGRATED_BRIER_MONTHS))
-    survival = survival_at(horizons)
-    brier = {t: brier_ipcw(durations, events, survival[:, i], t, censoring) for i, t in enumerate(horizons)}
-    observed = kaplan_meier(durations, events)
+    events = part["event"].to_numpy(dtype="float64")
+    probability = np.asarray(probability, dtype="float64")
+    c_index, pairs = truncated_c_index(part["entry"], part["duration"], events, risk)
     return {
         "rows": int(len(part)),
         "events": int(events.sum()),
-        "censored_fraction": float((~events).mean()),
-        "c_index_harrell": float(concordance_index(durations, -np.asarray(risk_scores, dtype="float64"), events)),
-        "brier_ipcw": {str(t): brier[t] for t in HORIZONS_MONTHS},
-        "integrated_brier_1_12": integrated_brier({t: brier[t] for t in INTEGRATED_BRIER_MONTHS}),
-        "calibration": {
-            str(t): {"predicted_mean_survival": float(survival[:, horizons.index(t)].mean()),
-                     "observed_kaplan_meier": float(observed.at(t))}
-            for t in HORIZONS_MONTHS
-        },
+        "c_index_truncated": c_index,
+        "comparable_pairs": pairs,
+        "predicted_departure_rate": float(probability.mean()),
+        "observed_departure_rate": float(events.mean()),
+        "brier_window": float(np.mean((probability - events) ** 2)),
+        "calibration_by_risk": calibration_by_risk(probability, events),
     }
+
+
+def check_training_departures(hazard: np.ndarray, events) -> dict:
+    """Contrôle bloquant : départs prédits sur l'apprentissage contre départs observés.
+
+    La somme des risques cumulés égale les départs observés si le risque de base respecte
+    l'entrée. La somme des probabilités 1 - exp(-H) est un peu plus basse, car 1 - exp(-H) < H :
+    le risque continu admet plusieurs événements par client, une probabilité non.
+    """
+    observed = float(np.sum(events))
+    expected, predicted = float(np.sum(hazard)), float(np.sum(-np.expm1(-hazard)))
+    report = {"observed_departures": int(observed), "expected_departures_cumulative_hazard": expected,
+              "predicted_departures_probability": predicted}
+    if abs(expected / observed - 1) > EXPECTED_EVENTS_TOLERANCE:
+        raise ValueError(f"Risque de base incohérent : {expected:.1f} départs attendus pour {observed:.0f} observés.")
+    if abs(predicted / observed - 1) > PREDICTED_DEPARTURES_TOLERANCE:
+        raise ValueError(f"Départs prédits trop loin de l'observé : {predicted:.1f} pour {observed:.0f}.")
+    return report
 
 
 @dataclass
 class SurvivalModel:
-    """Artefact sauvegardé : transformations, Cox retenu, Kaplan-Meier de référence."""
+    """Artefact sauvegardé : transformations, Cox retenu, son risque de base, Kaplan-Meier de référence."""
 
     preprocessor: object
     cox: CoxPHFitter
+    baseline: StepFunction
     kaplan_meier: StepFunction
     penalizer: float
     max_training_duration: float
+
+
+def cox_survival(model: SurvivalModel, matrix: pd.DataFrame, times) -> np.ndarray:
+    """S(t | x) = exp(-H0(t) * exp(x beta)), matrice individus x temps."""
+    return np.exp(-np.outer(relative_risk(model.cox, matrix), model.baseline.at(times)))
 
 
 def train(parts: dict[str, pd.DataFrame]) -> tuple[SurvivalModel, dict]:
@@ -179,44 +208,41 @@ def train(parts: dict[str, pd.DataFrame]) -> tuple[SurvivalModel, dict]:
     training, validation, test = (parts[name] for name in ("train", "validation", "test"))
     preprocessor = fit_preprocessor(training)
     matrices = {name: transform(preprocessor, part) for name, part in parts.items()}
-    censoring = censoring_distribution(training["duration"], training["event"].astype(bool))
-    reference = kaplan_meier(training["duration"], training["event"].astype(bool))
+    reference = kaplan_meier(training["duration"], training["event"], training["entry"])
 
     search = []
     for penalizer in PENALIZERS:
-        model = fit_cox(matrices["train"], training, penalizer)
-        risk = model.predict_partial_hazard(matrices["validation"]).to_numpy()
-        score = concordance_index(validation["duration"], -risk, validation["event"])
-        search.append({"penalizer": penalizer, "validation_c_index_harrell": float(score)})
-    best = max(search, key=lambda row: (row["validation_c_index_harrell"], row["penalizer"]))
+        risk = relative_risk(fit_cox(matrices["train"], training, penalizer), matrices["validation"])
+        score, _ = truncated_c_index(validation["entry"], validation["duration"], validation["event"], risk)
+        search.append({"penalizer": penalizer, "validation_c_index_truncated": score})
+    best = max(search, key=lambda row: (row["validation_c_index_truncated"], row["penalizer"]))
     cox = fit_cox(matrices["train"], training, best["penalizer"])
-    model = SurvivalModel(preprocessor, cox, reference, best["penalizer"], float(training["duration"].max()))
+    training_risk = relative_risk(cox, matrices["train"])
+    baseline = breslow_cumulative_hazard(training["duration"], training["event"], training["entry"], training_risk)
+    model = SurvivalModel(preprocessor, cox, baseline, reference, best["penalizer"], float(training["duration"].max()))
 
     report = {
+        "survival_version": SURVIVAL_VERSION,
+        "observation_window_months": OBSERVATION_WINDOW_MONTHS,
         "transforms_fit_on": "train",
-        "censoring_distribution_fit_on": "train",
         "split": {"method": "aléatoire stratifié sur Churn", "fractions": SPLIT_FRACTIONS, "seed": SEED,
                   "limit": "un seul trimestre Telco : aucune partition chronologique possible"},
         "partitions": partition_counts(parts),
         "penalizer_search": search,
         "selected_penalizer": best["penalizer"],
         "horizons_months": list(HORIZONS_MONTHS),
-        "integrated_brier_months": [INTEGRATED_BRIER_MONTHS[0], INTEGRATED_BRIER_MONTHS[-1]],
+        "training_check": check_training_departures(window_hazard(baseline, training, training_risk),
+                                                    training["event"]),
         REFERENCE_NAME: {},
         CANDIDATE_NAME: {},
     }
     # Le test n'intervient qu'ici, une fois le modèle figé.
     for name, part in (("validation", validation), ("test", test)):
-        matrix = matrices[name]
-        report[REFERENCE_NAME][name] = evaluate(
-            part, np.zeros(len(part)),
-            lambda times, n=len(part): np.tile(reference.at(np.asarray(times, dtype="float64")), (n, 1)),
-            censoring,
-        )
-        report[CANDIDATE_NAME][name] = evaluate(
-            part, cox.predict_partial_hazard(matrix).to_numpy(),
-            lambda times, m=matrix: cox_survival(cox, m, times), censoring,
-        )
+        risk = relative_risk(cox, matrices[name])
+        start = reference.at(part["entry"])
+        remaining = np.divide(reference.at(part["duration"]), start, out=np.zeros(len(part)), where=start > 0)
+        report[REFERENCE_NAME][name] = evaluate(part, np.zeros(len(part)), 1.0 - remaining)
+        report[CANDIDATE_NAME][name] = evaluate(part, risk, -np.expm1(-window_hazard(baseline, part, risk)))
     report["cox_coefficients"] = {name: float(value) for name, value in cox.params_.items()}
     return model, report
 
@@ -253,11 +279,13 @@ def run_training(telco_path: Path, output_dir: Path, code_revision: str, test_da
     metadata = {
         "source": SOURCE,
         "data_origin": DATA_ORIGIN,
+        "survival_version": SURVIVAL_VERSION,
         "feature_version": FEATURE_VERSION,
         "features": FEATURES,
         "excluded_columns": EXCLUDED_FROM_FEATURES,
         "duration": "Tenure in Months",
         "event": "Churn = 1 (départ dans le trimestre) ; sinon censure à droite à l'ancienneté",
+        "entry": "max(Tenure in Months - 3, 0) : fenêtre d'observation supposée de 3 mois",
         "duration_unit": DURATION_UNIT,
         "horizons_months": list(HORIZONS_MONTHS),
         "max_training_duration_months": model.max_training_duration,
@@ -281,16 +309,15 @@ def run_training(telco_path: Path, output_dir: Path, code_revision: str, test_da
         for name, content in (("model_metadata.json", metadata), ("evaluation.json", report)):
             (output / name).write_text(json.dumps(content, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         mlflow.log_params({"source": SOURCE, "data_origin": DATA_ORIGIN, "feature_version": FEATURE_VERSION,
-                           "penalizer": model.penalizer, "seed": SEED, "code_revision": code_revision,
+                           "survival_version": SURVIVAL_VERSION, "penalizer": model.penalizer, "seed": SEED, "code_revision": code_revision,
                            "horizons_months": ",".join(map(str, HORIZONS_MONTHS)),
                            "telco_sha256": metadata["dataset_sha256"]["telco"],
                            "model_sha256": metadata["model_sha256"]})
         for name in (REFERENCE_NAME, CANDIDATE_NAME):
             for part in ("validation", "test"):
                 values = report[name][part]
-                metrics = {f"{name}_{part}_c_index": values["c_index_harrell"],
-                           f"{name}_{part}_integrated_brier_1_12": values["integrated_brier_1_12"]}
-                metrics.update({f"{name}_{part}_brier_{t}m": v for t, v in values["brier_ipcw"].items()})
+                metrics = {f"{name}_{part}_{key}": values[key] for key in
+                           ("c_index_truncated", "predicted_departure_rate", "observed_departure_rate", "brier_window")}
                 mlflow.log_metrics(metrics)
         for name in (MODEL_FILE, "model_metadata.json", "evaluation.json"):
             mlflow.log_artifact(str(output / name))

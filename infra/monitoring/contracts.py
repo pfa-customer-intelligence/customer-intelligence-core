@@ -57,7 +57,7 @@ AMEX_NUMERIC_FEATURES = ("n_statements",) + tuple(
     name for name in AMEX_FEATURES if name not in AMEX_CATEGORICAL_FEATURES
 )
 
-# Variables T12 / contrat survival-v1 (survival_features_v2).
+# Variables T12 / contrat survival-v2 (survival_features_v2).
 TELCO_NUMERIC_FEATURES = (
     "Age", "Avg Monthly GB Download", "Avg Monthly Long Distance Charges", "Dependents",
     "Device Protection Plan", "Internet Service", "Married", "Monthly Charge", "Multiple Lines",

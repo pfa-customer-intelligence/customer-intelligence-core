@@ -11,7 +11,7 @@ Le modèle estime la probabilité qu'un client Telco parte pendant le **trimestr
 | Cible | `Churn` : 1 = départ dans le trimestre. Vaut 0 pour les 454 clients arrivés dans le trimestre (T01) |
 | Horizon | `trimestre observé`. Ce n'est pas la règle KKBox des 30 jours après expiration |
 | Variables | `telco_churn_features_v1` : les 27 variables de `survival_features_v2` et `Tenure in Months`, soit 28 |
-| Exclusions | Identifiants, localisation, fuites (`Satisfaction Score`, `Customer Status`, `Churn Reason`, `Churn Category`, `Churn Score`, `CLTV`), cumuls et `Offer` (voir le [contrat survie](survival-v1.md)) |
+| Exclusions | Identifiants, localisation, fuites (`Satisfaction Score`, `Customer Status`, `Churn Reason`, `Churn Category`, `Churn Score`, `CLTV`), cumuls et `Offer` (voir le [contrat survie](survival-v2.md)) |
 
 ## Protocole
 
