@@ -1,9 +1,13 @@
 """Tests T27 sans Docker : exporteur, rapports T26 et mesure des traitements."""
 
 import json
+import os
+import signal
 import socket
+import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 from prometheus_client import CollectorRegistry, generate_latest
@@ -163,3 +167,29 @@ def test_kafka_lag_uses_stored_progress(monkeypatch):
     monkeypatch.setattr(exporter, "rows", lambda _dsn, _q: [(DEFAULT_GROUP, topic_for("bank"), 0, 70)])
     lag = next(exporter.kafka_metrics("dsn", "broker"))
     assert {s.labels["partition"]: s.value for s in lag.samples} == {"0": 30, "1": 100}
+
+
+@pytest.mark.skipif(not Path("/proc/self/task").is_dir(), reason="script de conteneur Linux")
+def test_airflow_container_exits_when_scheduler_dies(tmp_path):
+    """T28 : sans cette sortie, une coupure de PostgreSQL laisse Airflow démarré mais sans ordonnanceur."""
+    fake = tmp_path / "airflow"
+    # Comme le vrai `standalone`, lance l'ordonnanceur depuis un thread et reste actif après son arrêt.
+    fake.write_text(f"""#!{sys.executable}
+import subprocess, sys, threading, time
+if sys.argv[1] == "scheduler":
+    time.sleep(2)
+else:
+    threading.Thread(target=lambda: (subprocess.Popen([sys.argv[0], "scheduler"]), time.sleep(30))).start()
+""")
+    fake.chmod(0o755)
+    stale = tmp_path / "airflow-webserver.pid"
+    stale.write_text("1")
+    script = Path(__file__).resolve().parents[1] / "scripts" / "airflow-standalone.sh"
+    process = subprocess.Popen(["bash", str(script)], stderr=subprocess.PIPE, text=True, start_new_session=True,
+                               env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "AIRFLOW_WATCH_SECONDS": "0.5", "AIRFLOW_HOME": str(tmp_path)})
+    try:
+        assert process.wait(timeout=15) == 1
+    finally:
+        os.killpg(process.pid, signal.SIGKILL)
+    assert not stale.exists()
+    assert "Ordonnanceur Airflow arrêté" in process.stderr.read()

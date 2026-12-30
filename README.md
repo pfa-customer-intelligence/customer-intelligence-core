@@ -23,3 +23,5 @@ Plateforme de données clients et d’intelligence décisionnelle, PFA EMSI, ré
 ## Déploiement
 
 Tous les services et la supervision : [infra/README.md](infra/README.md) (T27).
+
+[Dossier de recette T28](infra/recette/README.md) · [Résultats et anomalies](infra/recette/resultats.md)
