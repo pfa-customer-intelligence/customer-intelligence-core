@@ -505,6 +505,8 @@ synthétique et son SHA-256.
 | A28-13 | Mineure | Deux exports identiques demandés au même instant : 503 à tort sous DuckDB. | **Corrigée.** Relecture pendant 2 s au plus ; 50 passages sur 50. |
 | A28-14 | Majeure | Copilot : une question sur un score KKBox ne finissait pas. | **Corrigée.** Fiches client vérifiées à la publication, index dédié ; 10 questions sur 10 justes. |
 | A28-15 | Mineure | Tableau de bord KKBox : le taux semblait porter sur tous les membres, et une période choisie ne répondait pas. | **Corrigée.** Population affichée ; période refusée tout de suite. |
+| A28-16 | Majeure | Un import tué en cours de route laissait sa requête active dans PostgreSQL : la reprise attendait derrière elle, sans message. | **Corrigée.** Le serveur vérifie toutes les 5 s que le client est là ; test avec un processus tué, et reprise réelle de `bank-r1`. |
+| A28-17 | Majeure | Après un gros import ou une publication de scores, PostgreSQL n'avait pas de statistiques sur les nouvelles lignes : le premier tableau de bord de la banque ne finissait pas. | **Corrigée.** `ANALYZE` à la fin du chargement et après la publication des scores. |
 
 ## Limites
 

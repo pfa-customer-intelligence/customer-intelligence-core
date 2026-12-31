@@ -50,12 +50,10 @@ Les tests utilisent trois opérations synthétiques pour vérifier la reproducti
 
 ## Export à régénérer
 
-Les corrections après relecture ne changent pas ce que produit `prepare_ttrs.py`. Les preuves ci-dessous exigent l'archive TTRS, absente du poste de correction ; elles sont à produire par la personne qui a les données, puis à reporter dans `quality_report.md`.
+L'export a été régénéré le 31/12/2026 : mêmes empreintes, SHA-256 de `quality.json` et contrôles reportés dans `quality_report.md`. Il reste une preuve à produire.
 
 | Élément | Raison | Où le reporter |
 | --- | --- | --- |
-| SHA-256 de `quality.json` | `quality_report.md` affirme qu'il est identique sur deux exécutions sans le publier | `quality_report.md`, section des contrôles |
-| Bloc `validation` de `quality.json`, ou journal de la console (les trois messages et « Export candidat validé localement ») | preuve d'une exécution complète | `quality_report.md` |
 | Commande et sortie du sondage des quatre opérations comparées au CSV | la phrase de `quality_report.md` n'a aucune trace | `quality_report.md` |
 
 Commandes, depuis la racine du dépôt, avec l'archive hors du dépôt :
