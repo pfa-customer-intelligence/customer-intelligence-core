@@ -115,7 +115,8 @@ def copilot_gold(tmp_path_factory):
 
 @pytest.fixture()
 def settings(tmp_path, copilot_gold):
-    return Settings(environment="test", gold_duckdb_path=str(copilot_gold), app_duckdb_path=str(tmp_path / "app.duckdb"))
+    return Settings(environment="test", gold_duckdb_path=str(copilot_gold), app_duckdb_path=str(tmp_path / "app.duckdb"),
+                    copilot_direct_queries=False)  # chemin du LLM ; les questions simples : test_copilot_direct.py
 
 
 def frame(intention="analyse", sources=(), start="", end="", precision=""):

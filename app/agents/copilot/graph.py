@@ -1,5 +1,7 @@
 """Graphe LangGraph du Copilot : cadrer → (par source) préparer → générer SQL ⇄ valider → exécuter → répondre.
 
+Une question simple sur une source (``direct``) passe de préparer à exécuter : le code écrit la requête et le commentaire.
+
 Chaque source demandée suit sa propre branche, avec sa requête et son résultat : les sources ne sont
 jamais jointes, additionnées ni comparées par un total. Le seul outil est la lecture SQL contrôlée.
 """
@@ -13,6 +15,7 @@ from langgraph.graph import END, START, StateGraph
 
 from sqlglot import exp
 
+from app.agents.copilot import direct
 from app.agents.copilot.execution import QueryFailed, QueryResult, load_exposure, run_query
 from app.agents.copilot.exposure import SOURCE_LABELS, Exposure
 from app.agents.copilot.results import chart, context_block
@@ -78,6 +81,8 @@ class CopilotState(TypedDict, total=False):
     feedback: list[str]
     candidate: str | None
     checked: CheckedSql | None
+    plan: Any
+    direct: bool
     query: QueryResult | None
     llm_error: str | None
 
@@ -98,12 +103,12 @@ class Dependencies:
 def _section(source: str, status: str, code: str | None = None, **values: Any) -> dict[str, Any]:
     return {"source": source, "source_label": SOURCE_LABELS[source], "status": status, "code": code,
             "message": MESSAGES.get(code) if code else None, "sql": None, "columns": [], "rows": [], "context": None,
-            "chart": None, "comment": None, "comment_status": None, **values}
+            "chart": None, "comment": None, "comment_status": None, "query_origin": None, **values}
 
 
 def _next(state: CopilotState, section: dict[str, Any]) -> dict[str, Any]:
     return {"sections": [*(state.get("sections") or []), section], "pending": (state.get("pending") or [])[1:],
-            "exposure": None, "requirement": None, "attempts": 0, "feedback": [], "candidate": None, "checked": None, "query": None, "llm_error": None}
+            "exposure": None, "requirement": None, "attempts": 0, "feedback": [], "candidate": None, "checked": None, "query": None, "direct": False, "llm_error": None}
 
 
 def build_graph(deps: Dependencies) -> StateGraph:
@@ -132,8 +137,13 @@ def build_graph(deps: Dependencies) -> StateGraph:
         question, allowed = state["question"], state["allowed"]
         if asks_for_action(question):
             return {"outcome": "refused", "message": MESSAGES["refused"], "sources": []}
-        frame = _frame(question)
         mentioned = mentioned_sources(question)
+        single = sorted(mentioned) or list(allowed)
+        if settings.copilot_direct_queries and len(single) == 1 and single[0] in allowed:
+            plan = direct.parse(question, single[0])
+            if plan is not None:
+                return {"sources": single, "pending": single, "period": None, "sections": [], "plan": plan}
+        frame = _frame(question)
         requested = set(frame.sources) | mentioned
         if frame.intention == "hors_perimetre" or requested - set(allowed):
             return {"outcome": "refused", "message": MESSAGES["refused"], "sources": []}
@@ -169,7 +179,24 @@ def build_graph(deps: Dependencies) -> StateGraph:
         if any(not set(group) & set(exposure.kinds) for group in requirement.groups):
             return _next(state, _section(source, "error", "indicator_unavailable"))
         exposure = focus_exposure(exposure, requirement, question)
-        return {"exposure": exposure, "requirement": requirement, "attempts": 0, "feedback": [], "candidate": None, "llm_error": None}
+        prepared = {"exposure": exposure, "requirement": requirement}
+        checked = _direct_query(state, exposure, requirement) if state.get("plan") else None
+        if checked is not None:
+            return {**prepared, "checked": checked, "direct": True}
+        return {**prepared, "attempts": 0, "feedback": [], "candidate": None, "llm_error": None}
+
+    def _direct_query(state: CopilotState, exposure: Exposure, requirement: Requirement) -> CheckedSql | None:
+        """Requête du code, soumise aux mêmes contrôles que celle du LLM ; refusée, la question part au LLM."""
+        sql = direct.build(state["question"], state["plan"], exposure)
+        if sql is None:
+            return None
+        try:
+            checked = check_sql(sql, exposure)
+            check_meaning(state["question"], checked, exposure, requirement)
+            return checked
+        except SqlRejected as exc:
+            logger.info("Copilot run %s: direct query refused (%s)", state["run_id"], exc.reason)
+            return None
 
     def generer(state: CopilotState) -> dict[str, Any]:
         attempts = state.get("attempts", 0) + 1
@@ -225,10 +252,18 @@ def build_graph(deps: Dependencies) -> StateGraph:
         source, checked, result, exposure = state["pending"][0], state["checked"], state["query"], state["exposure"]
         context = context_block(exposure, checked.objects, checked.filters, state.get("period"), len(result.rows),
                                 result.truncation, settings)
-        base = {"sql": checked.render("postgres"), "columns": result.columns, "rows": result.rows, "context": context}
+        base = {"sql": checked.render("postgres"), "columns": result.columns, "rows": result.rows, "context": context,
+                "query_origin": "code" if state.get("direct") else "llm"}
         if not result.rows:
             return _next(state, _section(source, "empty", "empty", **base))
         truncated = result.truncation is not None
+        if state.get("direct"):
+            comment = None if truncated else direct.comment(result.columns, result.rows)
+            section = _section(source, "answered", **base, chart=chart(result.columns, result.rows, result.raw_types, truncated),
+                               comment=comment, comment_status="verified" if comment else "context_limit")
+            if comment is None:
+                section["comment_message"] = MESSAGES["comment_context_limit"]
+            return _next(state, section)
         # Colonnes et kinds lus : ils donnent l'unité des durées citées par le commentaire.
         read_names = {column.name.lower() for column in checked.tree.find_all(exp.Column)} | set(state["requirement"].kinds)
         comment, status, feedback = None, "unverifiable", []
@@ -264,6 +299,8 @@ def build_graph(deps: Dependencies) -> StateGraph:
         return "preparer" if state.get("pending") else END
 
     def after_preparer(state: CopilotState) -> str:
+        if state.get("checked") is not None:
+            return "executer"
         return "generer" if state.get("exposure") is not None else after_section(state)
 
     def after_validation(state: CopilotState) -> str:

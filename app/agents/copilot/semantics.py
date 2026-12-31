@@ -49,7 +49,7 @@ PERIOD = re.compile(r"\b(19|20)\d{2}\b|\b(janvier|fevrier|mars|avril|mai|juin|ju
                     r"|\b\d{1,2}/\d{1,2}\b|\btrimestre\b|\bsemestre\b")
 
 MEASURES = {
-    "avg": re.compile(r"\bmoyen"), "median": re.compile(r"\bmedian"), "count": re.compile(r"\bcombien\b|\bnombre\b|\beffectif|\bcompt(e|er|age)\b"),
+    "avg": re.compile(r"\bmoyen(?!s? de paiement)"), "median": re.compile(r"\bmedian"), "count": re.compile(r"\bcombien\b|\bnombre\b|\beffectif|\bcompt(e|er|age)\b"),
     "sum": re.compile(r"\bsomme\b|\bcumul|\bmontant total\b|\btotale?\b.{0,8}\b(clv|revenu|montant)|\b(clv|revenus?|montants?)\s+tota"),
     "rate": re.compile(r"\btaux\b|\bparts?\b|pourcentage|proportion"),
     "max": re.compile(r"\bmaxim|\bplus (haut|eleve|grand|fort)"), "min": re.compile(r"\bminim|\bplus (bas|faible|petit)"),
