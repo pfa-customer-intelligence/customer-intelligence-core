@@ -56,6 +56,8 @@ Le lot KKBox a 18,4 millions de journaux : calculer ses indicateurs à chaque ou
 cd app/backend && python -m app.dashboard_read --source kkbox   # compte d'écriture, après la publication des scores
 ```
 
+Même commande avec `--source bank` et `--source amex` pour les vrais lots de ces sources (T35).
+
 - `app_read.dashboard_values` garde une ligne par source, lue seulement si le lot et sa date de publication sont ceux du lot courant. Sinon, le calcul se fait comme avant.
 - Publier des scores pour une source supprime sa ligne : relancer la commande ensuite.
 - Les statuts de fraîcheur sont recalculés à chaque lecture.

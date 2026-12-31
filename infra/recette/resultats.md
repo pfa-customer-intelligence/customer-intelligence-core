@@ -331,7 +331,7 @@ La base contient 2 tickets : celui du 30/12 et celui-ci, un par proposition appr
 
 **Écart attendu entre les fichiers et le tableau de bord.** 117 096 abonnés ont des transactions mais sont absents de `members_v3`. Leurs scores sont publiés, mais le tableau de bord ne compte que les clients du registre : 432 467 non classés au lieu de 549 563, et un churn moyen de 6,40 % au lieu de 6,19 %.
 
-**Fiche client.** Les journaux et les transactions ont maintenant un [index par client, limité au lot](../../pipelines/dbt/README.md#index-par-client-kkbox), et le profil utilise l'index que l'import crée déjà. Effet sur la publication, mesuré en insérant les vraies lignes dans des tables provisoires :
+**Fiche client.** Les journaux et les transactions ont maintenant un [index par client, limité au lot](../../pipelines/dbt/README.md#index-par-client-kkbox-banque-amex), et le profil utilise l'index que l'import crée déjà. Effet sur la publication, mesuré en insérant les vraies lignes dans des tables provisoires :
 
 | Insertion | Sans index par client | Index sur toute la table (écarté) | Index limité à un autre lot (retenu) |
 | --- | ---: | ---: | ---: |

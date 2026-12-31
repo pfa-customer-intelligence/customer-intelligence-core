@@ -67,6 +67,7 @@ python pipelines/ingestion/ingest.py errors amex amex-r9
 | Même lot relancé | « Ignoré (déjà importé) », code de sortie 0, aucune ligne ajoutée, tentative `skipped_duplicate` |
 | Mêmes fichiers sous un autre identifiant de lot | Ignoré, la tentative renvoie au lot d'origine |
 | Même identifiant de lot, contenu différent | Refus, code de sortie 1 ; utiliser un nouvel identifiant |
+| Gros lot | Les statistiques des tables chargées sont calculées (`ANALYZE`) avant les contrôles : sans elles, les requêtes suivantes peuvent partir sur un plan qui ne finit pas |
 | Import interrompu (processus tué, statut resté `running`) | Aucune ligne publiée ; relancer la même commande. PostgreSQL abandonne l'ancienne requête en 5 s environ ; juste après l'arrêt, un refus « déjà en cours » demande seulement de relancer |
 | Lot en échec (statut `failed`) | Aucune ligne publiée ; corriger puis relancer la même commande |
 | Besoin de recharger un lot déjà réussi (nouveau code de traitement) | `ingest.py purge <source> <lot>` puis `import` : le lot repasse par le registre |
