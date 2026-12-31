@@ -77,16 +77,25 @@ Une ligne par client de l'entrée, **sans aucune colonne de date**. L'entrée ne
 
 Rapport `evaluation.json` : `clv_version`, `data_origin`, paramètres (horizon, taux, marge), `model_version`, `rows_test`, `rows_compared`, `exclusions`, `spearman`, `top_20_overlap` et la note « CLTV : estimation IBM, référence de cohérence, pas une vérité ; données synthétiques ».
 
-## KKBox (revenu seulement, aucune CLV)
+## KKBox
 
-`models/clv/kkbox.py` calcule un revenu mensuel depuis `transactions_clean` (T02) à une date `as_of` (défaut : dernière date de transaction) :
+`models/clv/kkbox.py`, à une date `as_of`, avec la survie `kkbox_survival_v1` ([contrat](survival-v2.md#kkbox)) :
 
-- seules les transactions `is_cancel = 0` datées au plus tard à `as_of` comptent ;
-- par membre, la dernière transaction (tri par `transaction_date` puis `membership_expire_date`) donne `monthly_revenue = actual_amount_paid × 30 / payment_plan_days`, dans l'unité de la source.
+- **Revenu** : parmi les transactions `is_cancel = 0` datées au plus tard à `as_of`, la dernière du membre (tri par `transaction_date` puis `membership_expire_date`) donne `monthly_revenue = actual_amount_paid × 30 / payment_plan_days`, dans l'unité de la source.
+- **CLV** : `revenue_clv = monthly_revenue × Σ S(T + 30 m) / S(T) × (1 + r)^(-m/12)`, m = 1..12 ; T = jours depuis l'inscription, r = 10 % par an, mois de 30 jours. `margin_clv` reste nulle : aucun coût dans la source.
+- La ligne de commande ne lit que les transactions datées **avant** `as_of`.
 
-Aucune CLV n'est calculée : aucun modèle de survie KKBox n'est entraîné (rapport d'insuffisance T12, `models/survival/README.md`). `revenue_clv` et `margin_clv` restent nulles avec le motif `no_survival_model`, ou `invalid_revenue` si `payment_plan_days` est manquant ou ≤ 0, ou le montant manquant ou négatif.
+| Motif, par priorité | Condition |
+| --- | --- |
+| `no_current_subscription` | La dernière expiration connue précède `as_of` |
+| `invalid_tenure` | Inscription inconnue, ou postérieure à `as_of` |
+| `departed_before` | Un départ a déjà été observé : la survie estime le premier départ, pas le suivant |
+| `invalid_revenue` | `payment_plan_days` manquant ou ≤ 0, ou montant manquant ou négatif |
+| `horizon_beyond_follow_up` | T + 360 jours dépasse la durée maximale de l'apprentissage |
 
-Sortie : `customer_key` (`kkbox:<msno>`), `as_of`, `last_transaction_at`, `monthly_revenue`, `revenue_clv`, `margin_clv`, `amount_unit`, `data_origin` (`observed`), `clv_version`, `unavailable_reason`. Rapport : `as_of`, membres retenus, avec revenu, `invalid_revenue`, membres écartés (seulement des transactions annulées ou postérieures à `as_of`).
+Un abonnement offert (`actual_amount_paid = 0`) est un revenu valide : la CLV vaut 0, sans motif. Les membres sans transaction retenue sont absents de la sortie.
+
+Sortie : `customer_key` (`kkbox:<msno>`), `as_of`, `last_transaction_at`, `tenure_days`, `monthly_revenue`, `horizon_months`, `discount_rate_annual`, `revenue_clv`, `margin_clv`, `amount_unit`, `clv_version`, `model_version`, `data_origin` (`observed`), `model_sha256`, `unavailable_reason`. Aucune CLV de référence n'existe pour KKBox : la CLV n'est pas validée.
 
 ## Séparation des sources
 

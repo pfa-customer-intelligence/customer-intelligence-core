@@ -1,4 +1,4 @@
-# Contrat T12 / T32 — Survie v2
+# Contrat T12 / T32 / T33 — Survie v2
 
 Le modèle de survie donne, pour chaque client, des **probabilités** de rester client à des horizons explicites. Il n'annonce jamais de date de départ certaine ni de durée « restante » ponctuelle. Code : `models/survival/`.
 
@@ -76,20 +76,34 @@ Une ligne par client de l'entrée, **sans aucune colonne de date**.
 
 Une probabilité non calculable reste nulle, jamais un zéro artificiel. Une ligne dont seules certaines variables manquent est imputée avec les valeurs de l'apprentissage.
 
-## KKBox (durées seulement, aucun apprentissage)
+## KKBox
 
-`models/survival/kkbox.py` construit les durées depuis `transactions_clean` et `members_clean` (T02) et écrit un rapport chiffré. Il n'entraîne rien.
+Modèle `kkbox_survival_v1` (T33), données observées. Code : `models/survival/{kkbox,kkbox_train,kkbox_predict}.py`. Résultats : [rapport](../../models/survival/reports/kkbox_survival_v1.md).
 
 | Élément | Définition |
 | --- | --- |
-| Population | Membres ayant au moins une transaction non annulée |
+| Population | Échantillon fixe de 200 000 membres (graine 42) parmi ceux qui ont au moins une transaction non annulée |
 | Origine | `registration_init_time` ; sans date d'inscription, le membre est écarté et compté |
+| Entrée | Jours entre l'inscription et la première transaction non annulée observée, 0 au minimum. Un membre n'est compté à risque qu'à partir de là |
 | Événement | Premier départ selon la règle de `models/churn/labels.py` : aucun renouvellement non annulé dans les 30 jours après l'expiration (voir le [contrat churn](kkbox-churn-v1.md)) ; date = expiration non renouvelée |
 | Censure | Départ observable seulement pour une expiration au plus tard à `fin de couverture - 30 jours` ; sinon censure à cette date |
-| Durée | Jours entre l'inscription et le départ ou la censure ; durées négatives écartées et comptées |
+| Durée | Jours entre l'inscription et le départ ou la censure ; durées négatives et membres sans suivi (durée ≤ entrée) écartés et comptés |
 
-Sortie : `customer_key` (`kkbox:<msno>`), `registration_at`, `end_at`, `duration_days`, `event`. Rapport : membres, membres sans date d'inscription, durées négatives, événements observables, part censurée, mois couverts, mois d'expiration à départ observable.
+**Variables `kkbox_survival_features_v1`**, connues à l'entrée : première transaction observée (`payment_plan_days`, `plan_list_price`, `actual_amount_paid`, `payment_method_id`, `is_auto_renew`) et fiche membre (`age`, `city`, `gender`, `registered_via`). La fiche n'est pas datée : on suppose qu'elle valait déjà à l'entrée. Exclus : dates d'inscription et de première transaction, ancienneté à l'entrée, expiration, annulation, tout ce qui suit l'entrée, cible publiée.
+
+**Modèles et évaluation** : partitions 60/20/20 par membre, graine 42 ; Kaplan-Meier avec entrée retardée (référence) et Cox à pénalité ridge, ex aequo selon Breslow, avec l'ensemble à risque {entrée < t ≤ durée}. `penalizer` choisi sur la validation (Brier moyen aux trois horizons). C-index limité aux paires à risque au même moment ; à 90, 180 et 365 jours après l'entrée, chez les membres suivis jusque-là : probabilité moyenne prédite contre taux observé, Brier, calibration par tranche de risque.
+
+**Contrôle bloquant** : somme des risques cumulés à moins de 1 % des départs observés sur l'apprentissage, et départs prédits à chaque horizon à moins de 25 %.
+
+**Prédiction** à une date `as_of` : S(T + h) / S(T), T = jours depuis l'inscription, h ∈ {90, 180, 365} jours (`horizon_unit = days`).
+
+| Colonne | Sens |
+| --- | --- |
+| `customer_key`, `as_of`, `tenure_days` | `kkbox:<msno>`, date de référence, T |
+| `survival_90d`, `survival_180d`, `survival_365d` | Probabilité de rester abonné à T + h ; publiées dans `model_metrics` sous `survival_3m`, `survival_6m`, `survival_12m`, horizon `90/180/365 jours` |
+| `model_version`, `data_origin`, `model_sha256` | Run MLflow, `observed`, empreinte vérifiée |
+| `unavailable_reason` | `no_current_subscription`, `invalid_tenure`, `departed_before`, ou `horizon_beyond_follow_up` (seuls les horizons concernés sont nuls) |
 
 ## Séparation `observed` / `synthetic`
 
-`data_origin` est écrit dans `model_metadata.json`, dans MLflow et sur chaque ligne de prédiction. Telco est toujours `synthetic`. Aucune métrique obtenue sur des données `synthetic` ne vaut résultat sur données observées. Un modèle `observed` exigera un historique réel adapté, ce que l'export KKBox actuel ne fournit pas (voir `models/survival/README.md`).
+`data_origin` est écrit dans `model_metadata.json`, dans MLflow et sur chaque ligne de prédiction. Telco est toujours `synthetic`. Aucune métrique obtenue sur des données `synthetic` ne vaut résultat sur données observées. KKBox est `observed`.

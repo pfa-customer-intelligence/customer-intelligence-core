@@ -105,8 +105,8 @@ Empreinte des règles (`rules_fingerprint`) :
 - Seuils, poids et lifts sont des valeurs de démonstration à valider par le groupe.
 - Les seuils `clv_min`, les bornes `value_bounds` / `cost_bounds` et les coûts
   kkbox sont des **valeurs de démonstration** à valider par le groupe.
-- kkbox ne produit aucune offre tant que T13 rend `revenue_clv` nul
-  (`no_survival_model`) : motif `clv_unavailable:no_survival_model`.
+- kkbox a une CLV depuis T33, mais ses scores portent sur 2017 et l'état du client reste
+  inconnu : aucune offre (`stale_score`, `customer_inactive`).
 - T13 Telco ne fournit pas `as_of`, alors que T15 l'exige pour le croisement
   (`prediction_at = as_of`).
 - Aucun effet de rétention n'est mesuré ni promis : il faut une campagne réelle

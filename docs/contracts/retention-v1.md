@@ -55,8 +55,8 @@ motif `recent_action`). Ce mode n'est jamais accessible par l'API.
 - **Telco** (T32) : churn, CLV et croisement risque / valeur sont publiés ; des clients sont éligibles. Le croisement suit `risk_value_v2` (seuil = médiane des CLV du lot).
   Le lot est fictif, donc chaque proposition porte `is_simulated = true`. Sans score de churn publié,
   le moteur n'est pas sollicité : run `no_eligible`, motif `no_churn_score` pour chaque client.
-- **kkbox** : `revenue_clv` est nul avec `unavailable_reason = no_survival_model`. Run `no_eligible`
-  avec les motifs T16 `clv_unavailable:no_survival_model` et `customer_inactive` (et `stale_score` si le score a plus de 30 jours).
+- **kkbox** (T33) : churn, survie, CLV et croisement risque / valeur sont publiés à la date du 01/04/2017. Run `no_eligible` :
+  score de plus de 30 jours (`stale_score`) et état du client inconnu (`customer_inactive`).
 
 Résultat d'un run sans score (`GET /api/v1/runs/{id}`, champ `result.summary`) :
 

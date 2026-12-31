@@ -1,6 +1,6 @@
 # T12 — Modèle de survie
 
-Kaplan-Meier (référence) et Cox (lifelines, modèle retenu) sur Telco, données fictives (`data_origin = synthetic`). Le modèle donne des probabilités de rester client à 3, 6 et 12 mois, sachant l'ancienneté actuelle ; il n'annonce jamais de date de départ. Pour KKBox, le code construit les durées et un rapport d'insuffisance, sans entraînement.
+Kaplan-Meier (référence) et Cox (lifelines, modèle retenu) sur Telco, données fictives (`data_origin = synthetic`). Le modèle donne des probabilités de rester client à 3, 6 et 12 mois, sachant l'ancienneté actuelle ; il n'annonce jamais de date de départ. Sur KKBox, données observées, un second modèle donne les probabilités à 90, 180 et 365 jours.
 
 [Contrat survie v2](../../docs/contracts/survival-v2.md) · [Contrat churn KKBox v1](../../docs/contracts/kkbox-churn-v1.md)
 
@@ -14,6 +14,8 @@ Kaplan-Meier (référence) et Cox (lifelines, modèle retenu) sur Telco, donnée
 - **Métriques** (validation et test, deux modèles) : C-index sur les paires à risque au même moment ; probabilité de départ sur la fenêtre observée (moyenne contre taux observé, Brier, calibration par dixième de risque). Calculs vérifiés sur des exemples faits à la main.
 - **Contrôle bloquant** : le total des départs prédits sur l'apprentissage doit être proche du total observé.
 - **Prédiction** : P(encore client à T + h | client à T) = S(T + h) / S(T), h = 3, 6, 12 mois. Une probabilité non calculable reste nulle avec un motif (`invalid_tenure`, `no_features`, `already_churned`, `horizon_beyond_follow_up`).
+
+- **KKBox** (`kkbox_survival_v1`) : durée en jours depuis l'inscription, entrée retardée à la première transaction observée, variables connues à l'entrée, échantillon fixe de 200 000 membres. Cox est ajusté par `fit_cox` (Newton) : avec une entrée retardée, le temps de lifelines croît avec le carré de l'effectif. Un test vérifie que les deux donnent les mêmes coefficients.
 
 ## Reproduire
 
@@ -31,8 +33,9 @@ python -c "from models.survival.test_survival import synthetic_telco; synthetic_
 python -m models.survival.train --test-data --telco ../data/survival/telco_genere_tests.parquet --code-revision "$(git rev-parse HEAD)" --output-dir ../data/survival/experience-01
 python -m models.survival.predict --telco ../data/survival/telco_genere_tests.parquet --model-dir ../data/survival/experience-01 --output ../data/survival/predictions.parquet
 
-# KKBox : durées et rapport d'insuffisance, sans entraînement.
-python -m models.survival.kkbox --transactions ../data/churn/transactions_clean.parquet --members ../data/churn/members_clean.parquet --coverage-through 2017-03-31 --output ../data/survival/kkbox-durations.parquet --report ../data/survival/kkbox-report.json
+# KKBox : historique complet écrit par data_prep/kkbox/prepare_full.py.
+python -m models.survival.kkbox_train --transactions ../data/kkbox/transactions_clean.parquet --members ../data/kkbox/members_clean.parquet --coverage-through 2017-03-31 --code-revision "$(git rev-parse HEAD)" --output-dir ../data/kkbox/survie-01
+python -m models.survival.kkbox_predict --transactions ../data/kkbox/transactions_clean.parquet --members ../data/kkbox/members_clean.parquet --model-dir ../data/kkbox/survie-01 --as-of 2017-04-01 --output ../data/kkbox/survie.parquet
 ```
 
 **Vrai export T01** : même commande **sans** `--test-data`. L'entraînement refuse alors tout fichier qui n'a pas 7 043 clients, 45 colonnes et 1 869 départs, ou dont un identifiant contient `SYNTH`. Résultats : [telco_survival_v2.md](reports/telco_survival_v2.md).
@@ -41,18 +44,13 @@ python -m models.survival.kkbox --transactions ../data/churn/transactions_clean.
 
 `test_churn` (T11) exige en plus `models/churn/requirements.txt` et `pipelines/feast/requirements.txt`.
 
-## Insuffisance des données soumise au groupe
+## Limites
 
-**KKBox** : l'export T02 ne permet pas d'entraîner un modèle de survie crédible.
-
-- 74,8 % des transactions (1 069 822 sur 1 431 009) datent de mars 2017 ; avant 2017, moins de 24 000 transactions par mois (`data_prep/kkbox/reports/activite_mensuelle.csv`), pour 970 960 membres dans `train`.
-- La fenêtre de 30 jours n'est couverte que jusqu'au 31/03/2017 : les départs ne sont connus que pour les expirations au plus tard le 01/03/2017.
-- 109 993 membres de `train` n'ont pas de fiche `members`, donc pas de `registration_init_time` : leur durée n'a pas d'origine.
-- `kkbox.py` chiffre ces limites sur l'export réel (membres, sans date d'inscription, événements observables, part censurée, mois couverts). Un entraînement attend l'import des fichiers KKBox d'origine (`transactions.csv`, `user_logs.csv`, `train.csv`), voir `models/churn/README.md`.
+**KKBox** : résultats et limites dans [kkbox_survival_v1.md](reports/kkbox_survival_v1.md). L'export T02 seul (fichiers `_v2`) ne suffit pas : 74,8 % de ses transactions datent de mars 2017. L'entraînement lit donc l'historique complet (`transactions.csv` + `transactions_v2.csv`).
 
 **Telco** : données fictives d'un seul trimestre.
 
 - Pas de partition chronologique, donc aucune validation temporelle.
 - Seuls les clients présents pendant le trimestre figurent dans l'extrait : les départs antérieurs manquent. L'entrée retardée en tient compte, mais les horizons de 6 et 12 mois prolongent un risque mesuré sur un seul trimestre.
 - Ancienneté plafonnée à 72 mois : au-delà, les horizons restent nuls.
-- Aucune métrique de ce dossier ne vaut résultat sur données observées.
+- Aucune métrique Telco ne vaut résultat sur données observées.

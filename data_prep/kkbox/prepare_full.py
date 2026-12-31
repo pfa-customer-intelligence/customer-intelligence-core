@@ -48,6 +48,10 @@ SOURCES = {
     "transactions": ["transactions", "transactions_v2"],
     "user_logs": ["user_logs", "user_logs_v2"],
 }
+#: Remise Silver de T02 : un fichier ``_v2`` ou ``_v3`` par table, sans l'historique.
+SILVER_SOURCES = {"members": "members_v3", "train": "train_v2", "transactions": "transactions_v2",
+                  "user_logs": "user_logs_v2"}
+SILVER_MANIFEST = Path(__file__).resolve().parent / "reports" / "synthese_exports.csv"
 
 
 def table_of(name: str) -> str:
@@ -62,7 +66,7 @@ def _number(column: str) -> str:
     return f"TRY_CAST(trim({column}) AS DOUBLE)"
 
 
-def parsed_sql(table: str) -> str:
+def parsed_sql(table: str, every_column: bool = False) -> str:
     """Colonnes typées, ``rejet`` (premier motif T02, sinon NULL) et ``h`` (empreinte de la ligne)."""
     msno = "NULLIF(trim(msno), '')"
     if table == "members":
@@ -95,7 +99,7 @@ def parsed_sql(table: str) -> str:
                   f"WHEN {' OR '.join(f'{n} IS NULL' for n in numbers)} THEN 'mesure manquante' "
                   f"WHEN {' OR '.join(f'{n} < 0' for n in numbers)} THEN 'valeur négative' "
                   f"WHEN total_secs > {MAX_SECS_PER_DAY} THEN 'total_secs impossible' END")
-    kept = "msno, date, total_secs" if table == "user_logs" else "*"
+    kept = "msno, date, total_secs" if table == "user_logs" and not every_column else "*"
     hashed = ", ".join(COLUMNS[table])
     return f"SELECT {kept}, {reject} AS rejet, hash({hashed}) AS h FROM (SELECT {fields} FROM source)"
 
@@ -156,7 +160,7 @@ def _decompress(archive: Path, target, state: dict) -> None:
         state["error"] = error
 
 
-def ingest(archive: Path, table: str, target: Path, connection) -> dict:
+def ingest(archive: Path, table: str, target: Path, connection, every_column: bool = False) -> dict:
     """Flux archive → DuckDB → Parquet typé avec motif de rejet. Renvoie empreinte, taille et lignes."""
     state: dict = {}
     with tempfile.TemporaryDirectory() as directory:
@@ -167,7 +171,7 @@ def ingest(archive: Path, table: str, target: Path, connection) -> dict:
         names = "{" + ", ".join(f"'{name}': 'VARCHAR'" for name in COLUMNS[table]) + "}"
         source = (f"SELECT * FROM read_csv('{fifo}', header=true, delim=',', quote='\"', escape='\"', "
                   f"auto_detect=false, parallel=false, columns={names})")
-        connection.execute(f"COPY (WITH source AS ({source}) {parsed_sql(table)}) TO '{target}' "
+        connection.execute(f"COPY (WITH source AS ({source}) {parsed_sql(table, every_column)}) TO '{target}' "
                            "(FORMAT parquet, COMPRESSION zstd)")
         thread.join()
     if "error" in state:
@@ -238,6 +242,44 @@ def finalize(table: str, stages: list[Path], output: Path, connection) -> dict:
     return report
 
 
+def export_silver(raw: Path, output: Path, manifest: Path = MANIFEST, silver_manifest: Path = SILVER_MANIFEST,
+                  memory_limit: str = MEMORY_LIMIT) -> dict:
+    """Écrit la remise Silver de T02 (``<table>_clean.parquet``) à déposer dans MinIO.
+
+    Les empreintes des CSV et les nombres de lignes exportées doivent être ceux des rapports de T02.
+    """
+    output.mkdir(parents=True)
+    with Path(silver_manifest).open(encoding="utf-8", newline="") as handle:
+        expected = {row["table"]: int(row["lignes_exportees"]) for row in csv.DictReader(handle)}
+    connection, report = connect(output, memory_limit), {}
+    for table, name in SILVER_SOURCES.items():
+        archive = next((path for path in (raw / f"{name}.csv.7z", raw / f"{name}.csv") if path.exists()), None)
+        if archive is None:
+            raise ValueError(f"Source absente : {name}.csv.7z")
+        stage, target = output / f"_etape_{name}.parquet", output / f"{table}_clean.parquet"
+        state = ingest(archive, table, stage, connection, every_column=True)
+        check_manifest(name, state, manifest)
+        # Types entiers de T02 ; les montants, les durées d'écoute et l'âge restent décimaux.
+        decimals = {"plan_list_price", "actual_amount_paid", "total_secs", "bd"}
+        whole = [c for c in COLUMNS[table] if c not in decimals | {"msno", "gender"} and "date" not in c and "time" not in c]
+        casts = ", ".join(f"{column}::BIGINT AS {column}" for column in whole)
+        days = [c for c in COLUMNS[table] if "date" in c or "time" in c]
+        dates = "".join(f", {column}::TIMESTAMP AS {column}" for column in days)
+        connection.execute(
+            f"COPY (SELECT 'kkbox' AS source_system, false AS is_simulated, * EXCLUDE (rejet, h) REPLACE ({casts}{dates}) "
+            f"FROM '{stage}' WHERE rejet IS NULL "
+            f"QUALIFY row_number() OVER (PARTITION BY {'msno' if table in ('members', 'train') else 'msno, h'}) = 1) "
+            f"TO '{target}' (FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE 100000)")
+        stage.unlink()
+        rows = connection.execute(f"SELECT count(*) FROM '{target}'").fetchone()[0]
+        if rows != expected[table]:
+            raise ValueError(f"{table} : {rows} lignes exportées, {expected[table]} dans la synthèse de T02.")
+        report[table] = {"source": f"{name}.csv", "sha256_source": state["sha256"], "lignes": rows}
+    connection.close()
+    shutil.copyfile(silver_manifest, output / "synthese_exports.csv")
+    return report
+
+
 def monthly_coverage(output: Path, connection) -> list[dict]:
     """Par mois : transactions, lignes, membres et jours couverts par les journaux."""
     rows = connection.execute(f"""
@@ -295,13 +337,18 @@ def main() -> None:
     parser.add_argument("--raw", type=Path, required=True, help="Dossier des archives Kaggle (.csv.7z).")
     parser.add_argument("--output", type=Path, required=True, help="Dossier de sortie, hors du dépôt.")
     parser.add_argument("--table", action="append", choices=SOURCES, dest="tables", help="Défaut : toutes.")
+    parser.add_argument("--silver", action="store_true",
+                        help="Écrire la remise Silver de T02 (fichiers _v2 et _v3 seulement) dans un nouveau dossier.")
     args = parser.parse_args()
+    if args.silver and args.tables:
+        parser.error("--silver écrit toujours les quatre tables.")
     output = args.output.resolve()
     if output.is_relative_to(Path(__file__).resolve().parents[2]):
         parser.error("Les tables contiennent des identifiants : sortie hors du dépôt.")
     try:
-        report = run(args.raw.resolve(), output, args.tables or list(SOURCES))
-    except ValueError as error:
+        report = (export_silver(args.raw.resolve(), output) if args.silver
+                  else run(args.raw.resolve(), output, args.tables or list(SOURCES)))
+    except (ValueError, FileExistsError) as error:
         parser.error(str(error))
     print(json.dumps(report, indent=2, ensure_ascii=False))
 

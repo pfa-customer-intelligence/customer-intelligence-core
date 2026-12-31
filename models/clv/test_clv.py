@@ -6,7 +6,7 @@
 4. sens de variation avec l'horizon et le taux d'actualisation ;
 5. paramètres invalides et CLTV refusée en entrée ;
 6. comparaison à la CLTV sur la seule partition test ;
-7. revenu KKBox sans CLV ;
+7. revenu et CLV KKBox, motifs ;
 8. chaîne train → CLV de bout en bout, sorties hors du dépôt.
 """
 
@@ -27,7 +27,11 @@ from models.survival.predict import SURVIVAL_COLUMNS, conditional_survival, pred
 from models.survival.test_survival import FAKE_REVISION, synthetic_telco
 from models.survival.train import cox_survival, train
 
-from .kkbox import monthly_revenue
+from models.survival.kkbox_train import KkboxSurvivalModel, fit_preprocessor
+from models.survival.train import StepFunction
+
+from .kkbox import DAYS_PER_MONTH, monthly_revenue
+from .kkbox import estimate_clv as estimate_kkbox_clv
 from .telco import OUTPUT_COLUMNS, estimate_clv, evaluate_against_cltv, run_clv
 
 METADATA = {"model_version": "run-1", "data_origin": "synthetic", "model_sha256": "f" * 64}
@@ -183,10 +187,6 @@ class KKBoxRevenueTest(unittest.TestCase):
         self.assertEqual(rows.loc["kkbox:A", "last_transaction_at"], pd.Timestamp("2017-02-01"))
         self.assertEqual(rows.loc["kkbox:E", "monthly_revenue"], 60.0)
         self.assertTrue(rows.loc[["kkbox:B", "kkbox:F"], "monthly_revenue"].isna().all())
-        self.assertEqual(rows["unavailable_reason"].tolist(),
-                         ["no_survival_model", "invalid_revenue", "no_survival_model", "invalid_revenue"])
-        self.assertTrue(rows[["revenue_clv", "margin_clv"]].isna().all().all())
-        self.assertTrue(rows["data_origin"].eq("observed").all() and rows["amount_unit"].eq("source").all())
         self.assertTrue(rows["as_of"].eq(pd.Timestamp("2017-02-28")).all())
         self.assertEqual(report, {"as_of": "2017-02-28", "members_retained": 4, "members_with_revenue": 2,
                                   "invalid_revenue": 2, "members_discarded": 2})
@@ -197,6 +197,54 @@ class KKBoxRevenueTest(unittest.TestCase):
     def test_missing_column_rejected(self):
         with self.assertRaises(ValueError):
             monthly_revenue(pd.DataFrame({"msno": ["A"]}))
+
+
+class KKBoxClvTest(unittest.TestCase):
+    AS_OF = pd.Timestamp("2017-04-01")
+
+    def tx(self, msno, date, expire, **changed):
+        return {"msno": msno, "transaction_date": pd.Timestamp(date), "membership_expire_date": pd.Timestamp(expire),
+                "is_cancel": 0, "payment_method_id": 41, "payment_plan_days": 30, "plan_list_price": 149.0,
+                "actual_amount_paid": 100.0, "is_auto_renew": 1, **changed}
+
+    def model(self, transactions, members, hazard_per_day=0.01, longest=5000.0):
+        from models.survival.kkbox_train import FEATURES, entry_features
+
+        days = np.arange(1.0, longest + 1)
+        preprocessor = fit_preprocessor(entry_features(transactions, members)[FEATURES])
+        columns = len(preprocessor.get_feature_names_out())
+        baseline = StepFunction(days, days * hazard_per_day, initial=0.0)
+        return KkboxSurvivalModel(preprocessor, pd.Series(np.zeros(columns)), baseline, baseline, 0.1, longest)
+
+    def test_formula_by_hand_and_reasons(self):
+        transactions = pd.DataFrame([
+            self.tx("actif", "2017-03-15", "2017-04-15"),
+            self.tx("offert", "2017-03-15", "2017-04-15", actual_amount_paid=0.0),
+            self.tx("fini", "2017-02-01", "2017-03-05"),
+            self.tx("revenu", "2016-01-01", "2016-02-01"), self.tx("revenu", "2017-03-15", "2017-04-15"),
+            self.tx("sans_duree", "2017-03-15", "2017-04-15", payment_plan_days=0),
+            self.tx("sans_fiche", "2017-03-15", "2017-04-15"),
+            self.tx("ancien", "2017-03-15", "2017-04-15"),
+        ])
+        members = pd.DataFrame([
+            {"msno": name, "registration_init_time": pd.Timestamp(date), "city": 1, "bd": 30.0, "gender": "male",
+             "registered_via": 7}
+            for name, date in (("actif", "2016-12-22"), ("offert", "2016-12-22"), ("fini", "2016-12-22"),
+                               ("revenu", "2015-12-22"), ("sans_duree", "2016-12-22"), ("ancien", "2004-01-01"))])
+        metadata = {"model_version": "m", "data_origin": "synthetic", "model_sha256": "0"}
+        clv, _ = estimate_kkbox_clv(transactions, members, self.model(transactions, members), metadata, self.AS_OF)
+        rows = clv.set_index("customer_key")
+        self.assertEqual(rows["unavailable_reason"].dropna().to_dict(), {
+            "kkbox:fini": "no_current_subscription", "kkbox:revenu": "departed_before",
+            "kkbox:sans_duree": "invalid_revenue", "kkbox:sans_fiche": "invalid_tenure",
+            "kkbox:ancien": "horizon_beyond_follow_up"})
+        # Risque constant de 0,01 par jour : S(T + 30 m) / S(T) = exp(-0,3 m).
+        expected = sum(100 * np.exp(-0.01 * DAYS_PER_MONTH * m) * 1.1 ** (-m / 12) for m in range(1, 13))
+        self.assertAlmostEqual(rows.loc["kkbox:actif", "revenue_clv"], expected)
+        self.assertEqual(rows.loc["kkbox:actif", "tenure_days"], 100)
+        self.assertEqual(rows.loc["kkbox:offert", "revenue_clv"], 0.0)  # abonnement offert : revenu nul valide
+        self.assertTrue(rows.loc[rows["unavailable_reason"].notna(), "revenue_clv"].isna().all())
+        self.assertTrue(rows["margin_clv"].isna().all() and rows["data_origin"].eq("synthetic").all())
 
 
 class EndToEndTest(unittest.TestCase):

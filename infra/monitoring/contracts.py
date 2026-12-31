@@ -134,10 +134,18 @@ TELCO_CHURN_CONTRACT = SourceContract(
     numerical_features=(*TELCO_NUMERIC_FEATURES, "Tenure in Months"),
     categorical_features=TELCO_CATEGORICAL_FEATURES,
 )
+# La survie KKBox (T33) lit les variables connues a l'entree du membre, pas l'activite recente.
+KKBOX_SURVIVAL_CONTRACT = SourceContract(
+    source="kkbox",
+    feature_version="kkbox_survival_features_v1",
+    numerical_features=("age", "payment_plan_days", "plan_list_price", "actual_amount_paid"),
+    categorical_features=("payment_method_id", "is_auto_renew", "city", "gender", "registered_via"),
+)
 #: Scores dont les variables different de celles de leur source.
 SCORE_FEATURE_CONTRACTS: dict[tuple[str, str], SourceContract] = {
     ("telco", "churn_probability"): TELCO_CHURN_CONTRACT,
     ("telco", "risk_value_segment"): TELCO_CHURN_CONTRACT,
+    **{("kkbox", kind): KKBOX_SURVIVAL_CONTRACT for kind in ("survival_3m", "survival_6m", "survival_12m")},
 }
 
 #: Segments publies par T15 pour la source bancaire (contrat segmentation-v1).
@@ -175,20 +183,20 @@ SCORE_KINDS: dict[str, ScoreContract] = {
         label_aliases=("target", "observed_outcome"),
     ),
     "survival_3m": ScoreContract(
-        kind="survival_3m", sources=("telco",), unit="ratio", value_type="probability",
-        horizons={"telco": "3 mois"}, horizon_days={"telco": 90},
+        kind="survival_3m", sources=("telco", "kkbox"), unit="ratio", value_type="probability",
+        horizons={"telco": "3 mois", "kkbox": "90 jours"}, horizon_days={"telco": 90, "kkbox": 90},
         minimum=0.0, maximum=1.0, evaluation="binary",
         label_aliases=("is_churn", "Churn", "observed_outcome"),
     ),
     "survival_6m": ScoreContract(
-        kind="survival_6m", sources=("telco",), unit="ratio", value_type="probability",
-        horizons={"telco": "6 mois"}, horizon_days={"telco": 180},
+        kind="survival_6m", sources=("telco", "kkbox"), unit="ratio", value_type="probability",
+        horizons={"telco": "6 mois", "kkbox": "180 jours"}, horizon_days={"telco": 180, "kkbox": 180},
         minimum=0.0, maximum=1.0, evaluation="binary",
         label_aliases=("is_churn", "Churn", "observed_outcome"),
     ),
     "survival_12m": ScoreContract(
-        kind="survival_12m", sources=("telco",), unit="ratio", value_type="probability",
-        horizons={"telco": "12 mois"}, horizon_days={"telco": 365},
+        kind="survival_12m", sources=("telco", "kkbox"), unit="ratio", value_type="probability",
+        horizons={"telco": "12 mois", "kkbox": "365 jours"}, horizon_days={"telco": 365, "kkbox": 365},
         minimum=0.0, maximum=1.0, evaluation="binary",
         label_aliases=("is_churn", "Churn", "observed_outcome"),
     ),

@@ -60,7 +60,7 @@ scores manquants reprennent T15 :
 |---|---|
 | `probability` nulle ou `eligibility_reason` renseigné | `no_churn_score` |
 | client absent de `clv`, ou `revenue_clv` nulle sans motif | `no_clv` |
-| `unavailable_reason` renseigné (ex. `no_survival_model`) | `clv_unavailable:<unavailable_reason>` |
+| `unavailable_reason` renseigné (ex. `departed_before`) | `clv_unavailable:<unavailable_reason>` |
 
 Une valeur nulle (`probability`, `revenue_clv`) n'est **jamais remplacée par
 zéro** ni par une offre inventée : elle produit l'un de ces motifs. Un client
@@ -235,9 +235,8 @@ Le rapport est refusé s'il pointe dans le dépôt. Les runs MLflow optionnels
   paramètres métier validés ; ils doivent être confirmés par le groupe.
 - Les seuils `clv_min`, les bornes `value_bounds` / `cost_bounds` et les coûts
   kkbox sont des **valeurs de démonstration** à valider par le groupe.
-- kkbox ne produit **aucune offre** tant que T13 rend `revenue_clv` nul
-  (`unavailable_reason = no_survival_model`) : chaque offre est écartée avec
-  `clv_unavailable:no_survival_model`.
+- kkbox a une CLV depuis T33, mais les scores portent sur 2017 et l'état du client reste
+  inconnu : chaque offre est écartée (`stale_score`, `customer_inactive`).
 - Le lift de rétention est une hypothèse : aucune performance commerciale n'est
   revendiquée avant campagne réelle et évaluation contrôlée.
 - `retention_credit_25` nécessite le segment T15 `high_risk_high_value` ; les

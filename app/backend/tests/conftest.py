@@ -114,7 +114,7 @@ def gold_fixture(tmp_path_factory):
             ('telco:0001','telco','telco-r1','revenue_clv','2020-01-01',120.5,NULL,'source','12 mois','v1','synthetic',NULL,'{}'),
             ('telco:0001','telco','telco-old','survival_3m','2020-01-01',0.5,NULL,'ratio','3 mois','v1','synthetic',NULL,'{}'),
             ('kkbox:0001','kkbox','kkbox-r1','churn_probability','2017-03-01',0.8,'1','ratio','30 jours après expiration','v1','observed',NULL,'{"shap_log_odds":{"usage":0.5}}'),
-            ('kkbox:0001','kkbox','kkbox-r1','revenue_clv','2017-03-01',NULL,NULL,'source',NULL,'v1','observed','no_survival_model','{}')""")
+            ('kkbox:0001','kkbox','kkbox-r1','revenue_clv','2017-03-01',NULL,NULL,'source',NULL,'v1','observed','no_current_subscription','{}')""")
     return path
 
 

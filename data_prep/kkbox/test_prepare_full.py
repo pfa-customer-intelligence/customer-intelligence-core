@@ -91,6 +91,23 @@ class PrepareFullTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "transactions_v2.csv"):
             self.run_all()
 
+    def test_silver_export_follows_t02(self):
+        synthesis = self.root / "synthese.csv"
+        synthesis.write_text("table,lignes_source,lignes_exportees,lignes_non_retenues\nmembers,2,2,0\ntrain,2,1,1\n"
+                             "transactions,3,2,1\nuser_logs,3,1,2\n", encoding="utf-8")
+        output = self.root / "silver"
+        report = prepare.export_silver(self.raw, output, self.manifest, synthesis, memory_limit="500MB")
+        self.assertEqual({name: row["lignes"] for name, row in report.items()},
+                         {"members": 2, "train": 1, "transactions": 2, "user_logs": 1})
+        self.assertEqual(sorted(path.name for path in output.iterdir() if path.is_file()),
+                         ["members_clean.parquet", "synthese_exports.csv", "train_clean.parquet",
+                          "transactions_clean.parquet", "user_logs_clean.parquet"])
+        types = dict(self.rows(f"SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM '{output / 'user_logs_clean.parquet'}')"))
+        self.assertEqual((types["date"], types["num_25"], types["total_secs"]), ("TIMESTAMP", "BIGINT", "DOUBLE"))
+        synthesis.write_text(synthesis.read_text(encoding="utf-8").replace("train,2,1,1", "train,2,2,0"), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "train : 1 lignes"):
+            prepare.export_silver(self.raw, self.root / "silver2", self.manifest, synthesis, memory_limit="500MB")
+
     def test_7z_stream_equals_csv(self):
         import py7zr
 

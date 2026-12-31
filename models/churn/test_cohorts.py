@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .cohorts import build
+from .cohorts import build, scoring_requests
 from .labels import prepare_labels
 
 COVERAGE = pd.Timestamp("2017-03-31")
@@ -60,6 +60,21 @@ class CohortsTest(unittest.TestCase):
         july = lambda frame: frame.loc[frame["expires_at"].dt.strftime("%Y-%m").eq("2016-07"), "is_churn"].astype("float64")
         self.assertGreater(len(july(separate)), len(july(together)))
         self.assertLess(july(separate).mean(), july(together).mean())
+
+    def test_scoring_requests_keep_current_subscribers_only(self):
+        rows = [("actif", "2017-03-10", "2017-04-09", 0), ("long", "2017-03-10", "2017-12-31", 0),
+                ("fini", "2017-02-01", "2017-03-31", 0), ("annule", "2017-03-10", "2017-04-09", 1),
+                ("futur", "2017-04-01", "2017-05-01", 0), ("jour", "2017-03-02", "2017-04-01", 0)]
+        frame = pd.DataFrame(rows, columns=["msno", "transaction_date", "membership_expire_date", "is_cancel"])
+        for name in ("transaction_date", "membership_expire_date"):
+            frame[name] = pd.to_datetime(frame[name])
+        frame.to_parquet(self.root / "current.parquet", index=False)
+        report = scoring_requests(self.root / "current.parquet", pd.Timestamp("2017-04-01"), self.root / "score")
+        context = pd.read_parquet(self.root / "score" / "context.parquet")
+        self.assertEqual(context["customer_key"].tolist(), ["kkbox:actif", "kkbox:jour", "kkbox:long"])
+        self.assertEqual((report["subscribers"], report["expiring_within_30_days"]), (3, 2))
+        self.assertTrue(context["prediction_at"].eq(pd.Timestamp("2017-04-01", tz="UTC")).all())
+        self.assertEqual(context["expires_at"].iloc[0], pd.Timestamp("2017-04-09", tz="UTC"))
 
     def test_control_counts_agreement(self):
         labels, _ = prepare_labels(self.transactions, target_months=("2017-02",), coverage_through=COVERAGE)

@@ -23,7 +23,7 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS app_read.model_metrics (
 MODEL_KINDS = {
     "churn": ({"kkbox", "telco"}, (("churn_probability", "probability", "ratio", "30 jours après expiration"),)),
     "default": ({"amex"}, (("default_probability", "probability", "ratio", "120 jours"),)),
-    "survival": ({"telco"}, tuple((f"survival_{months}m", f"survival_{months}m", "ratio", f"{months} mois") for months in (3, 6, 12))),
+    "survival": ({"telco", "kkbox"}, tuple((f"survival_{months}m", f"survival_{months}m", "ratio", f"{months} mois") for months in (3, 6, 12))),
     "clv": ({"telco", "kkbox"}, (("revenue_clv", "revenue_clv", "source", None),
         ("margin_clv", "margin_clv", "source", None), ("monthly_revenue", "monthly_revenue", "source", "1 mois"))),
     "segment": ({"telco", "bank"}, (("segment", None, "catégorie", None),)),
@@ -34,6 +34,11 @@ MODEL_KINDS = {
 SOURCE_HORIZONS = {
     ("churn_probability", "telco"): "trimestre observé",
     ("segment", "bank"): "30 jours",
+    ("survival_3m", "kkbox"): "90 jours", ("survival_6m", "kkbox"): "180 jours", ("survival_12m", "kkbox"): "365 jours",
+}
+# Colonne du fichier propre à une source : la survie KKBox est calculée en jours.
+SOURCE_COLUMNS = {
+    ("survival_3m", "kkbox"): "survival_90d", ("survival_6m", "kkbox"): "survival_180d", ("survival_12m", "kkbox"): "survival_365d",
 }
 
 
@@ -74,6 +79,7 @@ def normalize(row, *, source, batch, origin, model, fallback_date=None):
              "value_threshold": number(row.get("value_threshold")),
              "segment_reason": row.get("segment_reason"), "decision_version": row.get("decision_version")}
     for kind, column, unit, horizon in MODEL_KINDS[model][1]:
+        column = SOURCE_COLUMNS.get((kind, source), column)
         if column is not None and column not in row:
             raise ValueError(f"Colonne de résultat absente : {column}.")
         value = number(row.get(column)) if column else None

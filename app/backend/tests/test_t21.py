@@ -149,7 +149,7 @@ def test_real_mode_reproduces_published_state(client, token_factory, monkeypatch
     run = client.get(f"/api/v1/runs/{kkbox['run_id']}", headers=auth).json()
     reasons = run["result"]["summary"]["ineligible"]["reasons"]
     assert run["status"] == "no_eligible"
-    assert {"clv_unavailable:no_survival_model", "customer_inactive"} <= set(reasons)
+    assert {"clv_unavailable:no_current_subscription", "customer_inactive"} <= set(reasons)
     assert "missing_last_action_date" not in reasons
     assert run["result"]["summary"]["evaluated"] == 1
     assert llm.calls == []

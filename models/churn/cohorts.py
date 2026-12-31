@@ -71,20 +71,50 @@ def build(transactions: Path, months, coverage: pd.Timestamp, output: Path, cont
     return report
 
 
+def scoring_requests(transactions: Path, as_of: pd.Timestamp, output: Path) -> dict:
+    """Abonnés à ``as_of`` : ``requests.parquet`` et ``context.parquet`` (dernière expiration connue).
+
+    Un abonné a une transaction non annulée datée avant ``as_of`` dont l'expiration tombe ce jour ou après.
+    ``score.py`` ne donne une probabilité que si cette expiration arrive dans les 30 jours.
+    """
+    day = as_of.date().isoformat()
+    output.mkdir(parents=True)
+    connection = duckdb.connect()
+    connection.execute("SET memory_limit='3GB'; SET threads=4; SET TimeZone='UTC'")
+    connection.execute(
+        f"""CREATE TABLE current AS
+            SELECT 'kkbox:' || msno AS customer_key, TIMESTAMPTZ '{day} 00:00:00+00' AS prediction_at,
+                   max(membership_expire_date)::TIMESTAMP AT TIME ZONE 'UTC' AS expires_at
+            FROM read_parquet(?) WHERE is_cancel = 0 AND transaction_date < DATE '{day}'
+            GROUP BY msno HAVING max(membership_expire_date) >= DATE '{day}'""", [str(transactions)])
+    connection.execute(f"COPY (SELECT customer_key, prediction_at FROM current ORDER BY 1) TO '{output / 'requests.parquet'}'")
+    connection.execute(f"COPY (SELECT * FROM current ORDER BY 1) TO '{output / 'context.parquet'}'")
+    total, near = connection.execute(
+        "SELECT count(*), count(*) FILTER (expires_at <= prediction_at + INTERVAL 30 DAY) FROM current").fetchone()
+    connection.close()
+    return {"as_of": day, "subscribers": total, "expiring_within_30_days": near}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--transactions", type=Path, required=True, help="transactions_clean Parquet (historique complet).")
-    parser.add_argument("--target-month", action="append", dest="months", required=True, help="Mois d'expiration AAAA-MM.")
-    parser.add_argument("--coverage-through", type=pd.Timestamp, required=True)
+    parser.add_argument("--target-month", action="append", dest="months", help="Mois d'expiration AAAA-MM.")
+    parser.add_argument("--coverage-through", type=pd.Timestamp)
+    parser.add_argument("--scoring-at", type=pd.Timestamp, help="Écrire les demandes de score des abonnés à cette date.")
     parser.add_argument("--control", action="append", nargs=2, metavar=("MOIS", "PARQUET"), default=[],
                         help="Cible publiée d'un mois (contrôle seulement).")
     parser.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args()
+    if args.scoring_at is None and not (args.months and args.coverage_through is not None):
+        parser.error("Indiquer --scoring-at, ou --target-month avec --coverage-through.")
     output = args.output_dir.resolve()
     if output.is_relative_to(Path(__file__).resolve().parents[2]):
         parser.error("Les labels contiennent des clés clients : sortie hors du dépôt.")
     if output.exists():
         parser.error("Choisir un nouveau dossier.")
+    if args.scoring_at is not None:
+        print(json.dumps(scoring_requests(args.transactions, args.scoring_at, output), indent=2))
+        return
     print(json.dumps(build(args.transactions, args.months, args.coverage_through, output,
                            [(month, Path(path)) for month, path in args.control]), indent=2, ensure_ascii=False))
 

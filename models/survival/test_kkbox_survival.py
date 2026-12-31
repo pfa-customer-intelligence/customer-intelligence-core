@@ -7,7 +7,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import kkbox_predict, kkbox_train
+from . import kkbox_landmark, kkbox_predict, kkbox_train
+from .dataset import split
 from .kkbox_train import FEATURES, HORIZONS_DAYS, fit_cox, survival_frame
 from .train import StepFunction, breslow_cumulative_hazard, kaplan_meier
 
@@ -176,6 +177,21 @@ class EndToEndTest(unittest.TestCase):
                          & (served["survival_180d"] >= served["survival_365d"]) & served["survival_365d"].between(0, 1)).all())
         gone = whole["unavailable_reason"].eq("no_current_subscription")
         self.assertTrue(gone.any() and whole.loc[gone, kkbox_predict.SURVIVAL_COLUMNS].isna().all(axis=None))
+
+    def test_landmark_uses_the_partition_and_only_past_transactions(self):
+        model, _ = kkbox_predict.load_model(self.root / "model")
+        frame, population = survival_frame(self.transactions, self.members, COVERAGE)
+        as_of = pd.Timestamp("2016-01-01")
+        report = kkbox_landmark.landmark(self.transactions, self.members, model, as_of, frame, population)
+        test = split(frame)["test"]
+        # Présents : entrés avant la date et pas encore partis à cette date.
+        present = test[(test["entry_at"] < as_of) & (test["entry_at"] + pd.to_timedelta(
+            test["duration"] - test["entry"], unit="D") >= as_of)]
+        self.assertEqual(report["members"], len(present))
+        for row in report["horizons"].values():
+            self.assertAlmostEqual(row["predicted_departure_rate"], row["observed_departure_rate"], delta=0.12)
+        with self.assertRaisesRegex(ValueError, "Suivi trop court"):
+            kkbox_landmark.landmark(self.transactions, self.members, model, "2016-12-01", frame, population)
 
     def test_returning_member_and_future_transactions(self):
         as_of = pd.Timestamp("2017-04-01")
