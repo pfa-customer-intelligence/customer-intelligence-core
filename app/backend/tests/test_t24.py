@@ -433,6 +433,23 @@ def test_concurrent_identical_exports_create_a_single_export(client, monkeypatch
     assert events == [{"event_type": "export_created", "export_id": responses[0].json()["export_id"]}]
 
 
+def test_loser_waits_for_the_winning_export(client, monkeypatch, concurrent_settings, token_factory):
+    """Un doublon refusé juste avant que la ligne du gagnant soit visible : rejeu, jamais 503."""
+    actor = {**headers(token_factory, sub="concurrent-t24"), "Idempotency-Key": "key-late-visible"}
+    body = {"resource": "customers", "format": "csv", "filters": {"source": "telco"}}
+    created = client.post(EXPORT_URL, json=body, headers=actor)
+    read_key, calls = export_store._existing_by_key, []
+
+    def late(db, value):
+        calls.append(value)
+        return read_key(db, value) if len(calls) > 4 else None  # deux lectures avant l'insertion, deux après le conflit
+
+    monkeypatch.setattr(export_store, "_existing_by_key", late)
+    replayed = client.post(EXPORT_URL, json=body, headers=actor)
+    assert (created.status_code, replayed.status_code, len(calls)) == (201, 200, 5), replayed.text
+    assert replayed.json()["export_id"] == created.json()["export_id"] and replayed.json()["replayed"] is True
+
+
 def test_concurrent_different_exports_with_same_key_conflict(client, monkeypatch, concurrent_settings,
                                                              token_factory):
     actor = headers(token_factory, sub="concurrent-t24")
