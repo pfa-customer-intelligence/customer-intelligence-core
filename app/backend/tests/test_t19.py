@@ -6,6 +6,7 @@ import tokenize
 from tests.conftest import auth_header
 from app import dashboard_read
 import duckdb
+import pytest
 
 
 def auth(token_factory, *scopes):
@@ -127,8 +128,9 @@ def test_stored_values_match_live_values_and_follow_publications(client, token_f
     get_settings.cache_clear()
 
 
-def test_kkbox_period_is_refused_at_once_on_a_large_batch(client, token_factory, gold_fixture, monkeypatch, tmp_path):
-    """Au-delà du volume accepté, KKBox répond un motif sans calcul ; les autres sources ne changent pas."""
+@pytest.mark.parametrize("large", ["kkbox", "bank", "amex"])
+def test_period_is_refused_at_once_on_a_large_batch(client, token_factory, gold_fixture, monkeypatch, tmp_path, large):
+    """Au-delà du volume accepté, la source répond un motif sans calcul ; les autres ne changent pas."""
     from app.core.config import get_settings
 
     copy = tmp_path / gold_fixture.name
@@ -140,14 +142,14 @@ def test_kkbox_period_is_refused_at_once_on_a_large_batch(client, token_factory,
     whole = client.get("/api/v1/dashboard", headers=token).json()
     before = {item["source"]: item for item in client.get(url, headers=token).json()["sources"]}
     with duckdb.connect(str(copy)) as db:
-        db.execute("UPDATE ingestion.batches SET rows_loaded=?", [dashboard_read.PERIOD_MAX_ROWS["kkbox"] + 1])
+        db.execute("UPDATE ingestion.batches SET rows_loaded=? WHERE source=?", [dashboard_read.PERIOD_MAX_ROWS + 1, large])
     computed, compute = [], dashboard_read.compute
     monkeypatch.setattr(dashboard_read, "compute", lambda db, source, *rest: computed.append(source) or compute(db, source, *rest))
     after = {item["source"]: item for item in client.get(url, headers=token).json()["sources"]}
-    kkbox = after.pop("kkbox")
-    assert kkbox["reason"] == "period_unavailable" and kkbox["batch_id"] == "kkbox-r1"
-    assert kkbox["indicators"] == [] and kkbox["models"] == [] and kkbox["activity"] is None
-    assert "kkbox" not in computed and after == {source: item for source, item in before.items() if source != "kkbox"}
+    refused = after.pop(large)
+    assert refused["reason"] == "period_unavailable" and refused["batch_id"] == f"{large}-r1"
+    assert refused["indicators"] == [] and refused["models"] == [] and refused["activity"] is None
+    assert large not in computed and after == {source: item for source, item in before.items() if source != large}
     assert client.get("/api/v1/dashboard", headers=token).json() == whole  # sans période, rien ne change
     export = client.post("/api/v1/exports", headers={**token, "Idempotency-Key": "key-period-kkbox"},
         json={"resource": "indicators", "format": "csv", "filters": {"start": "2017-03-01", "end": "2017-03-31"}})

@@ -21,9 +21,9 @@ Le Gold est construit à partir de la zone de dépôt `staging` alimentée par l
 
 Le schéma `target.schema` de dbt ne sert que de valeur par défaut ; le macro `generate_schema_name` utilise les schémas configurés tels quels, sans préfixe.
 
-## Index par client (KKBox)
+## Index par client (KKBox, banque, AmEx)
 
-Les vues Gold n'ont pas d'index : elles utilisent ceux des tables `staging`. Sur PostgreSQL, le macro `customer_index`, appelé après `stg_kkbox_transactions` et `stg_kkbox_user_logs`, crée un index par client **limité au lot lu** (`where _batch_pk = N`), dès le contrôle du lot candidat, s'il manque.
+Les vues Gold n'ont pas d'index : elles utilisent ceux des tables `staging`. Sur PostgreSQL, le macro `customer_index`, appelé après `stg_kkbox_transactions`, `stg_kkbox_user_logs`, `stg_bank_transactions` et `stg_amex_statements`, crée un index par client **limité au lot lu** (`where _batch_pk = N`), dès le contrôle du lot candidat, s'il manque.
 
 - Un index sur toute la table a été essayé et écarté : les clés arrivent sans ordre, et l'insertion des journaux passait de 51 à 186 s.
 - Seule une requête qui donne `_batch_pk` l'utilise ; la fiche client le fait.

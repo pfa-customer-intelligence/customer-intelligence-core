@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import os
 import shutil
 
 import duckdb
@@ -6,8 +7,9 @@ import pytest
 
 from app.core.config import Settings
 from app.customer_read import HISTORY, PROFILES
-from app.gold import connect
-from app.model_metrics import normalize, publish_file
+from app.dashboard_read import model_selection
+from app.gold import Database, connect
+from app.model_metrics import SCHEMA, normalize, publish_file
 from tests.conftest import auth_header
 
 
@@ -71,6 +73,38 @@ def test_model_import_is_atomic(tmp_path, gold_fixture):
             publish_file(db, artifact, source="kkbox", batch="kkbox-r1", model="churn")
     with connect(settings) as db:
         assert db.one("SELECT count(*) AS n FROM app_read.model_metrics WHERE source='kkbox'")["n"] == 2
+
+
+@pytest.mark.skipif(not os.environ.get("TEST_APP_DATABASE_URL"), reason="TEST_APP_DATABASE_URL requis (base PostgreSQL jetable)")
+def test_small_source_is_not_estimated_at_one_row(tmp_path):
+    """À côté d'une grosse source, PostgreSQL doit prévoir le bon volume pour une petite : sinon son tableau de bord ne finit pas."""
+    import psycopg
+    from psycopg.rows import dict_row
+
+    artifact, customers = tmp_path / "scores.parquet", 1000
+    with duckdb.connect() as reader:
+        reader.execute(f"""COPY (SELECT 'telco:' || i AS customer_key, 'synthetic' AS data_origin, 'run1' AS model_version,
+            TIMESTAMP '2026-01-01' AS prediction_at, .2 AS probability, 0 AS risk_class FROM range({customers}) AS t(i))
+            TO '{artifact.as_posix()}' (FORMAT PARQUET)""")
+    with psycopg.connect(os.environ["TEST_APP_DATABASE_URL"], row_factory=dict_row) as connection:
+        db = Database(connection, True)
+        for schema in ("ingestion", "gold", "app_read"):
+            db.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+            db.execute(f"CREATE SCHEMA {schema}")
+        db.execute("CREATE TABLE ingestion.batches (source text, batch_id text, origin text, status text)")
+        db.execute("INSERT INTO ingestion.batches VALUES ('telco', 'telco-r1', 'synthetic', 'succeeded')")
+        db.execute("CREATE TABLE gold.gold_telco_customers AS SELECT 'telco:' || i AS customer_key, 'telco' AS _source, 'telco-r1' AS batch_id "
+                   f"FROM generate_series(0, {customers - 1}) AS i")
+        db.execute(SCHEMA)
+        db.execute("""INSERT INTO app_read.model_metrics SELECT 'kkbox:' || i, 'kkbox', 'kkbox-r1', 'churn_probability', now(), .1, '0',
+            'ratio', '30 jours', 'run1', 'observed', NULL, '{}' FROM generate_series(1, 300000) AS i""")
+        assert publish_file(db, artifact, source="telco", batch="telco-r1", model="churn") == customers
+        query, params = model_selection("telco", {"batch_id": "telco-r1", "data_origin": "synthetic"})
+        scores = query.split("AND m.customer_key IN")[0]
+        plan = db.one(f"EXPLAIN (FORMAT JSON) {scores}", params[:3])["QUERY PLAN"][0]["Plan"]
+        assert db.one(f"SELECT count(*) AS n FROM ({query}) AS s", params)["n"] == customers
+        connection.rollback()  # la base jetable sert à d'autres tests
+    assert customers / 3 < plan["Plan Rows"] < customers * 3
 
 
 def test_telco_churn_and_risk_value_are_published_with_their_own_horizon():

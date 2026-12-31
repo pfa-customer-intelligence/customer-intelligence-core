@@ -173,7 +173,19 @@ ultérieurs ne modifient que la documentation).
   `train.py` contre float64 côté `score.py`.
 - Les 13 tests synthétiques passent (`python -m unittest models.default.test_default`).
 
+### Réentraînement et publication (T35)
+
+Le 31/12/2026, l'artefact d'origine manquait : le modèle a été réentraîné avec le même jeu client, les mêmes versions et les mêmes réglages. Sur le test : ROC-AUC 0,960099 (0,960146 à l'origine), F1 0,812524 (0,813478), seuil 0,4237 (0,3869). Les scores des 458 913 clients sont publiés sous `amex-r1` ([recette](../../infra/recette/resultats.md#banque-amex-et-rejeu-kkbox-t35)).
+
+| Partition | Clients | ROC-AUC | F1 |
+| --- | ---: | ---: | ---: |
+| Entraînement | 275 347 | 0,968507 | 0,835893 |
+| Validation | 91 783 | 0,958372 | 0,811139 |
+| **Test** | 91 783 | **0,960099** | **0,812524** |
+
 ## Limites
+
+- **Scores publiés** : ils couvrent aussi les clients d'entraînement et de validation. Seule la partition test mesure la qualité.
 
 - **Pas de validation temporelle** : la performance est mesurée sur un split
   stratifié par client dans la cohorte de mars 2018, pas sur une période future.

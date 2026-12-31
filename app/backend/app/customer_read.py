@@ -120,9 +120,11 @@ def customer_detail(db, source, key, settings):
     info = published[source]
     where, params = "customer_key=? AND batch_id=? AND _source=?", [key, info["batch_id"], source]
     batch_pk = None
-    if source == "kkbox":
-        # Millions de lignes : le profil passe par l'index unique de l'import (msno), l'historique par l'index du lot.
+    if source in HISTORY:
+        # Millions de lignes : l'historique passe par l'index par client du lot (dbt).
         batch_pk = db.one("SELECT batch_pk FROM publish.v_published_batches WHERE source=?", (source,))["batch_pk"]
+    if source == "kkbox":
+        # Le profil passe par l'index unique de l'import (msno).
         where, params = f"{where} AND msno=?", [*params, key.removeprefix("kkbox:")]
     profile = db.one(f"SELECT {PROFILES[source]} FROM gold.{CUSTOMER_TABLES[source]} WHERE {where}", params)
     if profile is None:

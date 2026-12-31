@@ -14,7 +14,11 @@ import hashlib
 import io
 import json
 import os
+import signal
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -295,6 +299,7 @@ class DatabaseTests(unittest.TestCase):
         deposit_bank(self.root, "r1")
         first = self.run_bank()
         self.assertEqual((first.status, first.rows_loaded, first.rows_rejected), ("loaded", 6, 0))
+        self.assertEqual(self.scalar("SELECT reltuples FROM pg_class WHERE oid = 'staging.bank_transactions'::regclass"), 3)
         second = self.run_bank()
         self.assertEqual(second.status, "skipped_duplicate")
         self.assertEqual((self.count("staging.bank_customers"), self.count("staging.bank_transactions")), (3, 3))
@@ -484,6 +489,30 @@ class DatabaseTests(unittest.TestCase):
         self.assertEqual(outcomes.count("loaded"), 1)
         self.assertEqual(self.count("staging.bank_transactions"), 3)
         self.assertEqual(self.scalar("SELECT count(*) FROM ingestion.batches WHERE status = 'succeeded'"), 1)
+
+    def test_killed_import_can_be_resumed_at_once(self):
+        """Processus tué en plein chargement, requête encore active côté serveur : relancer suffit."""
+        deposit_bank(self.root, "r1")
+        code = ("import sys, importer; from objectstore import LocalStore\n"
+                "def bloque(loader, *_):\n"
+                "    print('chargé', flush=True); loader.execute('SELECT pg_sleep(60)')\n"
+                "importer.relation_violations = bloque\n"
+                "importer.run_import(LocalStore(sys.argv[1]), sys.argv[2], 'bank', 'r1')\n")
+        process = subprocess.Popen([sys.executable, "-c", code, self.root, self.dsn], stdout=subprocess.PIPE,
+                                   cwd=Path(importer.__file__).parent, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+        self.assertEqual(process.stdout.readline().decode().strip(), "chargé")
+        process.send_signal(signal.SIGKILL)
+        process.wait()
+        process.stdout.close()
+        self.assertEqual(self.scalar("SELECT status FROM ingestion.batches"), "running")
+        self.assertEqual(self.count("staging.bank_transactions"), 0)
+        batch_pk = self.scalar("SELECT batch_pk FROM ingestion.batches")
+        started = time.monotonic()
+        result = self.run_bank()
+        self.assertLess(time.monotonic() - started, 30)
+        self.assertEqual((result.status, result.batch_pk, result.rows_loaded), ("loaded", batch_pk, 6))
+        self.assertEqual((self.count("staging.bank_customers"), self.count("staging.bank_transactions")), (3, 3))
+        self.assertEqual(self.scalar("SELECT status FROM ingestion.batches"), "succeeded")
 
     def test_purge_removes_rows_and_allows_reimport(self):
         deposit_bank(self.root, "r1")

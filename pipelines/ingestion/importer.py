@@ -283,6 +283,18 @@ def _attempt(ledger, source, batch_id, fingerprint, outcome, batch_pk=None, deta
         "VALUES (%s, %s, %s, %s, %s, %s)", (source, batch_id, fingerprint, outcome, batch_pk, detail))
 
 
+def _connect(dsn, **options):
+    """Connexion d'import. PostgreSQL surveille le client : si le processus est tué, sa requête et son verrou
+    tombent en quelques secondes, et le lot resté ``running`` peut être relancé."""
+    conn = psycopg.connect(dsn, **options)
+    for name, value in (("client_connection_check_interval", "5s"), ("tcp_keepalives_idle", "30"),
+                        ("tcp_keepalives_interval", "10"), ("tcp_keepalives_count", "3")):
+        conn.execute("SELECT set_config(%s, %s, false)", (name, value))
+    if not conn.autocommit:
+        conn.commit()  # réglages de session, hors de la transaction du lot
+    return conn
+
+
 def run_import(store, dsn, source, batch_id, *, layer="silver", max_reject_ratio=0.0,
                check_manifest=True, reject_sample_limit=1000, work_dir=None, contracts_dir=CONTRACTS_DIR):
     """Importe le lot. Retourne un ImportResult ; lève ImportBlocked ou ImportConflict en cas de refus."""
@@ -291,7 +303,7 @@ def run_import(store, dsn, source, batch_id, *, layer="silver", max_reject_ratio
     if not 0 <= max_reject_ratio <= 1:
         raise ValueError("max_reject_ratio doit être compris entre 0 et 1.")
     contract = load_contract(source, contracts_dir)
-    with psycopg.connect(dsn, autocommit=True) as ledger:
+    with _connect(dsn, autocommit=True) as ledger:
         apply_schema(ledger)
         lock_name = f"t06:{source}:{batch_id}"
         if not ledger.execute("SELECT pg_try_advisory_lock(hashtext(%s))", (lock_name,)).fetchone()[0]:
@@ -369,7 +381,7 @@ def _import_locked(store, dsn, ledger, contract, source, batch_id, layer,
                 manifest_path = manifest_path.rename(Path(directory) / manifest.name)
                 verify_manifest(contract, manifest_path, downloaded)
 
-            loader = psycopg.connect(dsn)
+            loader = _connect(dsn)
             totals = Counter()
             per_table = {}
             for name, table in contract.tables.items():
@@ -383,6 +395,9 @@ def _import_locked(store, dsn, ledger, contract, source, batch_id, layer,
                         cursor.executemany(
                             "INSERT INTO ingestion.rejects (batch_pk, table_name, row_number, reason, column_name, value) "
                             "VALUES (%s, %s, %s, %s, %s, %s)", [(batch_pk, name, *s) for s in counts["samples"]])
+            for table in contract.tables.values():
+                # Sans statistiques, les contrôles et le tableau de bord d'un gros lot partent sur un plan sans fin.
+                loader.execute(sql.SQL("ANALYZE {}").format(_staging(table)))
             checks = relation_violations(loader, contract, batch_pk)
             for check_name, severity, violations in checks:
                 ledger.execute("INSERT INTO ingestion.batch_checks VALUES (%s, %s, %s, %s)",

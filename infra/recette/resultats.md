@@ -331,7 +331,7 @@ La base contient 2 tickets : celui du 30/12 et celui-ci, un par proposition appr
 
 **Écart attendu entre les fichiers et le tableau de bord.** 117 096 abonnés ont des transactions mais sont absents de `members_v3`. Leurs scores sont publiés, mais le tableau de bord ne compte que les clients du registre : 432 467 non classés au lieu de 549 563, et un churn moyen de 6,40 % au lieu de 6,19 %.
 
-**Fiche client.** Les journaux et les transactions ont maintenant un [index par client, limité au lot](../../pipelines/dbt/README.md#index-par-client-kkbox), et le profil utilise l'index que l'import crée déjà. Effet sur la publication, mesuré en insérant les vraies lignes dans des tables provisoires :
+**Fiche client.** Les journaux et les transactions ont maintenant un [index par client, limité au lot](../../pipelines/dbt/README.md#index-par-client-kkbox-banque-amex), et le profil utilise l'index que l'import crée déjà. Effet sur la publication, mesuré en insérant les vraies lignes dans des tables provisoires :
 
 | Insertion | Sans index par client | Index sur toute la table (écarté) | Index limité à un autre lot (retenu) |
 | --- | ---: | ---: | ---: |
@@ -427,6 +427,91 @@ Au commit `48eecab` : 881 tests réussis et 1 échec, sur 882. L'échec venait d
 
 Le dernier commit ajoute seulement cette correction de test, une règle CSS (retour à la ligne du bandeau) et la documentation : les suites complètes n'ont pas été rejouées dessus. Build du front réussi, 74 modules. Écrans modifiés contrôlés à 1440 et 1024 px : aucun débordement, aucune erreur console.
 
+## Banque, AmEx et rejeu KKBox (T35)
+
+31/12/2026, heures en UTC, même projet `t32-recette`. Lots ajoutés : `bank-r1` (TTRS) et `amex-r1`, données observées.
+
+| Étape | Banque, `bank-r1` | AmEx, `amex-r1` |
+| --- | ---: | ---: |
+| Clients | 50 000 | 458 913 |
+| Opérations / relevés | 14 287 287 | 5 531 451 |
+| Doublons | 0 | 0 |
+| DAG complet | 18 min 27 | 9 min 55 |
+| dont import | 16 min 03 | 8 min 33 |
+| Scores publiés | segments d'activité, 50 000 | probabilité de défaut, 458 913 |
+| Tableau de bord, API | 0,05 s | 0,14 s |
+| Fiche client, API, 5 clients, 2 appels chacun | 0,05 s au plus | 0,16 s au plus |
+| Liste des clients, API | 0,06 à 0,16 s | 0,17 à 0,42 s |
+
+L'import de `bank-r1` avait été interrompu : il a été repris sous le même identifiant, sans toucher au registre.
+
+**Modèle AmEx.** L'artefact d'origine n'était pas disponible. Le modèle T14 a été réentraîné à l'identique : même jeu client (`351e9f51…`), mêmes versions, mêmes réglages.
+
+| Partition test, 91 783 clients | Origine | Réentraîné | Écart |
+| --- | ---: | ---: | ---: |
+| ROC-AUC | 0,960146 | **0,960099** | 0,00005 |
+| F1 | 0,813478 | **0,812524** | 0,00095 |
+
+L'écart accepté était de 0,002. Le seuil de décision, choisi sur la validation, passe de 38,69 % à 42,37 %. Les scores publiés couvrent aussi les clients d'entraînement (275 347) et de validation (91 783) : **seule la partition test mesure la qualité du modèle.**
+
+### Sessions WSL refusées
+
+Pendant le premier calcul du tableau de bord de la banque, plus aucune commande `wsl` ne passait, et Ubuntu avait été redémarré. Le système n'était pas figé : Prometheus relevait toujours ses mesures.
+
+- **Cause.** Pour ouvrir une session, le noyau de WSL a besoin de 512 Ko de mémoire contiguë. Après un gros import ou une grosse copie, le cache disque occupe et fragmente la mémoire : l'allocation échoue (`page allocation failure: order:7`, dans `hvs_probe`) et Windows affiche `0x8007274c`.
+- **Ce n'est pas un manque de mémoire.** L'échec s'est reproduit à 18:54 avec 6,8 Go disponibles et 69 Mo utilisés par PostgreSQL. Sans redémarrage, les sessions sont revenues seules en moins d'une minute, et le calcul en cours n'a pas été touché. La première fois, elles étaient encore refusées après 5 minutes, avec un swap plein.
+- **Part du projet.** La requête durait sans fin apparente, faute de statistiques sur les lignes chargées : corrigé (A28-17).
+- **Que faire.** Attendre quelques minutes et réessayer, sans `wsl --terminate`, qui coupe le calcul. Le réglage `vm.min_free_kbytes` du noyau pourrait réduire le risque ; il n'a pas été essayé.
+
+Même calcul refait sur une copie de la base, PostgreSQL redémarré : **5 min 00**, 179 Mo au plus pour PostgreSQL, 6,7 Go au moins toujours disponibles, valeurs identiques au premier résultat.
+
+### Rejeu KKBox complet, `kkbox-r2`
+
+Mêmes lignes que `kkbox-r1`, fichiers réécrits avec une autre compression pour former un vrai nouveau lot. Le rejeu a tourné sur une **copie** des volumes PostgreSQL et MinIO, avec les index par client.
+
+| Étape | Durée |
+| --- | ---: |
+| DAG complet | **7 min 56** : import 5 min 28, transformation 1 min 25, contrôles 29 s, publication 16 s |
+| Publication des 4 fichiers de scores | 14 min 40 |
+| Même lot envoyé une seconde fois | 2 min 44 pour le DAG, import reconnu en 15 s, aucune ligne ajoutée |
+
+| Contrôle | `kkbox-r1` | `kkbox-r2` |
+| --- | ---: | ---: |
+| Membres, distincts | 6 769 473 | 6 769 473 |
+| Labels, distincts | 970 960 | 970 960 |
+| Transactions | 1 431 009, 0 en double | 1 431 009, 0 en double |
+| Journaux | 18 392 162, 0 couple client / date répété | 18 392 162, 0 couple client / date répété |
+| Scores, 8 indicateurs | 1 176 489 lignes chacun | mêmes lignes, mêmes valeurs client par client |
+| Valeurs du tableau de bord | empreinte `cefc87dd…` | empreinte `cefc87dd…` |
+
+Un premier essai de publication des scores a été refusé : le fichier de churn portait l'identifiant `kkbox-r1`. Seul cet identifiant a été changé, dans une copie du fichier.
+
+Retour au lot validé : les volumes d'origine ont été rebranchés. Leurs fichiers ont la même empreinte avant et après (2 863 pour PostgreSQL, 1 160 pour MinIO ; chemin, taille et date), et `kkbox-r1` est toujours le lot publié.
+### Contrôle final avec les quatre sources
+
+**Suites locales** : 886 tests réussis, 2 ignorés, 0 échec, en 9 minutes. Les 2 tests ignorés appellent le vrai modèle Ollama : lancés à part, ils réussissent. Le front se construit sans erreur.
+
+**Copilot**, chaque réponse comparée à une requête SQL directe :
+
+| Lot de questions | Justes | Fausses | Échecs déclarés |
+| --- | ---: | ---: | ---: |
+| 25 questions de T34 (15 Telco, 10 KKBox) | **25** | 0 | 0 |
+| 5 questions sur la banque | 2 | 0 | 3 |
+| 5 questions sur AmEx | 0 | 0 | 5 |
+| **Total** | **27** | **0** | **8** |
+
+- Telco répond en 0,3 à 0,4 s, KKBox en 1,6 à 23,6 s.
+- Les questions sur la banque et AmEx passent presque toutes par le petit modèle `qwen2.5:1.5b-instruct`. Le chemin sans LLM de T34 ne connaît que les mots de Telco, de KKBox et des segments.
+- **AmEx, cause relevée sur 3 questions** : le modèle écrit une requête fausse, par exemple `customer_key LIKE '%AmEx%'` ou `target = 1` pour compter tous les clients. Les contrôles la refusent, à raison : aucune valeur fausse n'est affichée.
+- **Banque** : « Combien de clients compte la banque ? » dépasse le délai, car le modèle joint les 14,3 millions d'opérations pour compter les clients.
+- Un premier passage avait été coupé après 2 questions, la connexion du banc ayant échoué sur une machine chargée. Les questions n'ont pas changé ; les deux résultats étaient les mêmes.
+
+**Droits.** Quatre comptes, chacun limité à une source : tableau de bord, liste, fiche, alertes, propositions et export des trois autres sources répondent `403`. Sans connexion, `401`. Le Copilot refuse une question sur une source interdite. 0 anomalie.
+
+**Propositions Telco.** Un run complet avec Ollama : 7 043 clients évalués, 558 éligibles, 20 nouvelles propositions en 5 min 06. Au total, 130 propositions pour 130 clients distincts, aucun doublon. L'analyste ne peut pas approuver (`403`) ; le manager approuve, un seul ticket simulé est créé, même si la décision est envoyée deux fois. Un run sur la banque ou AmEx est refusé (`422`, `source_not_supported`).
+
+**Navigateur.** Pour les quatre sources, tableau de bord, liste et fiche en 1440 et 1024 px : 24 captures regardées une par une, aucun débordement, aucune erreur dans la console. AmEx parle de défaut de paiement ; le mot « churn » n'y apparaît jamais.
+
 ## Essais locaux antérieurs
 
 Exécutés avant l'intégration de T27, sur la base `d009718`, sous Windows/WSL 2 avec
@@ -505,6 +590,10 @@ synthétique et son SHA-256.
 | A28-13 | Mineure | Deux exports identiques demandés au même instant : 503 à tort sous DuckDB. | **Corrigée.** Relecture pendant 2 s au plus ; 50 passages sur 50. |
 | A28-14 | Majeure | Copilot : une question sur un score KKBox ne finissait pas. | **Corrigée.** Fiches client vérifiées à la publication, index dédié ; 10 questions sur 10 justes. |
 | A28-15 | Mineure | Tableau de bord KKBox : le taux semblait porter sur tous les membres, et une période choisie ne répondait pas. | **Corrigée.** Population affichée ; période refusée tout de suite. |
+| A28-16 | Majeure | Un import tué en cours de route laissait sa requête active dans PostgreSQL : la reprise attendait derrière elle, sans message. | **Corrigée.** Le serveur vérifie toutes les 5 s que le client est là ; test avec un processus tué, et reprise réelle de `bank-r1`. |
+| A28-17 | Majeure | Après un gros import ou une publication de scores, PostgreSQL n'avait pas de statistiques sur les nouvelles lignes : le premier tableau de bord de la banque ne finissait pas. | **Corrigée.** `ANALYZE` à la fin du chargement et après la publication des scores. |
+| A28-18 | Majeure | Avec quatre sources, le tableau de bord Telco ne répondait plus : PostgreSQL prévoyait une seule ligne de scores au lieu de 63 387. | **Corrigée.** Statistique commune à la source, au lot et à l'origine ; réponse en 0,6 s, test dédié. |
+| A28-19 | Mineure | Banque et AmEx : codes bruts à l'écran (`no_recent_activity`, `payment_code_not_documented`, `count`), colonnes d'historique toujours vides, montants suivis du mot « source », lot et date coupés en 1024 px. | **Corrigée.** Libellés en français ; une colonne sans aucune valeur est masquée. |
 
 ## Limites
 
@@ -518,6 +607,12 @@ synthétique et son SHA-256.
 - Le registre T14 n'était pas disponible sur la machine : le registre restauré est une démonstration.
 - Un PostgreSQL ou un Kafka figé, joignable mais bloqué, n'a pas été testé.
 - Les scores KKBox datent de 2017 : aucune offre de rétention n'est produite pour cette source.
+- La liste des clients KKBox prend plusieurs secondes (2,6 à 6,6 s) : elle compte 6,8 millions de membres.
+- Le choix d'une période est refusé pour la banque, AmEx et KKBox : leurs lots dépassent 5 millions de lignes. Il fonctionne pour Telco.
+- Les scores AmEx publiés couvrent aussi les clients d'entraînement : seule la partition test mesure la qualité du modèle.
+- Aucune offre de rétention n'est proposée pour la banque et AmEx.
+- Copilot : 8 questions sur 10 sur la banque et AmEx finissent en échec déclaré. Aucune n'est fausse, mais il vaut mieux lire ces chiffres sur le tableau de bord.
+- Une session `wsl` peut être refusée pendant quelques minutes après un gros import ou une grosse copie ([détail](#sessions-wsl-refusées)).
 - Les données Telco sont fictives.
 - La CLV Telco n'est pas vérifiable : le jeu ne contient aucun paiement futur. La CLV KKBox n'a été comparée aux paiements qu'à une seule date.
 - Churn et survie sont deux modèles distincts : ils peuvent se contredire sur un même client.

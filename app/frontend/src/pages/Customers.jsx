@@ -73,7 +73,7 @@ export default function Customers() {
             <thead><tr><th>Identifiant</th><th>Source</th><th>Origine</th><th>Lot</th><th>Publication</th><th>Fraîcheur</th></tr></thead>
             <tbody>{result.items.map(c => <tr key={c.customer_key}>
               <td><Link className="data-link" to={`/customers/${encodeURIComponent(c.customer_key)}`} state={{ from: `?${current}` }}>{c.customer_key}</Link></td>
-              <td>{SOURCES[c.source]}</td><td>{labelOrigin(c.data_origin)}</td><td>{c.batch_id}</td><td>{formatDate(c.published_at)}</td><td><Status status={c.status} /></td>
+              <td>{SOURCES[c.source]}</td><td>{labelOrigin(c.data_origin)}</td><td className="nowrap">{c.batch_id}</td><td className="nowrap">{formatDate(c.published_at)}</td><td><Status status={c.status} /></td>
             </tr>)}</tbody>
           </table></div>}
           <div className="pagination"><button className="btn-secondary" disabled={page <= 1 || loading} onClick={() => navigatePage(page - 1)}>Précédent</button><span>Page {page} / {Math.max(1, Math.ceil(result.meta.total / result.meta.page_size))}</span><button className="btn-secondary" disabled={page * result.meta.page_size >= result.meta.total || loading} onClick={() => navigatePage(page + 1)}>Suivant</button></div>

@@ -24,6 +24,8 @@ REGISTERED = "ALTER TABLE app_read.model_metrics ADD COLUMN IF NOT EXISTS regist
 KIND_INDEX = """CREATE INDEX IF NOT EXISTS model_metrics_kind_idx
     ON app_read.model_metrics (source, batch_id, data_origin, kind, label) INCLUDE (customer_key, value, registered)"""
 
+# Source, lot et origine vont ensemble : supposés indépendants, une petite source est estimée à une ligne et sa jointure ne finit pas.
+BATCH_STATISTICS = f"CREATE STATISTICS IF NOT EXISTS app_read.model_metrics_batch (mcv) ON source, batch_id, data_origin FROM {TABLE}"
 # Source contracts expose distinct semantics; payment default never becomes churn.
 MODEL_KINDS = {
     "churn": ({"kkbox", "telco"}, (("churn_probability", "probability", "ratio", "30 jours après expiration"),)),
@@ -143,6 +145,8 @@ def publish_file(db, filename, *, source, batch, model, fallback_date=None):
     if db.postgres:
         mark_registered(db, source, batch, kinds)
         db.execute(KIND_INDEX)
+        db.execute(BATCH_STATISTICS)
+        db.execute(f"ANALYZE {TABLE}")  # une source nouvelle est inconnue des statistiques : ses jointures ne finiraient pas
     if not count:
         raise ValueError("Fichier sans résultat ; publication annulée.")
     return count

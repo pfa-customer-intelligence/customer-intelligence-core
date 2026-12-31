@@ -56,10 +56,12 @@ Le lot KKBox a 18,4 millions de journaux : calculer ses indicateurs à chaque ou
 cd app/backend && python -m app.dashboard_read --source kkbox   # compte d'écriture, après la publication des scores
 ```
 
+Même commande avec `--source bank` et `--source amex` pour les vrais lots de ces sources (T35).
+
 - `app_read.dashboard_values` garde une ligne par source, lue seulement si le lot et sa date de publication sont ceux du lot courant. Sinon, le calcul se fait comme avant.
 - Publier des scores pour une source supprime sa ligne : relancer la commande ensuite.
 - Les statuts de fraîcheur sont recalculés à chaque lecture.
-- **Période (T34)** : au-delà de 5 millions de lignes chargées (`PERIOD_MAX_ROWS`), une période choisie sur KKBox n'est pas calculée. La source répond tout de suite `reason = "period_unavailable"`, sans indicateur ni activité, et la page affiche « Période non disponible pour ce volume ». Sans période, rien ne change. Les autres sources ne sont pas concernées.
+- **Période (T34, T35)** : au-delà de 5 millions de lignes chargées (`PERIOD_MAX_ROWS`), une période choisie n'est pas calculée : KKBox, la banque et AmEx sont concernées avec leurs vrais lots, pas Telco. La source répond tout de suite `reason = "period_unavailable"`, sans indicateur ni activité, et la page affiche « Période non disponible pour ce volume ». Sans période, rien ne change.
 
 ## Population des taux (T34)
 

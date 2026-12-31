@@ -217,10 +217,12 @@ class PostgresImportTest(unittest.TestCase):
                     "ORDER BY source_row_number"
                 ).fetchall()
                 self.assertEqual(currencies, [(1, "EUR"), (2, None), (3, "EUR")])
-                # Fiche client KKBox : un index par client, limité au lot, dès le contrôle du lot candidat.
+                # Fiche client : un index par client, limité au lot, dès le contrôle du lot candidat.
                 indexes = ("SELECT tablename, indexdef FROM pg_indexes WHERE schemaname = 'staging' "
                            "AND indexname LIKE '%\\_customer\\_%' ORDER BY tablename")
-                self.assertEqual(connection.execute(indexes).fetchall(), [])
+                bank_index = connection.execute(indexes).fetchall()
+                self.assertEqual([table for table, _ in bank_index], ["bank_transactions"])
+                self.assertIn(f"(customer_key) WHERE (_batch_pk = {result.batch_pk})", bank_index[0][1])
                 kkbox_pk = connection.execute(
                     "INSERT INTO ingestion.batches (source, batch_id, origin, input_fingerprint, contract_version, "
                     " processing_version, status, finished_at) VALUES ('kkbox', 'kkbox-r1', 'observed', 'kkbox', "
@@ -228,14 +230,14 @@ class PostgresImportTest(unittest.TestCase):
                 candidate = dbt("run", "--select", "stg_kkbox_*", "--vars", f"candidate_batch_pk: {kkbox_pk}",
                                 environment=environment)
                 self.assertEqual(candidate.returncode, 0, candidate.stdout[-4000:])
-                created = connection.execute(indexes).fetchall()
+                created = [row for row in connection.execute(indexes).fetchall() if row not in bank_index]
                 self.assertEqual([table for table, _ in created], ["kkbox_transactions", "kkbox_user_logs"])
                 for _, definition in created:
                     self.assertIn(f"(customer_key) WHERE (_batch_pk = {kkbox_pk})", definition)
                 self.assertTrue(publish_batch(kkbox_pk, dsn))
                 published = dbt("run", "--select", "stg_kkbox_*", environment=environment)
                 self.assertEqual(published.returncode, 0, published.stdout[-4000:])
-                self.assertEqual(connection.execute(indexes).fetchall(), created)
+                self.assertEqual(connection.execute(indexes).fetchall(), bank_index + created)
 
 
 if __name__ == "__main__":

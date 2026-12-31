@@ -37,4 +37,6 @@ Deux exécutions complètes vers des dossiers distincts ont produit les mêmes e
 | `bank_transactions.parquet` | 142 863 989 | `c990c283c06bae5414bba5d2e38dcb95a5c1f455d666255bdad07effededd93b` |
 | `bank_customers.parquet` | 113 694 | `9a3cf64f342f98c08d680c6ebaa457a526ff96abce7087cfba85ca5c505fc959` |
 
+Export régénéré le 31/12/2026 à partir de l'archive TTRS vérifiée, en 37 s : les deux Parquet ont exactement ces empreintes. `quality.json` a pour SHA-256 `1d893d9bc597d64c88330c73718c96e241b22945958fc060851d2a2e307dfaeb`, et son bloc `validation` indique 14 287 287 opérations et 50 000 clients, tous uniques, 0 ligne invalide, 0 clé orpheline et 0 valeur différente de la source.
+
 Le lot est candidat à Silver. L'intégration dans MinIO relève de T05 après la validation du contrat commun.
