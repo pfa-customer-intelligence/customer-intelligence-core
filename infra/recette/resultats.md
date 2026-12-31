@@ -345,6 +345,88 @@ L'essai à 93 s n'est pas confirmé par les essais alternés : l'index d'un autr
 
 Résultats : [churn](../../models/churn/reports/kkbox_churn_v1.md), [survie](../../models/survival/reports/kkbox_survival_v1.md), [CLV et risque / valeur](../../models/clv/reports/kkbox_clv_v1.md). Aucune offre de rétention n'est produite pour KKBox : les scores datent de 2017 et l'état actuel des abonnés est inconnu.
 
+## Points ouverts après T32 et T33 (T34)
+
+31/12/2026, même projet `t32-recette`, lots `telco-r2` et `kkbox-r1`. Aucun modèle n'a été réentraîné ni réglé.
+
+### Interface
+
+- **Population du taux** : sur KKBox, la carte, la phrase et le bandeau précisent que les 9,5 % portent sur 860 967 abonnés, et non sur les 6 769 473 membres. Sur les autres sources, la phrase nomme aussi sa population.
+- **Période sur KKBox** : réponse en 0,03 s, « Période non disponible pour ce volume ». L'export correspondant est refusé (`422 period_unavailable`). Telco n'a pas changé.
+
+### Test instable des exports simultanés
+
+`test_concurrent_identical_exports_create_a_single_export[duckdb]` échouait de temps en temps. Quand deux demandes identiques arrivent ensemble, DuckDB refuse la seconde juste avant que la ligne de la première soit lisible : l'API répondait 503 à tort. Elle relit maintenant pendant 2 s au plus. **50 passages réussis sur 50**, et 459 tours d'un essai plus dur sans anomalie, contre 47 anomalies sur 949 avant.
+
+### CLV KKBox contre paiements réels
+
+Au 01/03/2016, sur 12 582 membres de la partition test : CLV moyenne 1 155,20 pour 1 204,32 payés (**-4,1 %**), MAE 405,36, Spearman 0,395. Elle fait mieux que le revenu mensuel × 12 (MAE 429,48, Spearman 0,299) et qu'une constante (MAE 445,49). Utilisable pour une moyenne, pas pour un abonné. [Détail et déciles](../../models/clv/reports/kkbox_clv_v1.md#vérification-au-01032016).
+
+### Copilot : questions simples sans LLM
+
+Le code écrit la requête des questions simples ([contrat](../../docs/contracts/copilot-v1.md)). Questions choisies avant d'écrire le code, réponses attendues calculées en SQL.
+
+| Banc | Questions | Justes | Échecs déclarés | Fausses | Durée d'une réponse |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Questions en échec dans T32 | 7 | **7** | 0 | **0** | 0,4 s |
+| Questions déjà justes dans T32 | 8 | **8** | 0 | **0** | 0,4 s |
+| Questions neuves sur KKBox, version finale | 10 | **10** | 0 | **0** | 0,7 à 5,4 s, 19,1 s pour la première |
+
+Ces 25 questions ont servi à corriger le code : elles ne mesurent pas la réussite sur d'autres questions.
+
+- **KKBox, premier passage** : 8 justes et 2 échecs déclarés, en 5 à 38 s. Dans les deux échecs, « canal d'inscription » était pris pour la date d'inscription. Corrigé.
+- **Une référence corrigée** : la question 10 (churn observé) avait d'abord été comptée fausse. Ma requête de référence prenait les 970 960 labels (8,99 %), alors que le Copilot et le tableau de bord ne prennent que les 860 967 abonnés du registre (9,46 %). La référence a été alignée sur le registre.
+- **KKBox ne répondait pas** au départ : la vue relisait 6,8 millions de fiches pour chaque score. Les scores sans fiche client (117 096 abonnés) sont maintenant repérés une fois, à la publication. Sur la base existante, ce repérage a pris 4 min 26. L'index associé occupe 1,25 Go.
+
+### Répétition technique
+
+Services arrêtés, puis profil complet avec Telco, KKBox et Ollama. Machine de 7,6 Go, sans GPU.
+
+| Étape | Durée | Résultat |
+| --- | ---: | --- |
+| Arrêt des services | 11,8 s | 0 conteneur actif |
+| Démarrage du profil complet | 56,2 s | 16 conteneurs sains |
+| Connexion de 4 comptes | 1,5 à 4,2 s | réussie |
+| Tableau de bord Telco / KKBox | 16,3 s / **85,1 s** | affichés, voir ci-dessous |
+| Liste des clients Telco / KKBox | 3,6 s / 11,5 s | affichées |
+| Fiche client Telco / KKBox | 0,4 s / 0,4 s | affichées |
+| Copilot, 3 questions Telco | 0,4 à 0,9 s | justes |
+| Copilot, 2 questions KKBox | 43,7 s / 46,0 s | 1 juste, **1 délai dépassé**, corrigé ensuite |
+| Retention Agent sur Telco | 6 min 45 | 20 propositions en attente |
+| Validation manager, `telco:9643-AVVWI` | 0,1 s | approuvée |
+| Ticket CRM simulé | < 0,1 s | ouvert, Bonus fidélité 5 |
+| Export CSV Telco | 0,2 s | 7 043 lignes, empreinte conforme |
+| Grafana | 11,4 s | 2 tableaux de bord, tous les services actifs |
+
+Mémoire maximale relevée : 4,8 Go. Aucune erreur dans la console du navigateur.
+
+**Reprises.** La répétition ne s'est pas faite d'un trait. Le script de test s'est arrêté après le démarrage (argument mal lu), puis ses jetons de 5 minutes ont expiré pendant le Retention Agent. L'agent n'a pas été relancé ; la validation, le ticket et l'export ont été faits à la reprise. Grafana n'avait pas chargé en 30 s au premier essai, pendant que l'agent tournait.
+
+**Tableau de bord KKBox.** L'API a répondu en moins de 2,5 s. Le script gardait quatre pages 3D ouvertes, dessinées par le processeur. Avec une seule page : 8,6 s pour KKBox (API 0,04 s) et 14,9 s pour Telco (API 2,79 s), toujours sans carte graphique et avec un autre calcul en cours. La durée sur l'ordinateur de démonstration reste à mesurer.
+
+**Copilot KKBox.** Après la correction, la même question répond en 19,1 s la première fois, puis les suivantes en 1 s environ. Il est conseillé d'en poser une avant la démonstration.
+
+### Démonstration
+
+| | Telco `4273-MBHYA` | KKBox `rGo4EK1AsWao5dQYoLcDobkHZ9gB/gwzSku1oLecfaE=` |
+| --- | ---: | ---: |
+| Probabilité de churn | 54,7 % | 71,7 % |
+| Survie à 3 mois | 70,9 % | 49,5 % |
+| Survie à 12 mois | 33,1 % | 6,8 % |
+| CLV à 12 mois | 571,25 | 631,82 |
+| Segment | risque fort, valeur forte | risque fort, valeur faible |
+| Offre | Bonus fidélité 5, en attente | aucune : scores de 2017 |
+
+**Les deux modèles peuvent se contredire.** Ces clients ont été choisis parce que churn et survie vont dans le même sens. Ce n'est pas le cas général : sur les 12 875 abonnés KKBox dont le churn dépasse 50 % et la survie est connue, seuls 238 ont une survie à 3 mois sous 50 %. Les deux modèles ne mesurent pas la même chose : le churn porte sur les 30 jours après l'expiration, la survie sur toute la durée de vie de l'abonnement.
+
+Questions conseillées, déjà vérifiées : taux de churn Telco par type de contrat ; clients Telco à risque élevé et de forte valeur ; montant mensuel maximum chez Telco ; abonnés KKBox par segment risque / valeur ; probabilité de churn moyenne KKBox.
+
+### Tests
+
+Au commit `48eecab` : 881 tests réussis et 1 échec, sur 882. L'échec venait du faux module `app.gold` d'un test de monitoring, à compléter après un nouvel import ; complété, son groupe de 10 tests passe. S'y ajoutent les 2 tests qui appellent le vrai modèle Ollama : **884 réussis**. Ils couvrent PostgreSQL, Kafka et MinIO réels, dbt, le DAG, les modèles et la supervision.
+
+Le dernier commit ajoute seulement cette correction de test, une règle CSS (retour à la ligne du bandeau) et la documentation : les suites complètes n'ont pas été rejouées dessus. Build du front réussi, 74 modules. Écrans modifiés contrôlés à 1440 et 1024 px : aucun débordement, aucune erreur console.
+
 ## Essais locaux antérieurs
 
 Exécutés avant l'intégration de T27, sur la base `d009718`, sous Windows/WSL 2 avec
@@ -420,6 +502,9 @@ synthétique et son SHA-256.
 | A28-10 | Majeure | Avec les conteneurs, chaque passage du DAG supprimait les vues du Copilot, et `enable-copilot.sh` échouait tant que les quatre sources n'étaient pas publiées. | **Corrigée.** Le script ne crée que les vues des sources présentes et l'étape `publish` le rejoue. Tests PostgreSQL et DAG. |
 | A28-11 | Majeure | Copilot, modèle `qwen2.5:1.5b-instruct` : 2 réponses fausses sur 5, affichées avec un commentaire « vérifié ». Le contrôle comparait le texte au résultat SQL, pas le SQL à la question. | **Corrigée.** Le code impose l'indicateur et compare la requête à la question. 30 questions rejouées, 0 réponse fausse, 7 échecs déclarés. Le contrôle repose sur des mots : relire la requête affichée reste conseillé. |
 | A28-12 | Mineure | Le test MinIO optionnel échouait quand `minio-init` finissait avant `compose wait`. | **Corrigée.** Initialisation lancée au premier plan ; test passé deux fois de suite. |
+| A28-13 | Mineure | Deux exports identiques demandés au même instant : 503 à tort sous DuckDB. | **Corrigée.** Relecture pendant 2 s au plus ; 50 passages sur 50. |
+| A28-14 | Majeure | Copilot : une question sur un score KKBox ne finissait pas. | **Corrigée.** Fiches client vérifiées à la publication, index dédié ; 10 questions sur 10 justes. |
+| A28-15 | Mineure | Tableau de bord KKBox : le taux semblait porter sur tous les membres, et une période choisie ne répondait pas. | **Corrigée.** Population affichée ; période refusée tout de suite. |
 
 ## Limites
 
@@ -432,3 +517,10 @@ synthétique et son SHA-256.
 - La perte du broker Kafka et la remise à zéro de ses positions ne sont pas testées.
 - Le registre T14 n'était pas disponible sur la machine : le registre restauré est une démonstration.
 - Un PostgreSQL ou un Kafka figé, joignable mais bloqué, n'a pas été testé.
+- Les scores KKBox datent de 2017 : aucune offre de rétention n'est produite pour cette source.
+- Les données Telco sont fictives.
+- La CLV Telco n'est pas vérifiable : le jeu ne contient aucun paiement futur. La CLV KKBox n'a été comparée aux paiements qu'à une seule date.
+- Churn et survie sont deux modèles distincts : ils peuvent se contredire sur un même client.
+- Le Copilot et le tableau de bord écartent les 117 096 abonnés KKBox scorés mais sans fiche client.
+- Première question KKBox après un redémarrage : 19 s. Une question qui passe par le LLM reste plus lente et peut finir en échec déclaré.
+- Avec DuckDB (développement seulement), deux décisions simultanées sur une même proposition peuvent encore répondre `409` à tort ; rien n'est écrit en double.

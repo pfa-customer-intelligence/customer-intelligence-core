@@ -1462,6 +1462,7 @@ def test_contrats_sources_et_model_metrics(tmp_path, monkeypatch):
         monkeypatch.setitem(sys.modules, module_name, types.ModuleType(module_name))
     sys.modules["app.core.config"].get_settings = lambda: None
     sys.modules["app.gold"].SOURCES = ("kkbox", "amex", "telco", "bank")
+    sys.modules["app.gold"].CUSTOMER_TABLES = {}
     sys.modules["app.gold"].connect = lambda *args, **kwargs: None
     sys.modules["app.gold"].utc = lambda value: value
     spec = importlib.util.spec_from_file_location(

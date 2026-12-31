@@ -41,6 +41,25 @@ cadrer → (refus | précision) ou, pour chaque source : préparer → générer
 | `executer` | requête enveloppée, transaction en lecture seule, délai, `LIMIT N+1`, plafond d'octets (§5) |
 | `repondre` | bloc de contexte, graphique, commentaire LLM vérifié (§6) |
 
+### Questions simples : sans LLM (T34)
+
+`direct.py` prend en charge une question sur **une seule source** quand tous ses mots sont compris :
+
+- une mesure : moyenne, médiane, maximum, minimum, nombre ou taux de churn observé ;
+- un indicateur : probabilité de churn, survie, CLV, segment, risque / valeur, ou parmi les données observées
+  le churn, la charge mensuelle et l'ancienneté ;
+- au plus un seuil (« supérieur à 80 % », « au moins 24 mois ») ;
+- au plus une répartition : contrat, moyen de paiement, type d'internet, offre, canal d'inscription, segment.
+
+Le code écrit alors la requête et le commentaire, qui recopie les valeurs du tableau. Aucun appel au LLM.
+La requête passe les mêmes contrôles (§4 et §4 bis) que celle du LLM.
+
+Un mot inconnu, une négation, une période, deux mesures, deux seuils, un filtre (« clients seniors »), un
+niveau sans seuil (« CLV élevée ») ou « quel client » : la question suit le chemin habituel avec le LLM.
+« Répartition » compte des clients par segment ou par attribut ; un score continu n'est pas découpé en tranches.
+
+Chaque section indique `query_origin` : `code` ou `llm`. `COPILOT_DIRECT_QUERIES=false` désactive ce chemin.
+
 Sans checkpointer : un run interrompu n'est pas repris, la question se repose. `recursion_limit =
 AGENT_MAX_STEPS`. Cadrage : `Frame` pydantic `extra=forbid` (`intention` ∈ `analyse`,
 `hors_perimetre`, `ambigu` ; `sources` ; `periode_debut`/`periode_fin` ensemble ou absentes ;
@@ -141,6 +160,14 @@ Le contrôle est lexical et volontairement strict : il refuse parfois une requê
   `ALTER ROLE <compte> SET default_transaction_read_only = on` est à appliquer aussi (le backend ouvre
   de toute façon une transaction `READ ONLY`). Sans `COPILOT_DATABASE_URL`, lecture Gold habituelle
   (T18/T19) avec les mêmes CTE.
+- Dans cette transaction seulement, `SET LOCAL` coupe les boucles imbriquées, le parallélisme et le JIT
+  (`PLANNER`, `execution.py`) : les vues sont estimées à une ligne et le plan choisi ne finissait pas sur KKBox.
+- `app_read.model_metrics.registered` indique si le client du score a une fiche dans le registre du lot. La colonne
+  est remplie à la publication des scores (sous PostgreSQL), pour ne pas refaire cette recherche à chaque question.
+  `copilot.model_metrics` ne montre que les scores `registered`. Le lot doit donc être publié avant ses scores.
+  `copilot.published_kinds` donne au backend les noms des indicateurs et labels publiés.
+  Les questions sur un score lisent l'index `model_metrics_kind_idx`, qui contient aussi la valeur.
+- Compose fixe `COPILOT_STATEMENT_TIMEOUT_SECONDS` à 45 : une répartition d'un score KKBox par attribut lit 6,8 millions de fiches.
 - Le script crée les vues des seules sources dont le Gold existe. dbt supprime ces vues en recréant
   le Gold : l'étape `publish` du DAG rejoue le script après chaque publication, si le Copilot est activé.
 - Au plus `COPILOT_MAX_ROWS` lignes puis au plus `COPILOT_MAX_RESULT_BYTES` octets ; toute coupe

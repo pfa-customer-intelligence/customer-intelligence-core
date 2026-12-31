@@ -55,6 +55,8 @@ Champs de `GET /api/v1/dashboard` qui portent le taux :
 | `amex` | `indicators[]` où `indicator_id = amex_default_rate`, `value` |
 | `bank` | `models[]` où `kind = segment` : `value` du `label` `no_recent_activity` divisée par la somme des `value` ; les lignes sans libellé (hors population) sont exclues |
 
+- **Population du taux** : quand le taux ne porte pas sur tout le registre, la page affiche à côté le nombre de clients sur lequel il est calculé (KKBox : 860 967 sur 6 769 473).
+- **Période refusée** (`reason = period_unavailable`) : « Période non disponible pour ce volume ».
 - **Taux absent** : lot non publié, indicateur indisponible ou segment `no_recent_activity` manquant donnent une carte entière et « Taux non disponible », jamais 0.
 - **Sans WebGL** : une carte statique en CSS remplace la scène, avec une bande jaune de même largeur que la perte. Les chiffres restent en texte dans la page.
 - **Mouvement réduit** (`prefers-reduced-motion`) : état final immédiat, sans assemblage, flottement ni transition.

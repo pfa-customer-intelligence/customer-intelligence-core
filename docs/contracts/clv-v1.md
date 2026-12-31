@@ -95,7 +95,7 @@ Rapport `evaluation.json` : `clv_version`, `data_origin`, paramètres (horizon, 
 
 Un abonnement offert (`actual_amount_paid = 0`) est un revenu valide : la CLV vaut 0, sans motif. Les membres sans transaction retenue sont absents de la sortie.
 
-Sortie : `customer_key` (`kkbox:<msno>`), `as_of`, `last_transaction_at`, `tenure_days`, `monthly_revenue`, `horizon_months`, `discount_rate_annual`, `revenue_clv`, `margin_clv`, `amount_unit`, `clv_version`, `model_version`, `data_origin` (`observed`), `model_sha256`, `unavailable_reason`. Aucune CLV de référence n'existe pour KKBox : la CLV n'est pas validée.
+Sortie : `customer_key` (`kkbox:<msno>`), `as_of`, `last_transaction_at`, `tenure_days`, `monthly_revenue`, `horizon_months`, `discount_rate_annual`, `revenue_clv`, `margin_clv`, `amount_unit`, `clv_version`, `model_version`, `data_origin` (`observed`), `model_sha256`, `unavailable_reason`. Aucune CLV de référence n'existe pour KKBox. Elle a été comparée aux paiements réels à une seule date passée, le 01/03/2016 : utilisable en moyenne, pas pour un abonné ([résultats](../../models/clv/reports/kkbox_clv_v1.md)). La CLV Telco reste non vérifiable, faute de paiements futurs.
 
 ## Séparation des sources
 

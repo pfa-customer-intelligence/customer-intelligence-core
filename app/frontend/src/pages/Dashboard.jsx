@@ -31,7 +31,7 @@ function SourceReport({ source, period }) {
   const activity = source.activity
   return <section className="panel dashboard-source">
     <div className="panel-heading"><h2>{SOURCES[source.source]}</h2><Status status={source.status} /></div>
-    {!source.batch_id ? <p className="muted">Aucun lot publié pour cette source.</p> : <>
+    {!source.batch_id ? <p className="muted">Aucun lot publié pour cette source.</p> : source.reason === 'period_unavailable' ? <p className="alert info" role="status">Période non disponible pour ce volume. Choisissez « Toute la couverture » pour voir cette source.</p> : <>
       <p className="muted">{labelOrigin(source.data_origin)} · Lot {source.batch_id} · publié le {formatDate(source.published_at)}</p>
       <div className="dashboard-summary">
         <div className="metric-box"><div className="card-label">Clients du lot</div><strong className="metric-value">{formatValue(source.customer_count)}</strong><span className="card-meta">Registre Gold, instantané</span></div>

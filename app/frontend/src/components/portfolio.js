@@ -16,10 +16,10 @@ const CATEGORY_UNIT = 'catégorie'
 const MAX_ROWS = 3
 
 const WORDS = {
-  telco: { lost: 'partis', headline: ['client est parti.', 'clients sont partis.'], text: rate => `${rate} des clients télécom observés ont quitté l’opérateur.` },
-  kkbox: { lost: 'partis', headline: ['abonné est parti.', 'abonnés sont partis.'], text: rate => `${rate} des abonnés observés n’ont pas renouvelé leur abonnement.` },
-  amex: { lost: 'en défaut', headline: ['carte est en défaut.', 'cartes sont en défaut.'], text: (rate, horizon) => `${rate} des clients observés sont en défaut de paiement${horizon ? ` à ${horizon}` : ''}.` },
-  bank: { lost: 'inactifs', headline: ['client ne bouge plus.', 'clients ne bougent plus.'], text: (rate, horizon) => `${rate} des clients n’ont fait aucune opération${horizon ? ` sur une fenêtre de ${horizon}` : ' récente'}.` },
+  telco: { lost: 'partis', headline: ['client est parti.', 'clients sont partis.'], text: (rate, population) => `${rate} des ${population} clients télécom observés ont quitté l’opérateur.` },
+  kkbox: { lost: 'partis', headline: ['abonné est parti.', 'abonnés sont partis.'], text: (rate, population) => `${rate} des ${population} abonnés dont le renouvellement est connu n’ont pas renouvelé leur abonnement.` },
+  amex: { lost: 'en défaut', headline: ['carte est en défaut.', 'cartes sont en défaut.'], text: (rate, population, horizon) => `${rate} des ${population} clients observés sont en défaut de paiement${horizon ? ` à ${horizon}` : ''}.` },
+  bank: { lost: 'inactifs', headline: ['client ne bouge plus.', 'clients ne bougent plus.'], text: (rate, population, horizon) => `${rate} des ${population} clients n’ont fait aucune opération${horizon ? ` sur une fenêtre de ${horizon}` : ' récente'}.` },
 }
 
 const MISSING_REASONS = {
@@ -28,6 +28,7 @@ const MISSING_REASONS = {
   filtered_out: 'Cette source est exclue par le filtre appliqué.',
   no_batch: 'Aucun lot publié pour cette source.',
   publication_outside_period: 'La publication est hors de la période choisie.',
+  period_unavailable: 'Période non disponible pour ce volume. Affichez toute la couverture pour voir cette source.',
   no_segment: 'Aucun segment d’activité publié pour ce lot et cette période.',
 }
 
@@ -60,6 +61,7 @@ function bankRate(report) {
 /** Taux d'une source, ou `value: null` avec un motif : une donnée absente n'est jamais ramenée à 0. */
 export function sourceRate(source, report) {
   if (!report.batch_id) return { value: null, reason: 'no_batch' }
+  if (report.reason) return { value: null, reason: report.reason }
   if (source === 'bank') return bankRate(report)
   const metric = report.indicators.find(row => row.indicator_id === RATE_INDICATORS[source])
   if (!metric || metric.status === 'unavailable' || !isRate(metric.value)) return { value: null, reason: metric?.reason }
@@ -79,7 +81,7 @@ function segmentLabel(source, code) {
 function breakdown(source, report, rate) {
   if (source === 'amex') {
     if (rate.value === null) return null
-    return { title: 'Paiement des relevés', rows: [{ label: 'Sans défaut', share: 1 - rate.value }, { label: 'En défaut', share: rate.value, loss: true }] }
+    return { title: 'Paiement des relevés', rows: [{ label: 'Sans défaut', share: 1 - rate.value }, { label: 'En défaut', share: rate.value, loss: true }], population: rate.denominator }
   }
   const rows = categoryRows(report, BREAKDOWN_KINDS[source])
   const total = rows.reduce((sum, row) => sum + row.value, 0)
@@ -93,7 +95,7 @@ function breakdown(source, report, rate) {
       label: segmentLabel(source, row.label), share: row.value / total,
       loss: source === 'bank' && row.label === INACTIVE_SEGMENT,
     })),
-    hidden: Math.max(0, sorted.length - limit),
+    hidden: Math.max(0, sorted.length - limit), population: total,
   }
 }
 
@@ -103,6 +105,8 @@ export function describeSource(source, report, pendingReason) {
   const rate = report ? sourceRate(source, report) : { value: null, reason: pendingReason }
   const customers = report?.customer_count
   const known = rate.value !== null
+  // Le taux porte parfois sur une partie du registre (KKBox) : sa population est alors rappelée à côté.
+  const partial = known && rate.denominator !== customers
   const loading = rate.reason === 'loading'
   const customersText = typeof customers === 'number' ? `${formatValue(customers)} clients` : 'Effectif non disponible'
   const missing = loading ? MISSING_REASONS.loading : RATE_MISSING
@@ -113,13 +117,13 @@ export function describeSource(source, report, pendingReason) {
     title = `Portefeuille ${CARD_STYLES[source].name}`
   }
   return {
-    source, rate, customers, title, missing,
-    text: known ? words.text(percent(rate.value), rate.horizon) : MISSING_REASONS[rate.reason] || 'L’indicateur n’est pas disponible pour ce lot.',
+    source, rate, partial, customers, title, missing,
+    text: known ? words.text(percent(rate.value), formatValue(rate.denominator), rate.horizon) : MISSING_REASONS[rate.reason] || 'L’indicateur n’est pas disponible pour ce lot.',
     lostLabel: words.lost,
     breakdown: report?.batch_id ? breakdown(source, report, rate) : null,
     card: {
       source, title: CARD_STYLES[source].label, erosion: known ? rate.value : 0,
-      line1: loading ? SOURCES[source] : customersText, line2: known ? `${percent(rate.value)} ${words.lost}` : missing,
+      line1: loading ? SOURCES[source] : customersText, line2: known ? `${percent(rate.value)} ${words.lost}${partial ? ` sur ${formatValue(rate.denominator)}` : ''}` : missing,
     },
   }
 }

@@ -12,6 +12,10 @@ VALUES_TABLE = "app_read.dashboard_values"
 VALUES_SCHEMA = """CREATE TABLE IF NOT EXISTS app_read.dashboard_values (
     source varchar PRIMARY KEY, batch_id varchar NOT NULL, published_at timestamptz NOT NULL, payload varchar NOT NULL)"""
 
+# Une période KKBox relirait 18 millions de journaux : au-delà de ce volume, elle est refusée tout de suite.
+PERIOD_MAX_ROWS = {"kkbox": 5_000_000}
+PERIOD_UNAVAILABLE = "period_unavailable"
+
 EVENTS = {
     "kkbox": ("gold_kkbox_transactions", "transaction_date", "Transactions"),
     "amex": ("gold_amex_statements", "s_2", "Relevés"),
@@ -226,6 +230,14 @@ def _decode(value):
     return value
 
 
+def period_too_large(db, source, info):
+    """Vrai si le lot dépasse le volume accepté avec une période (lignes chargées, lues dans le registre T06)."""
+    if source not in PERIOD_MAX_ROWS:
+        return False
+    row = db.one("SELECT rows_loaded FROM ingestion.batches WHERE source=? AND batch_id=?", (source, info["batch_id"]))
+    return (row["rows_loaded"] or 0) > PERIOD_MAX_ROWS[source]
+
+
 def report(db, sources, settings, period):
     published = publications(db, sources)
     previous = None if period is None else (period[0] - (period[1] - period[0] + timedelta(days=1)), period[0] - timedelta(days=1))
@@ -238,6 +250,11 @@ def report(db, sources, settings, period):
                 "data_origin": None, "indicators": [], "activity": None, "models": [], "customer_count": None})
             continue
         info = published[source]
+        if period is not None and period_too_large(db, source, info):
+            values = stored(db, source, info)
+            result.append({**publication_status(info, settings), "reason": PERIOD_UNAVAILABLE, "indicators": [],
+                "activity": None, "models": [], "customer_count": values["customer_count"] if values else None})
+            continue
         values = (stored(db, source, info) if period is None else None) or compute(db, source, info, period)
         current = values["indicators"]
         before = indicator_values(db, source, info, previous) if previous else {}

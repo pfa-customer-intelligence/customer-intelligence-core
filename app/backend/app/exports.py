@@ -13,6 +13,7 @@ import hashlib
 import io
 import json
 import re
+import time
 import uuid
 from datetime import date, datetime, timezone
 from typing import Any
@@ -21,11 +22,12 @@ from app.agents.retention import store as proposal_store
 from app.appdb import CONFLICT_ERRORS, PROPOSAL_STATUSES, now, read_app
 from app.core.security import UserContext
 from app.customer_read import all_customers
-from app.dashboard_read import report
+from app.dashboard_read import PERIOD_UNAVAILABLE, report
 from app.gold import SOURCES, allowed_sources, read_gold, utc
 
 RESOURCES = ("customers", "proposals", "indicators")
 FORMATS = ("csv", "json")
+CONFLICT_WAIT_SECONDS = 2.0
 ORIGINS = ("observed", "synthetic", "replayed")
 KEY_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{8,128}$")
 
@@ -170,6 +172,9 @@ def _indicator_rows(settings, sources: list[str], filters: dict[str, Any]) -> li
         period = (date.fromisoformat(filters["start"]), date.fromisoformat(filters["end"]))
     with read_gold(settings) as db:
         dashboard = report(db, sources, settings, period)
+    if any(item.get("reason") == PERIOD_UNAVAILABLE for item in dashboard["sources"]):
+        # Sans cette source, le fichier semblerait complet.
+        raise ExportError(422, PERIOD_UNAVAILABLE, "Période non disponible pour ce volume : exporter KKBox sans dates.")
     rows: list[dict[str, Any]] = []
     for source_report in dashboard["sources"]:
         for indicator in source_report["indicators"]:
@@ -253,6 +258,18 @@ def _existing_by_key(db, key: str) -> dict[str, Any] | None:
     return db.one("SELECT * FROM ops.exports WHERE idempotency_key=?", (key,))
 
 
+def _committed_by_other(db, key: str) -> dict[str, Any] | None:
+    """Export du gagnant après un conflit de clé.
+
+    DuckDB refuse le doublon un court instant avant que la ligne validée par l'autre connexion soit
+    visible : la relecture attend donc cette ligne. PostgreSQL fait déjà attendre l'insertion perdante.
+    """
+    deadline = time.monotonic() + CONFLICT_WAIT_SECONDS
+    while (existing := _existing_by_key(db, key)) is None and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return existing
+
+
 def _conflict_or_replay(existing: dict[str, Any], *, actor: str, resource: str, fmt: str,
                         filters: dict[str, Any], sources: list[str]) -> dict[str, Any]:
     if not _same_request(existing, actor=actor, resource=resource, fmt=fmt, filters=filters,
@@ -311,7 +328,7 @@ def create_export(settings, *, user: UserContext, resource: str, fmt: str,
                            "sources": sources, "row_count": len(rows), "sha256": digest,
                        })
         except CONFLICT_ERRORS:
-            existing = _existing_by_key(db, idempotency_key)
+            existing = _committed_by_other(db, idempotency_key)
             if existing is None:
                 raise
             return _conflict_or_replay(existing, actor=user.subject, resource=resource, fmt=fmt,

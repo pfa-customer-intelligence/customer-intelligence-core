@@ -37,7 +37,7 @@ KINDS = {
 }
 
 ESTIMATED = r"probabilit|\bscores?\b|\brisques?\b|\bpredi|\bestim|\bprevu|\bprevision|\bmodele"
-DEPARTURE = r"churn|\bdeparts?\b|resili|desabonn|attrition|\bpartir\b|quitter|\bpartis?\b|\bparties?\b"
+DEPARTURE = r"churn|\bdeparts?\b|resili|desabonn|attrition|\bpartir\b|\bquitte(?:r|s|es?)?\b|\bpartis?\b|\bparties?\b"
 RISK_VALUE = re.compile(r"risques?\b.{0,30}\bvaleur|\bvaleur\b.{0,30}\brisque|risk_value")
 SURVIVAL_WORDS = re.compile(r"\bsurvi[ev]|\brest(er|ent|e)\b.{0,12}\b(client|abonne)")
 CLV_WORDS = re.compile(r"\bclv\b|\bvaleurs?\s+(a\s+)?vie\b|\bvaleurs?\s+(d[eu]s?\s+|d'un\s+)?clients?\b|lifetime")
@@ -49,7 +49,7 @@ PERIOD = re.compile(r"\b(19|20)\d{2}\b|\b(janvier|fevrier|mars|avril|mai|juin|ju
                     r"|\b\d{1,2}/\d{1,2}\b|\btrimestre\b|\bsemestre\b")
 
 MEASURES = {
-    "avg": re.compile(r"\bmoyen"), "median": re.compile(r"\bmedian"), "count": re.compile(r"\bcombien\b|\bnombre\b|\beffectif|\bcompt(e|er|age)\b"),
+    "avg": re.compile(r"\bmoyen(?!s? de paiement)"), "median": re.compile(r"\bmedian"), "count": re.compile(r"\bcombien\b|\bnombre\b|\beffectif|\bcompt(e|er|age)\b"),
     "sum": re.compile(r"\bsomme\b|\bcumul|\bmontant total\b|\btotale?\b.{0,8}\b(clv|revenu|montant)|\b(clv|revenus?|montants?)\s+tota"),
     "rate": re.compile(r"\btaux\b|\bparts?\b|pourcentage|proportion"),
     "max": re.compile(r"\bmaxim|\bplus (haut|eleve|grand|fort)"), "min": re.compile(r"\bminim|\bplus (bas|faible|petit)"),
@@ -75,7 +75,7 @@ CONCEPTS = {
     "total_charges": r"(charges?|frais)\s+(tota|cumul)", "total_refunds": r"rembours", "paperless_billing": r"sans papier|dematerial",
     "avg_monthly_gb_download": r"telecharg|\bdonnees consomm|\bgo\b", "phone_service": r"telephon", "internet_service": r"service internet",
     "churn": DEPARTURE, "is_churn": DEPARTURE, "target": r"\bdefauts?\b",
-    "registered_via": r"\bcanal|\bcanaux", "registration_init_time": r"inscri", "actual_amount_paid": r"\bmontants?\b|\bpaye",
+    "registered_via": r"\bcanal|\bcanaux", "registration_init_time": r"(?<!canal d')(?<!canaux d')inscri", "actual_amount_paid": r"\bmontants?\b|\bpaye",
     "payment_plan_days": r"\bduree|\bforfait", "is_auto_renew": r"renouvel", "is_cancel": r"annul", "total_secs": r"ecoute|secondes",
     "amount_raw": r"\bmontants?\b", "merchant_category_code": r"categorie", "account_type_code": r"\bcomptes?\b",
     "transaction_date": r"\bmois\b|\bdates?\b|\bjours?\b|\bannees?\b|evolution", "date": r"\bmois\b|\bdates?\b|\bjours?\b|evolution",

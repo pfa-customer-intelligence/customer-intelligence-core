@@ -13,6 +13,7 @@ from app.gold import CUSTOMER_TABLES
 
 MODEL_METRICS = "model_metrics"
 DICTIONARY = "indicator_dictionary"
+KINDS_VIEW = "published_kinds"  # lue par le backend seulement, jamais par le SQL du LLM
 KEYS = ("customer_key", "batch_id")
 
 # Colonnes métier autorisées (noms snake_case des contrats d'ingestion, repris tels quels en Gold).
@@ -130,7 +131,11 @@ class Exposure:
         if self.via_views:
             condition, params = period_clause(f'"{dated}"', applied) if dated else ("", [])
             if name in (MODEL_METRICS, DICTIONARY):
-                return f"SELECT {columns} FROM copilot.{name} WHERE source=?{condition}", [self.source, *params]
+                if name == DICTIONARY:
+                    return f"SELECT {columns} FROM copilot.{name} WHERE source=?{condition}", [self.source, *params]
+                # Lot et origine déjà connus : l'index se lit sans attendre la jointure avec la publication.
+                return (f"SELECT {columns} FROM copilot.{name} WHERE source=? AND batch_id=? AND data_origin=?{condition}",
+                        [self.source, self.info["batch_id"], self.info["data_origin"], *params])
             return f"SELECT {columns} FROM copilot.{name} WHERE true{condition}", params
         if name == MODEL_METRICS:
             query, params = model_selection(self.source, self.info, applied)
@@ -149,8 +154,12 @@ MAX_VALUES = 12
 def published_values(db, exposure: Exposure) -> None:
     """Complète ``exposure`` : kinds publiés avec leurs labels, et modalités des colonnes de ``VALUE_COLUMNS``."""
     if MODEL_METRICS in exposure.columns:
-        body, params = exposure.cte(MODEL_METRICS, None)
-        for row in db.rows(f"SELECT DISTINCT kind, label FROM ({body}) AS scores ORDER BY kind, label", params):
+        if exposure.via_views:
+            query, params = f"SELECT kind, label FROM copilot.{KINDS_VIEW} WHERE source=? ORDER BY kind, label", [exposure.source]
+        else:
+            body, params = exposure.cte(MODEL_METRICS, None)
+            query = f"SELECT DISTINCT kind, label FROM ({body}) AS scores ORDER BY kind, label"
+        for row in db.rows(query, params):
             labels = exposure.kinds.setdefault(row["kind"], [])
             if row["label"] is not None:
                 labels.append(row["label"])
@@ -266,21 +275,52 @@ def reader_script() -> str:
             ]
         lines += ["END IF;", "END", "$source$;", ""]
     model_columns = ", ".join(f'm."{column}"' for column in MODEL_COLUMNS)
+    same = "m.source=p.source AND m.batch_id=p.batch_id AND m.data_origin=p.data_origin"
     dictionary_columns = ", ".join(f'd."{column}"' for column in DICTIONARY_COLUMNS)
-    lines += ["DO $models$", "DECLARE", "    registries text := 'false';", "BEGIN"]
-    for source in TABLES:
-        lines += [f"    IF {_tables_present(source)} THEN",
-                  f"        registries := registries || $sql$\n         OR (m.source='{source}' AND {_registry(source, 'm', 'm.source')})$sql$;",
-                  "    END IF;"]
     lines += [
-        f"    EXECUTE $sql$CREATE OR REPLACE VIEW copilot.{MODEL_METRICS} WITH (security_barrier) AS",
+        "-- registered : le client du score a une fiche dans le registre. Rempli à la publication des scores",
+        "-- (app.model_metrics) ; ici, une seule fois, pour les scores publiés avant l'ajout de la colonne.",
+        "DO $registered$", "BEGIN",
+        "    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='app_read'",
+        f"            AND table_name='{MODEL_METRICS}' AND column_name='registered') THEN",
+        f"        ALTER TABLE app_read.{MODEL_METRICS} ADD COLUMN registered boolean NOT NULL DEFAULT true;",
+        "        SET LOCAL enable_nestloop = off;"]
+    for source in TABLES:
+        lines += [f"        IF to_regclass('gold.{CUSTOMER_TABLES[source]}') IS NOT NULL THEN",
+                  f"            UPDATE app_read.{MODEL_METRICS} m SET registered=false WHERE m.source='{source}' AND NOT EXISTS (SELECT 1",
+                  f"                FROM gold.{CUSTOMER_TABLES[source]} c WHERE c.customer_key=m.customer_key AND c.batch_id=m.batch_id);",
+                  "        ELSE",
+                  f"            UPDATE app_read.{MODEL_METRICS} SET registered=false WHERE source='{source}';",
+                  "        END IF;"]
+    lines += [
+        "        SET LOCAL enable_nestloop = on;",
+        "    END IF;", "END", "$registered$;", "",
+        f"CREATE OR REPLACE VIEW copilot.{MODEL_METRICS} WITH (security_barrier) AS",
         f"    SELECT {model_columns}",
-        "    FROM app_read.model_metrics m",
+        f"    FROM app_read.{MODEL_METRICS} m",
         f"    JOIN ({PUBLISHED}) p ON p.source=m.source AND p.batch_id=m.batch_id AND p.data_origin=m.data_origin",
-        "    WHERE $sql$ || registries;",
-        "END",
-        "$models$;",
+        "    WHERE m.registered;",
         f"GRANT SELECT ON copilot.{MODEL_METRICS} TO copilot_reader;",
+        "",
+        "-- Noms des indicateurs publiés et de leurs labels, lus de proche en proche dans l'index, sans parcourir les scores.",
+        f"CREATE OR REPLACE VIEW copilot.{KINDS_VIEW} WITH (security_barrier) AS",
+        "    WITH RECURSIVE published AS (",
+        f"        {PUBLISHED}",
+        "    ), kinds AS (",
+        f"        SELECT p.source, p.batch_id, p.data_origin, (SELECT min(m.kind) FROM app_read.model_metrics m WHERE {same}) AS kind",
+        "        FROM published p",
+        "        UNION ALL",
+        f"        SELECT p.source, p.batch_id, p.data_origin, (SELECT min(m.kind) FROM app_read.model_metrics m WHERE {same} AND m.kind > p.kind)",
+        "        FROM kinds p WHERE p.kind IS NOT NULL",
+        "    ), labels AS (",
+        f"        SELECT p.*, (SELECT min(m.label) FROM app_read.model_metrics m WHERE {same} AND m.kind = p.kind) AS label",
+        "        FROM kinds p WHERE p.kind IS NOT NULL",
+        "        UNION ALL",
+        "        SELECT p.source, p.batch_id, p.data_origin, p.kind,",
+        f"               (SELECT min(m.label) FROM app_read.model_metrics m WHERE {same} AND m.kind = p.kind AND m.label > p.label)",
+        "        FROM labels p WHERE p.label IS NOT NULL",
+        "    ) SELECT source, kind, label FROM labels;",
+        f"GRANT SELECT ON copilot.{KINDS_VIEW} TO copilot_reader;",
         "",
         f"CREATE OR REPLACE VIEW copilot.{DICTIONARY} WITH (security_barrier) AS",
         f"    SELECT {dictionary_columns} FROM gold.gold_indicator_dictionary d;",

@@ -125,3 +125,31 @@ def test_stored_values_match_live_values_and_follow_publications(client, token_f
         publish_file(db, scores, source="kkbox", batch=batch, model="churn")
         assert db.one("SELECT count(*) AS n FROM app_read.dashboard_values")["n"] == 0
     get_settings.cache_clear()
+
+
+def test_kkbox_period_is_refused_at_once_on_a_large_batch(client, token_factory, gold_fixture, monkeypatch, tmp_path):
+    """Au-delà du volume accepté, KKBox répond un motif sans calcul ; les autres sources ne changent pas."""
+    from app.core.config import get_settings
+
+    copy = tmp_path / gold_fixture.name
+    shutil.copy(gold_fixture, copy)
+    monkeypatch.setenv("GOLD_DUCKDB_PATH", str(copy))
+    monkeypatch.setenv("APP_DUCKDB_PATH", str(tmp_path / "app.duckdb"))
+    get_settings.cache_clear()
+    token, url = auth(token_factory, "*"), "/api/v1/dashboard?start=2017-03-01&end=2017-03-31"
+    whole = client.get("/api/v1/dashboard", headers=token).json()
+    before = {item["source"]: item for item in client.get(url, headers=token).json()["sources"]}
+    with duckdb.connect(str(copy)) as db:
+        db.execute("UPDATE ingestion.batches SET rows_loaded=?", [dashboard_read.PERIOD_MAX_ROWS["kkbox"] + 1])
+    computed, compute = [], dashboard_read.compute
+    monkeypatch.setattr(dashboard_read, "compute", lambda db, source, *rest: computed.append(source) or compute(db, source, *rest))
+    after = {item["source"]: item for item in client.get(url, headers=token).json()["sources"]}
+    kkbox = after.pop("kkbox")
+    assert kkbox["reason"] == "period_unavailable" and kkbox["batch_id"] == "kkbox-r1"
+    assert kkbox["indicators"] == [] and kkbox["models"] == [] and kkbox["activity"] is None
+    assert "kkbox" not in computed and after == {source: item for source, item in before.items() if source != "kkbox"}
+    assert client.get("/api/v1/dashboard", headers=token).json() == whole  # sans période, rien ne change
+    export = client.post("/api/v1/exports", headers={**token, "Idempotency-Key": "key-period-kkbox"},
+        json={"resource": "indicators", "format": "csv", "filters": {"start": "2017-03-01", "end": "2017-03-31"}})
+    assert export.status_code == 422 and export.json()["error"]["code"] == "period_unavailable"
+    get_settings.cache_clear()

@@ -73,6 +73,7 @@ class Settings(BaseSettings):
     copilot_max_rows: int = Field(default=200, ge=1, le=10_000, description="Lignes renvoyées par requête et par source.")
     copilot_statement_timeout_seconds: int = Field(default=10, ge=1, le=600, description="Durée maximale d'une requête.")
     copilot_max_result_bytes: int = Field(default=200_000, ge=1_000, le=10_000_000, description="Taille maximale du résultat sérialisé.")
+    copilot_direct_queries: bool = Field(default=True, description="Questions simples : requête construite par le code, sans le LLM.")
     copilot_max_question_chars: int = Field(default=1000, ge=10, le=10_000, description="Longueur maximale d'une question.")
     # Compte PostgreSQL copilot_reader (vues copilot.*, voir infra/sql/copilot_reader.sql) ; sinon connexion Gold.
     copilot_database_url: str | None = None

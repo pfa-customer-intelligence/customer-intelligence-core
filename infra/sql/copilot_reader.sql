@@ -158,27 +158,44 @@ END IF;
 END
 $source$;
 
-DO $models$
-DECLARE
-    registries text := 'false';
+-- registered : le client du score a une fiche dans le registre. Rempli à la publication des scores
+-- (app.model_metrics) ; ici, une seule fois, pour les scores publiés avant l'ajout de la colonne.
+DO $registered$
 BEGIN
-    IF to_regclass('gold.gold_telco_customers') IS NOT NULL THEN
-        registries := registries || $sql$
-         OR (m.source='telco' AND EXISTS (SELECT 1 FROM gold.gold_telco_customers c WHERE c.customer_key=m.customer_key AND c._source=m.source AND c.batch_id=m.batch_id))$sql$;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='app_read'
+            AND table_name='model_metrics' AND column_name='registered') THEN
+        ALTER TABLE app_read.model_metrics ADD COLUMN registered boolean NOT NULL DEFAULT true;
+        SET LOCAL enable_nestloop = off;
+        IF to_regclass('gold.gold_telco_customers') IS NOT NULL THEN
+            UPDATE app_read.model_metrics m SET registered=false WHERE m.source='telco' AND NOT EXISTS (SELECT 1
+                FROM gold.gold_telco_customers c WHERE c.customer_key=m.customer_key AND c.batch_id=m.batch_id);
+        ELSE
+            UPDATE app_read.model_metrics SET registered=false WHERE source='telco';
+        END IF;
+        IF to_regclass('gold.gold_kkbox_members') IS NOT NULL THEN
+            UPDATE app_read.model_metrics m SET registered=false WHERE m.source='kkbox' AND NOT EXISTS (SELECT 1
+                FROM gold.gold_kkbox_members c WHERE c.customer_key=m.customer_key AND c.batch_id=m.batch_id);
+        ELSE
+            UPDATE app_read.model_metrics SET registered=false WHERE source='kkbox';
+        END IF;
+        IF to_regclass('gold.gold_amex_labels') IS NOT NULL THEN
+            UPDATE app_read.model_metrics m SET registered=false WHERE m.source='amex' AND NOT EXISTS (SELECT 1
+                FROM gold.gold_amex_labels c WHERE c.customer_key=m.customer_key AND c.batch_id=m.batch_id);
+        ELSE
+            UPDATE app_read.model_metrics SET registered=false WHERE source='amex';
+        END IF;
+        IF to_regclass('gold.gold_bank_customers') IS NOT NULL THEN
+            UPDATE app_read.model_metrics m SET registered=false WHERE m.source='bank' AND NOT EXISTS (SELECT 1
+                FROM gold.gold_bank_customers c WHERE c.customer_key=m.customer_key AND c.batch_id=m.batch_id);
+        ELSE
+            UPDATE app_read.model_metrics SET registered=false WHERE source='bank';
+        END IF;
+        SET LOCAL enable_nestloop = on;
     END IF;
-    IF to_regclass('gold.gold_kkbox_members') IS NOT NULL AND to_regclass('gold.gold_kkbox_train') IS NOT NULL AND to_regclass('gold.gold_kkbox_transactions') IS NOT NULL AND to_regclass('gold.gold_kkbox_user_logs') IS NOT NULL THEN
-        registries := registries || $sql$
-         OR (m.source='kkbox' AND EXISTS (SELECT 1 FROM gold.gold_kkbox_members c WHERE c.customer_key=m.customer_key AND c._source=m.source AND c.batch_id=m.batch_id))$sql$;
-    END IF;
-    IF to_regclass('gold.gold_amex_labels') IS NOT NULL AND to_regclass('gold.gold_amex_statements') IS NOT NULL THEN
-        registries := registries || $sql$
-         OR (m.source='amex' AND EXISTS (SELECT 1 FROM gold.gold_amex_labels c WHERE c.customer_key=m.customer_key AND c._source=m.source AND c.batch_id=m.batch_id))$sql$;
-    END IF;
-    IF to_regclass('gold.gold_bank_customers') IS NOT NULL AND to_regclass('gold.gold_bank_transactions') IS NOT NULL THEN
-        registries := registries || $sql$
-         OR (m.source='bank' AND EXISTS (SELECT 1 FROM gold.gold_bank_customers c WHERE c.customer_key=m.customer_key AND c._source=m.source AND c.batch_id=m.batch_id))$sql$;
-    END IF;
-    EXECUTE $sql$CREATE OR REPLACE VIEW copilot.model_metrics WITH (security_barrier) AS
+END
+$registered$;
+
+CREATE OR REPLACE VIEW copilot.model_metrics WITH (security_barrier) AS
     SELECT m."customer_key", m."source", m."batch_id", m."kind", m."as_of", m."value", m."label", m."unit", m."horizon", m."version", m."data_origin", m."reason"
     FROM app_read.model_metrics m
     JOIN (SELECT p.source, p.batch_id, p.published_at, b.origin AS data_origin
@@ -186,10 +203,32 @@ BEGIN
         JOIN publish.published_batch p ON p.source=v.source AND p.batch_id=v.batch_id AND p.batch_pk=v.batch_pk
         JOIN ingestion.batches b ON b.batch_pk=v.batch_pk AND b.source=v.source AND b.batch_id=v.batch_id
         WHERE b.status='succeeded') p ON p.source=m.source AND p.batch_id=m.batch_id AND p.data_origin=m.data_origin
-    WHERE $sql$ || registries;
-END
-$models$;
+    WHERE m.registered;
 GRANT SELECT ON copilot.model_metrics TO copilot_reader;
+
+-- Noms des indicateurs publiés et de leurs labels, lus de proche en proche dans l'index, sans parcourir les scores.
+CREATE OR REPLACE VIEW copilot.published_kinds WITH (security_barrier) AS
+    WITH RECURSIVE published AS (
+        SELECT p.source, p.batch_id, p.published_at, b.origin AS data_origin
+        FROM publish.v_published_batches v
+        JOIN publish.published_batch p ON p.source=v.source AND p.batch_id=v.batch_id AND p.batch_pk=v.batch_pk
+        JOIN ingestion.batches b ON b.batch_pk=v.batch_pk AND b.source=v.source AND b.batch_id=v.batch_id
+        WHERE b.status='succeeded'
+    ), kinds AS (
+        SELECT p.source, p.batch_id, p.data_origin, (SELECT min(m.kind) FROM app_read.model_metrics m WHERE m.source=p.source AND m.batch_id=p.batch_id AND m.data_origin=p.data_origin) AS kind
+        FROM published p
+        UNION ALL
+        SELECT p.source, p.batch_id, p.data_origin, (SELECT min(m.kind) FROM app_read.model_metrics m WHERE m.source=p.source AND m.batch_id=p.batch_id AND m.data_origin=p.data_origin AND m.kind > p.kind)
+        FROM kinds p WHERE p.kind IS NOT NULL
+    ), labels AS (
+        SELECT p.*, (SELECT min(m.label) FROM app_read.model_metrics m WHERE m.source=p.source AND m.batch_id=p.batch_id AND m.data_origin=p.data_origin AND m.kind = p.kind) AS label
+        FROM kinds p WHERE p.kind IS NOT NULL
+        UNION ALL
+        SELECT p.source, p.batch_id, p.data_origin, p.kind,
+               (SELECT min(m.label) FROM app_read.model_metrics m WHERE m.source=p.source AND m.batch_id=p.batch_id AND m.data_origin=p.data_origin AND m.kind = p.kind AND m.label > p.label)
+        FROM labels p WHERE p.label IS NOT NULL
+    ) SELECT source, kind, label FROM labels;
+GRANT SELECT ON copilot.published_kinds TO copilot_reader;
 
 CREATE OR REPLACE VIEW copilot.indicator_dictionary WITH (security_barrier) AS
     SELECT d."indicator_id", d."grain", d."owner_task", d."source", d."title", d."definition", d."unit", d."note" FROM gold.gold_indicator_dictionary d;

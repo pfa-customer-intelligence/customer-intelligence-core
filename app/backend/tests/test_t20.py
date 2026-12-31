@@ -21,6 +21,8 @@ from app import REPOSITORY_ROOT
 from app.agents.copilot import graph as copilot_graph
 from app.agents.copilot import runner, store
 from app.agents.copilot.execution import QueryFailed, cap, connect_copilot, load_exposure, run_query
+from app.gold import Database
+from app.model_metrics import mark_registered
 from app.agents.copilot.exposure import SENSITIVE, TABLES, allowed_columns, reader_script
 from app.agents.copilot.sqlcheck import CheckedSql, SqlRejected, check_sql
 from app.agents.copilot.text import focus_question, frame_messages, mentioned_sources, validate_comment
@@ -115,7 +117,8 @@ def copilot_gold(tmp_path_factory):
 
 @pytest.fixture()
 def settings(tmp_path, copilot_gold):
-    return Settings(environment="test", gold_duckdb_path=str(copilot_gold), app_duckdb_path=str(tmp_path / "app.duckdb"))
+    return Settings(environment="test", gold_duckdb_path=str(copilot_gold), app_duckdb_path=str(tmp_path / "app.duckdb"),
+                    copilot_direct_queries=False)  # chemin du LLM ; les questions simples : test_copilot_direct.py
 
 
 def frame(intention="analyse", sources=(), start="", end="", precision=""):
@@ -983,7 +986,7 @@ def test_reader_script_is_up_to_date_and_idempotent():
     assert "CREATE SCHEMA IF NOT EXISTS copilot" in script and "CREATE TABLE" not in script
     assert "REVOKE ALL ON SCHEMA public FROM copilot_reader" in script
     granted = set(re.findall(r"GRANT SELECT ON copilot\.(\w+) TO copilot_reader", script))
-    assert granted == {name for tables in TABLES.values() for name in tables} | {"model_metrics", "indicator_dictionary", "published_batches"}
+    assert granted == {name for tables in TABLES.values() for name in tables} | {"model_metrics", "indicator_dictionary", "published_batches", "published_kinds"}
     for name, columns in SENSITIVE.items():
         view = script.split(f"VIEW copilot.{name} ")[1].split(";")[0]
         assert not any(f'"{column}"' in view for column in columns) and "_batch_pk" not in view
@@ -1038,6 +1041,16 @@ def test_postgres_copilot_reader_role(tmp_path):
         admin.execute("ALTER TABLE gold.attente RENAME TO gold_kkbox_train")
         admin.execute(script)
         admin.execute(script)  # idempotent
+        # Un score sans fiche client, publié ensuite, est repéré à la publication et reste invisible du Copilot.
+        admin.execute("""INSERT INTO app_read.model_metrics SELECT (jsonb_populate_record(m, '{"customer_key": "telco:SANS-FICHE"}')).*
+            FROM app_read.model_metrics m WHERE source='telco' LIMIT 1""")
+        with psycopg.connect(admin_url, row_factory=psycopg.rows.dict_row) as writer:
+            kinds = [row["kind"] for row in writer.execute("SELECT DISTINCT kind FROM app_read.model_metrics WHERE source='telco'")]
+            mark_registered(Database(writer, True), "telco", "telco-r2", kinds)
+            with pytest.raises(ValueError):
+                mark_registered(Database(writer, True), "telco", "telco-absent", kinds)
+        hidden = admin.execute("SELECT customer_key FROM app_read.model_metrics WHERE source='telco' AND NOT registered").fetchall()
+        assert ("telco:SANS-FICHE",) in hidden
         admin.execute("DROP ROLE IF EXISTS copilot_test_login")
         admin.execute(pgsql.SQL("CREATE ROLE copilot_test_login LOGIN PASSWORD {} IN ROLE copilot_reader").format(pgsql.Literal(password)))
         admin.execute(pgsql.SQL("GRANT CONNECT ON DATABASE {} TO copilot_test_login").format(pgsql.Identifier(admin.info.dbname)))
@@ -1047,6 +1060,9 @@ def test_postgres_copilot_reader_role(tmp_path):
             assert reader.execute("SELECT count(*) FROM copilot.gold_telco_customers").fetchone()[0] == 4
             assert reader.execute("SELECT count(*) FROM copilot.gold_kkbox_transactions").fetchone()[0] == 4
             assert reader.execute("SELECT count(*) FROM copilot.model_metrics").fetchone()[0] == 2
+            kinds = set(reader.execute("SELECT source, kind, label FROM copilot.published_kinds").fetchall())
+            seen = set(reader.execute("SELECT DISTINCT source, kind, label FROM copilot.model_metrics").fetchall())
+            assert seen <= kinds and {row[:2] for row in kinds} == {row[:2] for row in seen}
             for statement in ("SELECT * FROM gold.gold_telco_customers", "SELECT age FROM copilot.gold_telco_customers",
                               "SELECT bd FROM copilot.gold_kkbox_members", "SELECT * FROM publish.published_batch",
                               "SELECT * FROM app_read.model_metrics", "SELECT explanations FROM copilot.model_metrics",
