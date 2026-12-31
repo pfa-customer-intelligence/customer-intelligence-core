@@ -54,7 +54,7 @@ Variables (voir `.env.example`, aucune n'est un secret commité) :
 | `APP_DATABASE_URL` | PostgreSQL applicatif, compte d'écriture limité aux schémas `agents` et `retention` (distinct de Gold) |
 | `APP_DUCKDB_PATH` | alternative DuckDB, dev/test seulement, fichier hors dépôt différent de `GOLD_DUCKDB_PATH` |
 | `AGENT_CHECKPOINT_PATH` | checkpoints LangGraph SQLite hors dépôt quand `APP_DATABASE_URL` est vide |
-| `AGENT_MAX_STEPS`, `AGENT_MAX_SECONDS`, `AGENT_MAX_LLM_ATTEMPTS`, `AGENT_MAX_CONTEXT_CHARS` | limites provisoires des agents |
+| `AGENT_MAX_STEPS`, `AGENT_MAX_SECONDS`, `AGENT_MAX_PROPOSALS`, `AGENT_MAX_LLM_ATTEMPTS`, `AGENT_MAX_CONTEXT_CHARS` | limites provisoires des agents |
 | `OLLAMA_BASE_URL`, `OLLAMA_MODEL`, `OLLAMA_TIMEOUT_SECONDS` | LLM local (`qwen2.5:1.5b-instruct` par défaut, `qwen2.5:7b-instruct` à partir de 16 Go de RAM) |
 
 ```bash

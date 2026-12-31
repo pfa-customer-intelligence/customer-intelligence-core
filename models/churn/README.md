@@ -70,4 +70,13 @@ La commande d’entraînement écrit `model.ubj`, `model_metadata.json`, `evalua
 
 - **Labels réels et journaux d’écoute** : l’export T02 (`*_v2`) couvre les transactions du 2015-01-01 au 2017-03-31 et les journaux d’écoute du 2017-03-01 au 2017-03-31 seulement (`LABEL_CUTOFF` non fixée). Un label n’est connu que si `expires_at + 30 jours <= 2017-03-31`, soit une expiration au plus tard le 2017-03-01 ; la date de prédiction (veille) tombe donc au plus tard le 2017-02-28 et la fenêtre de 30 jours des variables en janvier-février 2017, où l’export ne contient aucun journal d’écoute. `listening_days_30d` et `listening_seconds_30d` vaudraient alors 0 (client présent dans le lot) au lieu d’une absence de donnée : le modèle apprendrait une inactivité fictive. La recette réelle attend l’import par T02 des fichiers KKBox d’origine (`transactions.csv`, `user_logs.csv`, `train.csv`).
 - `gold.gold_kkbox_train` contient `is_churn` mais ne documente ni la date de référence de chaque cohorte, ni la date de connaissance des labels, ni une partition finale hors période : à valider avec T02/T08.
-- **Telco** (première chaîne du cahier des charges) : évalué séparément par `models/churn/telco.py` (`telco_assessment`). Export unique trimestriel : pas de partition chronologique honnête, pas de date de référence par client, `Satisfaction Score` (enquête de fin de trimestre) en risque de fuite, `Churn = 0` pour 454 clients arrivés dans le trimestre. Aucune métrique Telco revendiquée.
+
+## Telco
+
+Modèle à part (T32), sur l'export T01 fictif : `telco_train.py` et `telco_score.py`, [contrat](../../docs/contracts/telco-churn-v1.md), [résultats](reports/telco_churn_v1.md). `telco.py` reste l'examen préalable des limites : un seul trimestre, donc pas de validation temporelle.
+
+```sh
+python -m models.churn.telco_train --help
+python -m models.churn.telco_score --help
+python -m unittest models.churn.test_telco_churn -v
+```

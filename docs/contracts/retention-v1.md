@@ -24,13 +24,13 @@ présent dans la table Gold de la source, dernier résultat par client et par ty
 |---|---|---|
 | `churn_probability` | `churn` | `probability` ← `value`, `prediction_at` ← `as_of`, `model_version` ← `version`, `eligibility_reason` ← `reason` si valeur absente, SHAP ← `explanations.shap_log_odds` |
 | `revenue_clv` | `clv` | `revenue_clv` ← `value`, `as_of`, `clv_version` ← `version`, `unavailable_reason` ← `reason` si valeur absente, `amount_unit = source` |
-| `segment` (telco) / `risk_value_segment` (kkbox) | `segments` | `segment` ← `label` |
-| — | `customer_state` | `active` **absent** (n'existe pas dans Gold), `proposal_in_progress` et `last_action_at` ← propositions T21 |
+| `risk_value_segment` | `segments` | `segment` ← `label` |
+| — | `customer_state` | `active` ← `Churn = 0` dans le lot publié (telco), inconnu pour kkbox ; `proposal_in_progress` ← propositions ; `last_action_at` ← action la plus récente parmi propositions, décisions, événements de ticket et résultats de contact ; `no_prior_action = true` si aucune n'existe |
 
 Une valeur absente reste absente : elle n'est jamais remplacée par zéro et produit le motif T16
-correspondant. `active` étant absent de Gold, tout client réel est écarté avec `customer_inactive` :
-il n'est jamais supposé actif. Une absence de proposition antérieure donne `missing_last_action_date`
-(règle T16 conservatrice). La date de référence est le jour UTC du run.
+correspondant. Un client telco parti (`Churn = 1`) et tout client kkbox, dont l'état est inconnu, sont
+écartés avec `customer_inactive` : personne n'est supposé actif. Un client sans action enregistrée n'a
+aucun délai à respecter, et aucune date n'est inventée. La date de référence est le jour UTC du run.
 
 `is_simulated` vaut `true` si l'origine du lot publié n'est pas `observed` ; la provenance cite le lot.
 Les sources ne sont jamais jointes ni additionnées (DAT-01) ; `amex` (défaut, jamais churn) et `bank`
@@ -50,18 +50,15 @@ complété par les propositions T21 : une proposition active ou plus récente l'
 T21 postérieure à la date de référence du fichier compte comme une action à cette date (délai nul,
 motif `recent_action`). Ce mode n'est jamais accessible par l'API.
 
-## 2. Constat sur les données réelles
+## 2. Constat sur les données publiées
 
-Avec les données publiées, **aucun client n'est éligible**, et le mode réel le dit sans rien inventer :
-
-- **Telco** : T11 Telco est une évaluation sans score ; `model_metrics` ne publie `churn` que pour
-  kkbox. Le moteur n'est pas sollicité : run `no_eligible`, motif `no_churn_score` pour chaque client
-  du lot publié.
+- **Telco** (T32) : churn, CLV et croisement risque / valeur sont publiés ; des clients sont éligibles. Le croisement suit `risk_value_v2` (seuil = médiane des CLV du lot).
+  Le lot est fictif, donc chaque proposition porte `is_simulated = true`. Sans score de churn publié,
+  le moteur n'est pas sollicité : run `no_eligible`, motif `no_churn_score` pour chaque client.
 - **kkbox** : `revenue_clv` est nul avec `unavailable_reason = no_survival_model`. Run `no_eligible`
-  avec les motifs T16 `clv_unavailable:no_survival_model`, `customer_inactive`,
-  `missing_last_action_date` (et `stale_score` si le score a plus de 30 jours).
+  avec les motifs T16 `clv_unavailable:no_survival_model` et `customer_inactive` (et `stale_score` si le score a plus de 30 jours).
 
-Résultat du run (`GET /api/v1/runs/{id}`, champ `result.summary`) :
+Résultat d'un run sans score (`GET /api/v1/runs/{id}`, champ `result.summary`) :
 
 ```json
 {"evaluated": 3, "ineligible": {"count": 3, "reasons": {"no_churn_score": 3}}}
@@ -178,6 +175,7 @@ simultanées n'exécutent le graphe qu'une fois.
 |---|---|---|
 | `AGENT_MAX_STEPS` | 25 | `recursion_limit` LangGraph ; atteinte → `step_limit` |
 | `AGENT_MAX_SECONDS` | 600 | durée d'une exécution ; atteinte → `time_limit` |
+| `AGENT_MAX_PROPOSALS` | 20 | propositions préparées par exécution, les mieux classées d'abord ; `summary.eligible` et `summary.not_prepared` donnent le reste, repris au run suivant |
 | `AGENT_MAX_LLM_ATTEMPTS` | 3 | tentatives de rédaction par proposition |
 | `AGENT_MAX_CONTEXT_CHARS` | 6000 | taille maximale prompt + données ; dépassement → `context_limit` |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama local uniquement, aucune API payante |
@@ -266,11 +264,11 @@ plus que doublée, sans gain mesuré. Sur une machine de 16 Go ou plus, définir
 ## 12. Known limits
 
 - Déclenchement automatique après scoring (Airflow) non branché : le run est lancé par l'API ou la CLI.
-- L'état « client actif » n'existe pas dans Gold : en mode réel, tout client est écarté
+- L'état « client actif » n'est connu que pour telco (`Churn = 0`) ; tout client kkbox est écarté
   (`customer_inactive`) tant qu'une source opérationnelle ne le publie pas.
 - Seuils, coûts, bornes et délai sont les **valeurs de démonstration T16**, à valider par le groupe ;
   la configuration des seuils par le manager est à venir.
-- La dernière action connue se limite aux propositions T21 (pas encore d'historique CRM).
+- La dernière action connue se limite à cette application : une action menée ailleurs est inconnue.
 - Le mode réel charge en mémoire les résultats du lot publié de la source ; à paginer pour un lot
   kkbox complet.
 - Le petit modèle par défaut suit fidèlement le gabarit du prompt : textes corrects mais peu variés.

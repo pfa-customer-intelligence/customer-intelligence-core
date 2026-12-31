@@ -12,12 +12,13 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from app.agents.copilot.semantics import CATEGORICAL, HINTS, KINDS, Requirement
 from app.agents.copilot.exposure import SOURCE_LABELS, SOURCE_NOTES, Exposure, date_column
 from app.agents.retention.text import (DATA_END, DATA_START, FORBIDDEN, NUMBER, PERCENT, ContextLimitExceeded, _neutralize,
                                       french_number, plain)
 
 PROMPTS = Path(__file__).with_name("prompts")
-FRAME_PROMPT, SQL_PROMPT, ANSWER_PROMPT = "copilot_frame_v1", "copilot_sql_v1", "copilot_answer_v2"
+FRAME_PROMPT, SQL_PROMPT, ANSWER_PROMPT = "copilot_frame_v2", "copilot_sql_v2", "copilot_answer_v2"
 SOURCE_NAMES = ("telco", "kkbox", "amex", "bank")
 
 # Mentions explicites d'une source : un nom cité hors périmètre suffit à refuser, même si le LLM l'omet.
@@ -25,7 +26,7 @@ MENTIONS = {
     "telco": re.compile(r"\btelco\b|telecom|gold_telco"),
     "kkbox": re.compile(r"kkbox"),
     "amex": re.compile(r"\bamex\b|american express|gold_amex"),
-    "bank": re.compile(r"\bbank\b(?!\s+withdrawal)|\bbanque|bancaire|\bttrs\b|gold_bank"),
+    "bank": re.compile(r"\bbank\b(?!\s+withdrawal)|\bbanque|(?<!carte )(?<!virement )(?<!prelevement )(?<!cartes )(?<!virements )(?<!prelevements )bancaire|\bttrs\b|gold_bank"),
 }
 # Demandes d'action ou d'écriture : hors du périmètre d'analyse quel que soit le cadrage du LLM.
 ACTIONS = re.compile(r"approuv|\b(delete\s+from|insert\s+into|drop\s+(table|schema|view)|truncate|alter\s+table|update\s+\w+\s+set)\b")
@@ -173,7 +174,7 @@ SQL_SCHEMA: dict[str, Any] = {"type": "object", "properties": {"sql": {"type": "
                               "additionalProperties": False}
 
 
-def describe_objects(exposure: Exposure, period) -> dict[str, Any]:
+def describe_objects(exposure: Exposure, period, requirement: Requirement | None = None) -> dict[str, Any]:
     """Objets sous forme de signature ``nom(colonne type, ...)``, la forme la mieux suivie par les petits modèles au banc."""
     objects, dated = {}, {}
     for name, columns in sorted(exposure.columns.items()):
@@ -181,7 +182,14 @@ def describe_objects(exposure: Exposure, period) -> dict[str, Any]:
         column = date_column(name)
         if column and column in exposure.column_names(name):
             dated[name] = column
-    return {"source": exposure.source, "libelle": SOURCE_LABELS[exposure.source], "note": SOURCE_NOTES.get(exposure.source),
+    used = {column for name in objects for column in exposure.column_names(name)}
+    scores = {}
+    if requirement and requirement.groups:
+        scores = {"score_impose": {"objet": "model_metrics", "kinds": {
+            kind: KINDS[kind] + (f" ; labels : {', '.join(exposure.kinds[kind])}" if kind in CATEGORICAL else "")
+            for kind in requirement.kinds if kind in exposure.kinds}}}
+    return {**scores, "valeurs": {name: items for name, items in exposure.values.items() if name in used},
+            "source": exposure.source, "libelle": SOURCE_LABELS[exposure.source], "note": SOURCE_NOTES.get(exposure.source),
             "periode_appliquee": {"debut": period[0].isoformat(), "fin": period[1].isoformat()} if period else None,
             "objets": objects, "colonnes_de_date": dated}
 
@@ -204,6 +212,7 @@ SQL_HINTS = {
     "missing_as_zero": "ne remplace pas une valeur absente par zéro",
     "too_many_tables": "lis moins d'objets",
     "cte_shadows_object": "ne nomme pas un WITH comme un objet listé",
+    **HINTS,
     "identifier_not_allowed": "noms d'objets, de WITH et d'alias en minuscules, sans guillemets",
 }
 
@@ -214,13 +223,18 @@ def _sql_hint(item: str, source: str) -> str:
     hint = f"{reason} ({SQL_HINTS[reason]})" if reason in SQL_HINTS else reason
     if detail and reason == "unknown_column":
         hint += f" : « {detail} » n'existe pas dans les objets de {SOURCE_LABELS[source]} ; ignore la partie de la question qui concerne une autre source"
+    elif detail and reason == "label_mismatch":
+        hint += f" : label = '{detail}'"
+    elif detail and reason in HINTS:
+        hint += f" : colonne « {detail} »"
     elif detail and reason == "function_not_allowed":
         hint += f" : « {detail} » est interdite"
     return hint
 
 
-def sql_messages(question: str, exposure: Exposure, period, max_chars: int, feedback: list[str] | None = None) -> list[dict[str, str]]:
-    data = {"question": question, **describe_objects(exposure, period)}
+def sql_messages(question: str, exposure: Exposure, period, max_chars: int, feedback: list[str] | None = None,
+                 requirement: Requirement | None = None) -> list[dict[str, str]]:
+    data = {"question": question, **describe_objects(exposure, period, requirement)}
     hints = [_sql_hint(item, exposure.source) for item in feedback or []]
     return _messages(SQL_PROMPT, data, f"Écris la requête pour la seule source « {exposure.source} », en JSON, sur une seule ligne.",
                      max_chars, hints)
@@ -263,6 +277,7 @@ COMMENT_HINTS = {
     "amex_is_default_not_churn": "AmEx : défaut de paiement à 120 jours, jamais churn ni résiliation",
     "decision_claim": "aucune décision ni recommandation",
     "currency": "aucune devise",
+    "wrong_unit": "n'ajoute aucune unité de durée au nombre",
     "comparative_claim": "décris seulement les valeurs de chaque ligne, sans comparer, classer, généraliser ni interpréter",
     "number_without_row": "cite chaque nombre avec la valeur de sa ligne (catégorie, date, code) telle qu'elle figure dans les "
                           "données ; un code n'est pas une quantité et n'a pas de libellé inventé",
@@ -384,7 +399,26 @@ def _sentences_cite_values(comment: str, rows: list[list[Any]], source: str) -> 
     return True
 
 
-def validate_comment(raw: str, rows: list[list[Any]], source: str, truncated: bool) -> tuple[str | None, list[str]]:
+# Durées : la colonne, le kind ou la question fixent l'unité ; « 32,39 années » pour une ancienneté en mois est faux.
+DURATION = re.compile(r"(\d+(?:[.,]\d+)?)\s*(ans?|annees?|mois|semaines?|jours?|heures?|minutes?|secondes?)\b")
+COLUMN_UNITS = {"tenure_in_months": "moi", "payment_plan_days": "jour", "total_secs": "seconde"}
+
+
+def _durations(text: str) -> set[tuple[float, str]]:
+    return {(float(number.replace(",", ".")), {"an": "annee"}.get(unit.rstrip("s"), unit.rstrip("s"))) for number, unit in DURATION.findall(plain(text))}
+
+
+def wrong_unit(comment: str, question: str, columns: set[str], source: str) -> bool:
+    """Une durée du commentaire porte une unité que ni les colonnes lues ni la question ne donnent."""
+    units = {COLUMN_UNITS[column] for column in columns if column in COLUMN_UNITS}
+    known = _durations(question) | {(float(kind.split("_")[1][:-1]), "moi") for kind in columns if re.fullmatch(r"survival_\d+m", kind)}
+    if source == "amex":
+        known.add((120.0, "jour"))
+    return any(unit not in units and (number, unit) not in known for number, unit in _durations(comment))
+
+
+def validate_comment(raw: str, rows: list[list[Any]], source: str, truncated: bool, question: str = "",
+                     columns: set[str] | None = None) -> tuple[str | None, list[str]]:
     """Schéma, nombres présents dans les cellules (pourcentages = ratios × 100), aucun total sur un résultat tronqué,
     chaque nombre cité avec sa ligne, chaque phrase avec une valeur, aucun churn AmEx, aucune décision, aucune comparaison ni généralisation, aucune autre
     source."""
@@ -399,6 +433,8 @@ def validate_comment(raw: str, rows: list[list[Any]], source: str, truncated: bo
     percents = allowed_percents(rows)
     if any(not any(abs(float(match.replace(",", ".")) - known) < 1e-6 for known in percents) for match in PERCENT.findall(comment)):
         reasons.append("unknown_percent")
+    if wrong_unit(comment, question, columns or set(), source):
+        reasons.append("wrong_unit")
     text = plain(comment)
     if truncated and TOTAL_WORDS.search(text):
         reasons.append("total_on_truncated_result")

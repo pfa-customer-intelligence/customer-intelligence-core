@@ -72,7 +72,8 @@ les contrats `docs/contracts/kkbox-feast-v1.md`, `segmentation-v1.md`.
 |---|---|---|---|
 | `kkbox` | `kkbox_behavior_v1` | 4 numériques : `transaction_count_30d`, `paid_amount_30d`, `listening_days_30d`, `listening_seconds_30d` | `churn_probability` (`ratio`, `30 jours après expiration`, binaire) ; `revenue_clv`, `margin_clv` (`source`, horizon mensuel optionnel, régression) ; `monthly_revenue` (`source`, `1 mois`, régression) ; `risk_value_segment` (`catégorie`, multiclasse) |
 | `amex` | `amex_default_features_v1` | 178 numériques (`n_statements` + 177 features) et 11 catégorielles (`D_63`, `D_64`, `D_66`, `D_68`, `B_30`, `B_38`, `D_114`, `D_116`, `D_117`, `D_120`, `D_126`), soit 188 features + `n_statements` | `default_probability` (`ratio`, `120 jours`, binaire) |
-| `telco` | `survival_features_v1` | 23 numériques et 5 catégorielles (`Contract`, `Gender`, `Internet Type`, `Offer`, `Payment Method`) | `survival_3m/6m/12m` (`ratio`, `3/6/12 mois`, binaire, probabilité de survie inversée `1 - score` pour l'événement) ; `revenue_clv`, `margin_clv`, `monthly_revenue` (`source`, régression) ; `segment` (`catégorie`, multiclasse) |
+| `telco` | `survival_features_v2` | 23 numériques et 4 catégorielles (`Contract`, `Gender`, `Internet Type`, `Payment Method`) | `survival_3m/6m/12m` (`ratio`, `3/6/12 mois`, binaire, probabilité de survie inversée `1 - score` pour l'événement ; modèle `survival_v2`, entrée retardée) ; `revenue_clv`, `margin_clv`, `monthly_revenue` (`source`, régression) ; `segment` (`catégorie`, multiclasse) |
+| `telco` (churn, T32) | `telco_churn_features_v1` | les 27 variables ci-dessus et `Tenure in Months` | `churn_probability` (`ratio`, `trimestre observé`, binaire, label `Churn` exploitable 90 jours après la prédiction) ; `risk_value_segment` (`catégorie`, multiclasse) |
 | `bank` | `bank_activity_v1` | 5 numériques issues de la règle T15 : `recency_days`, `operations_30d`, `active_days_30d`, `categories_30d`, `history_days` | `segment` (`catégorie`, `30 jours`, multiclasse ; segments autorisés `frequent`, `occasional`, `no_recent_activity`, `no_history`) |
 
 Couverture des preuves :
@@ -82,7 +83,7 @@ Couverture des preuves :
   types d'évaluation : `kkbox/churn_probability` (démo et tests, dont la règle
   de maturité J+31 couverte par les tests `test_19` à `test_25`),
   `bank/segment` (multiclasse), `telco/survival_3m` (binaire, horizon 3 mois),
-  `telco/revenue_clv` (régression, horizon `12 mois`, labels `observed_outcome`
+  `telco/churn_probability` (binaire, test `test_13b`), `telco/revenue_clv` (régression, horizon `12 mois`, labels `observed_outcome`
   à J+370, RMSE/MAE/R² indépendamment vérifiés) et `amex/default_probability`
   (binaire, 178 variables numériques + 11 catégorielles). Les seuils de
   dégradation (toutes évaluations) sont en outre couverts par des tests

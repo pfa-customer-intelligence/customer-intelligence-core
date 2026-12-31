@@ -10,7 +10,7 @@ Les entrées sont les sorties existantes, sans couche intermédiaire :
   ``probability``, ``data_origin``, ``eligibility_reason``, ``model_version`` ;
 - CLV T13 (``models/clv``) : ``customer_key``, ``as_of``, ``revenue_clv``,
   ``amount_unit``, ``data_origin``, ``unavailable_reason``, ``clv_version`` ;
-- segments T15 ``risk_value_v1`` (``models/segmentation/risk_value.py``) :
+- segments T15 ``risk_value_v2`` (``models/segmentation/risk_value.py``) :
   ``customer_key``, ``segment``.
 
 Les contrôles de croisement reprennent T15 (contrat segmentation v1, §5) : une
@@ -61,6 +61,7 @@ CLV_COLUMNS = (
 )
 SEGMENT_COLUMNS = ("customer_key", "segment")
 #: État opérationnel du client (RET-02), hors scores T11/T13/T15.
+#: ``no_prior_action`` (facultatif) : vrai si l'historique a été lu et ne contient aucune action.
 CUSTOMER_STATE_COLUMNS = ("customer_key", "active", "proposal_in_progress", "last_action_at")
 INPUT_TABLES = {
     "churn": CHURN_COLUMNS,
@@ -271,6 +272,7 @@ class CustomerContext:
     active: bool | None
     proposal_in_progress: bool | None
     last_action_at: date | None
+    no_prior_action: bool = False
 
     @classmethod
     def from_rows(
@@ -302,6 +304,7 @@ class CustomerContext:
             active=_optional_bool(state_row.get("active")),
             proposal_in_progress=_optional_bool(state_row.get("proposal_in_progress")),
             last_action_at=_optional_date(state_row.get("last_action_at"), "last_action_at"),
+            no_prior_action=state_row.get("no_prior_action") is True,
         )
 
 
@@ -512,7 +515,9 @@ def evaluate_offer(
         min_days = int(rules.eligibility_defaults.get("min_days_since_last_action", 90))
     if min_days > 0:
         if customer.last_action_at is None:
-            reasons.append("missing_last_action_date")
+            # Historique lu et vide : aucun délai à respecter. Sans cette information, la date reste inconnue.
+            if not customer.no_prior_action:
+                reasons.append("missing_last_action_date")
         else:
             delay = (as_of - customer.last_action_at).days
             if delay < 0:

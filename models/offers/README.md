@@ -8,7 +8,7 @@ sont des hypothèses explicitement signalées.
 Contrat : [`../../docs/contracts/offers-v1.md`](../../docs/contracts/offers-v1.md).
 Dépendances : T11 (churn), T12/T13 (CLV), T15 (segments). L'entrée reprend telles
 quelles les sorties T11 (`probability`, `prediction_at`…), T13 (`revenue_clv`,
-`as_of`…) et T15 (`segment` `risk_value_v1`), avec les contrôles de T15 §5 : une
+`as_of`…) et T15 (`segment` `risk_value_v2`), avec les contrôles de T15 §5 : une
 seule source, `prediction_at = as_of`, une seule `data_origin`, aucune clé
 dupliquée ; sinon refus explicite.
 

@@ -16,7 +16,7 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 from sqlglot.optimizer.simplify import simplify
 
-from app.agents.copilot.exposure import Exposure, all_object_names
+from app.agents.copilot.exposure import Exposure, all_object_names, object_names
 
 logging.getLogger("sqlglot").setLevel(logging.ERROR)
 
@@ -208,7 +208,8 @@ def check_sql(sql: str, exposure: Exposure) -> CheckedSql:
         if name in _visible_ctes(table, ordered_ctes):
             continue
         if name not in exposed:
-            raise SqlRejected("cross_source" if name in known_everywhere else "unknown_object")
+            other_source = name in known_everywhere and name not in object_names(exposure.source)
+            raise SqlRejected("cross_source" if other_source else "unknown_object")
         if name not in objects:
             objects.append(name)
     if not objects:

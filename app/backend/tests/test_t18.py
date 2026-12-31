@@ -73,6 +73,17 @@ def test_model_import_is_atomic(tmp_path, gold_fixture):
         assert db.one("SELECT count(*) AS n FROM app_read.model_metrics WHERE source='kkbox'")["n"] == 2
 
 
+def test_telco_churn_and_risk_value_are_published_with_their_own_horizon():
+    common = {"customer_key": "telco:a", "data_origin": "synthetic", "prediction_at": "2026-01-01"}
+    args = {"source": "telco", "batch": "r1", "origin": "synthetic"}
+    churn = list(normalize({**common, "model_version": "v1", "probability": .7, "risk_class": 1}, model="churn", **args))
+    assert [(row[3], row[5], row[8]) for row in churn] == [("churn_probability", .7, "trimestre observé")]
+    segment = list(normalize({**common, "segment": "high_risk_high_value", "risk_value_rule_version": "risk_value_v2",
+                              "model_version": "v1"}, model="risk_value", **args))
+    assert [(row[3], row[6], row[8], row[9]) for row in segment] == [
+        ("risk_value_segment", "high_risk_high_value", None, "risk_value_v2")]
+
+
 def test_undated_outputs_require_explicit_reference():
     row = {"customer_key": "telco:a", "data_origin": "synthetic", "model_version": "v1",
            "survival_3m": .9, "survival_6m": .7, "survival_12m": None}

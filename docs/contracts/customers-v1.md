@@ -24,7 +24,12 @@ python -m app.model_metrics --source telco --batch-id <lot-T06> --model survival
 python -m app.model_metrics --source telco --batch-id <lot-T06> --model clv --file <clv.parquet> --as-of <date-réelle-de-référence>
 ```
 
-Autres types : `clv` (KKBox ; revenu disponible/CLV nulle), `segment` (Telco ou Bank), `risk_value` (KKBox). La date de référence est lue de `prediction_at`/`as_of`, et exigée explicitement si la sortie est non datée. L'import vérifie le préfixe, l'origine, le lot déclaré et la version. Il conserve une ligne par client, lot, indicateur et date. Une nouvelle remise complète remplace atomiquement le type de modèle pour ce lot ; les anciens lots restent identifiables. La source amont doit garantir que le fichier correspond exactement au lot fourni, surtout pour les sorties sans colonne `batch_id`. Les scores inéligibles ne sont pas convertis en zéro ; le défaut AmEx reste distinct du churn et les contributions SHAP ne représentent pas des probabilités.
+Autres types : `churn` et `risk_value` (Telco ou KKBox), `clv` (KKBox ; revenu disponible/CLV nulle), `segment` (Telco ou Bank). L'horizon du churn est `trimestre observé` pour Telco et `30 jours après expiration` pour KKBox. La date de référence est lue de `prediction_at`/`as_of`, et exigée explicitement si la sortie est non datée. L'import vérifie le préfixe, l'origine, le lot déclaré et la version. Il conserve une ligne par client, lot, indicateur et date. Une nouvelle remise complète remplace atomiquement le type de modèle pour ce lot ; les anciens lots restent identifiables. La source amont doit garantir que le fichier correspond exactement au lot fourni, surtout pour les sorties sans colonne `batch_id`. Les scores inéligibles ne sont pas convertis en zéro ; le défaut AmEx reste distinct du churn et les contributions SHAP ne représentent pas des probabilités.
+
+**Churn et survie sur la fiche client (T32).** Les deux mesures peuvent différer : le churn estime le risque de départ du
+trimestre observé ; la survie à 3 mois estime la probabilité de rester pendant les 3 mois suivants. Une phrase l'explique
+sur la fiche quand les deux sont présentes. Le bloc risque / valeur affiche le seuil de valeur utilisé
+(`explanations.value_threshold`, médiane des CLV du lot).
 
 ## Vérification
 

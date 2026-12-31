@@ -102,6 +102,11 @@ class Exposure:
     info: dict
     columns: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
     via_views: bool = False
+    # Kinds publiés de ``model_metrics`` et leurs labels ; valeurs des colonnes à peu de modalités.
+    kinds: dict[str, list[str]] = field(default_factory=dict)
+    values: dict[str, list[str]] = field(default_factory=dict)
+    # Kinds imposés par la question : aucune autre ligne de ``model_metrics`` n'est lisible.
+    only_kinds: tuple[str, ...] = ()
 
     def names(self) -> set[str]:
         return set(self.columns)
@@ -110,7 +115,15 @@ class Exposure:
         return {column for column, _ in self.columns[name]}
 
     def cte(self, name: str, period) -> tuple[str, list]:
-        """Corps de la CTE ``name`` et ses paramètres ; seule la période est ajoutée pour les objets datés."""
+        """Corps de la CTE ``name`` et ses paramètres ; la période est ajoutée aux objets datés, les kinds imposés à
+        ``model_metrics``."""
+        body, params = self._body(name, period)
+        if name == MODEL_METRICS and self.only_kinds:
+            return (f"SELECT * FROM ({body}) AS scores WHERE kind IN ({','.join('?' for _ in self.only_kinds)})",
+                    [*params, *self.only_kinds])
+        return body, params
+
+    def _body(self, name: str, period) -> tuple[str, list]:
         columns = ", ".join(f'"{column}"' for column, _ in self.columns[name])
         dated = date_column(name)
         applied = period if dated else None
@@ -126,6 +139,30 @@ class Exposure:
         else:
             query, params = table_selection(self.source, self.info, name, dated, applied)
         return f"SELECT {columns} FROM ({query}) AS selected", params
+
+
+#: Colonnes de texte dont les modalités sont données au LLM et contrôlées dans les filtres.
+VALUE_COLUMNS = {"telco": ("gold_telco_customers", ("contract", "internet_type", "offer", "payment_method"))}
+MAX_VALUES = 12
+
+
+def published_values(db, exposure: Exposure) -> None:
+    """Complète ``exposure`` : kinds publiés avec leurs labels, et modalités des colonnes de ``VALUE_COLUMNS``."""
+    if MODEL_METRICS in exposure.columns:
+        body, params = exposure.cte(MODEL_METRICS, None)
+        for row in db.rows(f"SELECT DISTINCT kind, label FROM ({body}) AS scores ORDER BY kind, label", params):
+            labels = exposure.kinds.setdefault(row["kind"], [])
+            if row["label"] is not None:
+                labels.append(row["label"])
+    table, names = VALUE_COLUMNS.get(exposure.source, (None, ()))
+    for name in names:
+        if table not in exposure.columns or name not in exposure.column_names(table):
+            continue
+        body, params = exposure.cte(table, None)
+        rows = db.rows(f'SELECT DISTINCT "{name}" AS item FROM ({body}) AS data WHERE "{name}" IS NOT NULL ORDER BY 1 LIMIT {MAX_VALUES + 1}',
+                       params)
+        if len(rows) <= MAX_VALUES:
+            exposure.values[name] = [str(row["item"]) for row in rows]
 
 
 def introspect(db, source: str, info: dict, *, via_views: bool) -> Exposure:
@@ -172,50 +209,24 @@ def _registry(source: str, alias: str, source_expression: str) -> str:
             f"AND c._source={source_expression} AND c.batch_id={alias}.batch_id)")
 
 
+def _tables_present(source: str) -> str:
+    """Vrai si tous les objets Gold de la source existent (tables ou vues dbt)."""
+    return " AND ".join(f"to_regclass('gold.{name}') IS NOT NULL" for name in TABLES[source])
+
+
 def reader_script() -> str:
     """Script idempotent : schéma ``copilot``, une vue par objet exposé, rôle ``copilot_reader``."""
-    views = ["published_batches"]
     lines = [
         "-- T20 : vues du Copilot et rôle de lecture à privilèges minimaux (PostgreSQL).",
         "-- Fichier généré par app.agents.copilot.exposure.reader_script() ; un test vérifie qu'il est à jour.",
-        "-- Idempotent : à rejouer après chaque modification des colonnes exposées.",
+        "-- Idempotent : à rejouer après chaque modification des colonnes exposées et après la première",
+        "-- publication d'une source, dont les vues sont ignorées tant que son Gold n'existe pas.",
         "-- Chaque vue ne montre que le lot publié de sa source, les clients du registre de la source et les",
         "-- colonnes autorisées ; la colonne _source ne sert qu'au filtrage interne.",
         "",
         "BEGIN;",
         "",
         "CREATE SCHEMA IF NOT EXISTS copilot;",
-        "",
-        "-- Publication en cours par source (lue par le backend pour le bloc de contexte, jamais par le SQL du LLM).",
-        "CREATE OR REPLACE VIEW copilot.published_batches WITH (security_barrier) AS",
-        f"    {PUBLISHED};",
-        "",
-    ]
-    for source, tables in TABLES.items():
-        for name, (columns, _) in tables.items():
-            selected = ", ".join(f't."{column}"' for column in (*KEYS, *columns))
-            registry = "" if name == CUSTOMER_TABLES[source] else f"\n      AND {_registry(source, 't', 't._source')}"
-            lines += [
-                f"CREATE OR REPLACE VIEW copilot.{name} WITH (security_barrier) AS",
-                f"    SELECT {selected}",
-                f"    FROM gold.{name} t",
-                f"    JOIN ({PUBLISHED}) p ON p.source=t._source AND p.batch_id=t.batch_id",
-                f"    WHERE t._source='{source}'{registry};",
-                "",
-            ]
-            views.append(name)
-    registries = "\n         OR ".join(f"(m.source='{source}' AND {_registry(source, 'm', 'm.source')})" for source in TABLES)
-    model_columns = ", ".join(f'm."{column}"' for column in MODEL_COLUMNS)
-    dictionary_columns = ", ".join(f'd."{column}"' for column in DICTIONARY_COLUMNS)
-    lines += [
-        f"CREATE OR REPLACE VIEW copilot.{MODEL_METRICS} WITH (security_barrier) AS",
-        f"    SELECT {model_columns}",
-        "    FROM app_read.model_metrics m",
-        f"    JOIN ({PUBLISHED}) p ON p.source=m.source AND p.batch_id=m.batch_id AND p.data_origin=m.data_origin",
-        f"    WHERE {registries};",
-        "",
-        f"CREATE OR REPLACE VIEW copilot.{DICTIONARY} WITH (security_barrier) AS",
-        f"    SELECT {dictionary_columns} FROM gold.gold_indicator_dictionary d;",
         "",
         "DO $$",
         "BEGIN",
@@ -233,7 +244,49 @@ def reader_script() -> str:
         "REVOKE ALL ON ALL TABLES IN SCHEMA public FROM copilot_reader;",
         "REVOKE ALL ON ALL TABLES IN SCHEMA copilot FROM copilot_reader;",
         "GRANT USAGE ON SCHEMA copilot TO copilot_reader;",
+        "",
+        "-- Publication en cours par source (lue par le backend pour le bloc de contexte, jamais par le SQL du LLM).",
+        "CREATE OR REPLACE VIEW copilot.published_batches WITH (security_barrier) AS",
+        f"    {PUBLISHED};",
+        "GRANT SELECT ON copilot.published_batches TO copilot_reader;",
+        "",
     ]
-    lines += [f"GRANT SELECT ON copilot.{name} TO copilot_reader;" for name in (*views, MODEL_METRICS, DICTIONARY)]
-    lines += ["", "COMMIT;", ""]
+    for source, tables in TABLES.items():
+        lines += ["DO $source$", "BEGIN", f"IF {_tables_present(source)} THEN"]
+        for name, (columns, _) in tables.items():
+            selected = ", ".join(f't."{column}"' for column in (*KEYS, *columns))
+            registry = "" if name == CUSTOMER_TABLES[source] else f"\n      AND {_registry(source, 't', 't._source')}"
+            lines += [
+                f"CREATE OR REPLACE VIEW copilot.{name} WITH (security_barrier) AS",
+                f"    SELECT {selected}",
+                f"    FROM gold.{name} t",
+                f"    JOIN ({PUBLISHED}) p ON p.source=t._source AND p.batch_id=t.batch_id",
+                f"    WHERE t._source='{source}'{registry};",
+                f"GRANT SELECT ON copilot.{name} TO copilot_reader;",
+            ]
+        lines += ["END IF;", "END", "$source$;", ""]
+    model_columns = ", ".join(f'm."{column}"' for column in MODEL_COLUMNS)
+    dictionary_columns = ", ".join(f'd."{column}"' for column in DICTIONARY_COLUMNS)
+    lines += ["DO $models$", "DECLARE", "    registries text := 'false';", "BEGIN"]
+    for source in TABLES:
+        lines += [f"    IF {_tables_present(source)} THEN",
+                  f"        registries := registries || $sql$\n         OR (m.source='{source}' AND {_registry(source, 'm', 'm.source')})$sql$;",
+                  "    END IF;"]
+    lines += [
+        f"    EXECUTE $sql$CREATE OR REPLACE VIEW copilot.{MODEL_METRICS} WITH (security_barrier) AS",
+        f"    SELECT {model_columns}",
+        "    FROM app_read.model_metrics m",
+        f"    JOIN ({PUBLISHED}) p ON p.source=m.source AND p.batch_id=m.batch_id AND p.data_origin=m.data_origin",
+        "    WHERE $sql$ || registries;",
+        "END",
+        "$models$;",
+        f"GRANT SELECT ON copilot.{MODEL_METRICS} TO copilot_reader;",
+        "",
+        f"CREATE OR REPLACE VIEW copilot.{DICTIONARY} WITH (security_barrier) AS",
+        f"    SELECT {dictionary_columns} FROM gold.gold_indicator_dictionary d;",
+        f"GRANT SELECT ON copilot.{DICTIONARY} TO copilot_reader;",
+        "",
+        "COMMIT;",
+        "",
+    ]
     return "\n".join(lines)

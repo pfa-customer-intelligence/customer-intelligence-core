@@ -1,7 +1,7 @@
 # Contrat v1 — Segmentation client (T15)
 
 Statut : `segmentation-v1`, rédigé pour la relecture T15 (issue #15). Version des règles :
-`bank_activity_v1` (règle comportementale TTRS), `risk_value_v1` (croisement risque /
+`bank_activity_v1` (règle comportementale TTRS), `risk_value_v2` (croisement risque /
 valeur, sources churn T11 et CLV T13) et `telco_segmentation_v1` (règles Telco, §8). Le
 module lit la remise TTRS de T04 (`../data/bank/remise-bank/`, contrat `bank-ttrs-0.1`),
 l'export Telco `telco_clean` de T01 (§8) et, pour la règle risque / valeur, les sorties
@@ -143,7 +143,7 @@ agrégats** : aucun identifiant client, aucun montant. Sections :
 Les clients inéligibles à une date ne sont jamais comptés dans les segments, ne créent
 pas de faux `no_history` et ne sont pas comptés dans `common_eligible`.
 
-## 5. Segmentation risque / valeur `risk_value_v1`
+## 5. Segmentation risque / valeur `risk_value_v2`
 
 Le croisement churn / valeur utilise **uniquement des entrées de même source**,
 compatibles en date de référence et en provenance (`data_origin`). Le croisement est
@@ -162,23 +162,40 @@ Entrées : churn T11 (`customer_key`, `prediction_at`, `probability`, `data_orig
 
 | Segment | Condition |
 | --- | --- |
-| `high_risk_high_value` | `probability >= risk_threshold` (0,5) et `revenue_clv > value_threshold` (0) |
+| `high_risk_high_value` | `probability >= risk_threshold` (0,5) et `revenue_clv > value_threshold` |
 | `high_risk_low_value` | `probability >= risk_threshold` et `revenue_clv <= value_threshold` |
 | `low_risk_high_value` | `probability < risk_threshold` et `revenue_clv > value_threshold` |
 | `low_risk_low_value` | `probability < risk_threshold` et `revenue_clv <= value_threshold` |
 | `unscored` | Score churn ou CLV manquant / non calculable : `segment_reason` explicite |
 
+`value_threshold` = **médiane des CLV calculables du lot** (tous les clients qui ont une CLV, avant croisement).
+Elle est recalculée à chaque lot et enregistrée dans chaque ligne (`value_threshold`), dans le rapport
+(`rule.value_threshold`, `rule.value_threshold_method`) et dans `explanations` à la publication. Une CLV
+égale à la médiane est « valeur faible ». Sans aucune CLV calculable, le seuil est nul et tous les clients
+sont `unscored`. Le seuil de risque reste 0,5.
+
+`risk_value_v1` utilisait un seuil de 0 : toutes les CLV étant positives, « valeur faible » n'existait jamais.
+« Valeur forte » est donc **relatif au lot** : un même client peut changer de classe d'un lot à l'autre.
+
 Motifs `unscored` : `no_churn_score` (churn manquant ou client non éligible à la
 prédiction churn), `no_clv` (client absent du CLV), `clv_unavailable:<motif>` (CLV non
-calculable, ex. `no_survival_model` pour KKBox faute de modèle de survie ; voir contrat
-CLV v1). Aucune valeur de score n'est inventée.
+calculable, ex. `no_survival_model` pour KKBox faute de modèle de survie, `already_churned`
+ou `horizon_beyond_follow_up` pour Telco ; voir contrat CLV v1). Aucune valeur de score
+n'est inventée.
+
+```sh
+python -m models.segmentation.risk_value --churn <scores.parquet> --clv <clv.parquet> --as-of <date du churn> --output <risk_value.parquet> --report <risk_value.json>
+```
+
+`--as-of` date une CLV qui n'a pas de colonne de date (Telco). C'est la date du calcul,
+pas une date d'observation ; elle doit être égale à `prediction_at` du churn.
 
 ### Résultat par source
 
 | Source | Risque / valeur | Raison |
 | --- | --- | --- |
 | `kkbox` | Oui, sous conditions | Churn T11 `observed` et revenu T13 ; `revenue_clv` nul avec `no_survival_model` pour KKBox (libellé `unscored`), `amount_unit = source` |
-| `telco` | Oui, sous conditions | Churn T11 et CLV T13 sur Telco synthétique (`data_origin = synthetic`) ; jamais croisé avec du observé |
+| `telco` | Oui, sous conditions | Churn T32 et CLV T13 sur Telco synthétique (`data_origin = synthetic`) ; jamais croisé avec du observé |
 | `bank` (TTRS) | **Non** | TTRS ne fournit ni churn, ni CLV, ni revenu/marge/devise (contrat CLV v1) : seul le module comportemental `bank_activity_v1` s'applique, indépendamment |
 | `amex` | **Non applicable** | Le score de défaut AmEx (T14, contrat `amex-default-v1`) est un score de défaut expérimental, distinct du churn : il n'entre pas dans la règle risque / valeur |
 

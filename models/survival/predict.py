@@ -4,7 +4,7 @@ Pour chaque client d'ancienneté actuelle T (mois) et chaque horizon h :
 
     P(encore client à T + h | client à T) = S(T + h | x) / S(T | x)
 
-avec le modèle de Cox retenu. La sortie ne donne **jamais** de date de départ ni de durée
+avec le modèle de Cox retenu (``survival_v2``). La sortie ne donne **jamais** de date de départ ni de durée
 « restante » ponctuelle : seulement des probabilités à horizons explicites.
 
 Une probabilité reste **nulle** (jamais un zéro artificiel) avec un motif dans
@@ -13,7 +13,7 @@ Une probabilité reste **nulle** (jamais un zéro artificiel) avec un motif dans
 | Motif | Condition |
 | --- | --- |
 | ``invalid_tenure`` | ancienneté manquante ou négative |
-| ``no_features`` | aucune variable de ``survival_features_v1`` renseignée |
+| ``no_features`` | aucune variable de ``survival_features_v2`` renseignée |
 | ``already_churned`` | ``Churn = 1`` dans l'entrée : le client est déjà parti |
 | ``horizon_beyond_follow_up`` | T + h dépasse l'ancienneté maximale vue à l'apprentissage ; seuls ces horizons restent nuls |
 
@@ -32,7 +32,7 @@ from .dataset import (
     DURATION_COLUMN, DURATION_UNIT, EVENT_COLUMN, FEATURE_VERSION, FEATURES, HORIZONS_MONTHS, customer_keys,
     read_telco, transform, validate_feature_columns,
 )
-from .train import MODEL_FILE, SurvivalModel, cox_cumulative_hazard, file_digest, output_outside_repo
+from .train import MODEL_FILE, SURVIVAL_VERSION, SurvivalModel, file_digest, output_outside_repo, relative_risk
 
 SURVIVAL_COLUMNS = [f"survival_{h}m" for h in HORIZONS_MONTHS]
 OUTPUT_COLUMNS = ["customer_key", "tenure_months", *SURVIVAL_COLUMNS, "horizon_unit", "model_version",
@@ -42,8 +42,10 @@ OUTPUT_COLUMNS = ["customer_key", "tenure_months", *SURVIVAL_COLUMNS, "horizon_u
 def load_model(model_dir: Path) -> tuple[SurvivalModel, dict]:
     """Charge le modèle après vérification de son empreinte et du contrat de variables."""
     metadata = json.loads((Path(model_dir) / "model_metadata.json").read_text(encoding="utf-8"))
+    if metadata.get("survival_version") != SURVIVAL_VERSION:
+        raise ValueError("Modèle refusé : survival_v2 (entrée retardée) attendu.")
     if metadata.get("feature_version") != FEATURE_VERSION or metadata.get("features") != FEATURES:
-        raise ValueError("Le modèle doit utiliser le même contrat de variables (survival_features_v1).")
+        raise ValueError("Le modèle doit utiliser le même contrat de variables (survival_features_v2).")
     if list(metadata.get("horizons_months", [])) != list(HORIZONS_MONTHS):
         raise ValueError("Horizons du modèle différents de 3, 6 et 12 mois.")
     path = Path(model_dir) / MODEL_FILE
@@ -59,15 +61,14 @@ def load_model(model_dir: Path) -> tuple[SurvivalModel, dict]:
 def conditional_survival(model: SurvivalModel, frame: pd.DataFrame, tenure: np.ndarray, horizons) -> np.ndarray:
     """Matrice lignes × horizons de S(T + h) / S(T) = exp(-(H0(T + h) - H0(T)) × risque relatif).
 
-    ``frame`` : lignes à évaluer (variables ``survival_features_v1``) ; ``tenure`` : ancienneté T
+    ``frame`` : lignes à évaluer (variables ``survival_features_v2``) ; ``tenure`` : ancienneté T
     de chaque ligne, en mois ; ``horizons`` : h en mois. Aucun masque n'est appliqué : l'appelant
     écarte les horizons au-delà du suivi de l'apprentissage.
     """
-    hazard = model.cox.predict_partial_hazard(transform(model.preprocessor, frame)).to_numpy()
-    baseline = cox_cumulative_hazard(model.cox)
+    hazard = relative_risk(model.cox, transform(model.preprocessor, frame))
     start = np.asarray(tenure, dtype="float64")
     end = start[:, None] + np.asarray(horizons, dtype="float64")[None, :]
-    return np.exp(-(baseline.at(end) - baseline.at(start)[:, None]) * hazard[:, None])
+    return np.exp(-(model.baseline.at(end) - model.baseline.at(start)[:, None]) * hazard[:, None])
 
 
 def predict(telco: pd.DataFrame, model: SurvivalModel, metadata: dict) -> pd.DataFrame:

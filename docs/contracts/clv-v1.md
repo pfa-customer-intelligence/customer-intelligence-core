@@ -25,10 +25,10 @@ S(T + m) / S(T) est la probabilité d'être encore client à T + m sachant qu'il
 
 ## Survie conditionnelle et limites
 
-La CLV hérite des limites du modèle T12 ([contrat survie v1](survival-v1.md)) :
+La CLV hérite des limites du modèle T12 ([contrat survie v2](survival-v2.md)) :
 
 - ancienneté plafonnée à 72 mois : si T + H dépasse l'ancienneté maximale vue à l'apprentissage, la CLV n'est pas calculée (`horizon_beyond_follow_up`) plutôt que tronquée ;
-- troncature à gauche non corrigée : seuls les clients présents pendant le trimestre figurent dans l'extrait ;
+- la survie corrige la troncature à gauche (modèle `survival_v2`, entrée retardée) : un modèle plus ancien est refusé. Elle prolonge sur 12 mois un risque mesuré sur un seul trimestre ;
 - un seul trimestre, données fictives (`data_origin = synthetic`).
 
 ## Sortie Telco
@@ -58,7 +58,7 @@ Une ligne par client de l'entrée, **sans aucune colonne de date**. L'entrée ne
 | Motif | Condition |
 | --- | --- |
 | `invalid_tenure` | Ancienneté manquante ou négative |
-| `no_features` | Aucune variable `survival_features_v1` renseignée |
+| `no_features` | Aucune variable `survival_features_v2` renseignée |
 | `already_churned` | `Churn = 1` dans l'entrée : le client est déjà parti |
 | `invalid_revenue` | `Monthly Charge` manquante, non numérique ou négative |
 | `horizon_beyond_follow_up` | T + H dépasse l'ancienneté maximale de l'apprentissage |

@@ -2,6 +2,8 @@
 
 from datetime import date, timedelta
 from tempfile import TemporaryDirectory
+import tempfile
+from pathlib import Path
 import unittest
 
 import duckdb
@@ -128,7 +130,7 @@ class ReportTest(unittest.TestCase):
             self.assertFalse(report["risk_value"]["bank"]["supported"])
             self.assertFalse(report["risk_value"]["amex"]["supported"])
             self.assertTrue(report["risk_value"]["kkbox"]["supported"])
-            self.assertEqual(report["risk_value"]["rule_version"], "risk_value_v1")
+            self.assertEqual(report["risk_value"]["rule_version"], "risk_value_v2")
             for note in report["notes"]:
                 self.assertIsInstance(note, str)
             self.assertNotIn("amount_raw", text)
@@ -161,13 +163,53 @@ class RiskValueTest(unittest.TestCase):
         clv = self.clv(unavailable=(None, None, None), revenue=(50.0, 10.0, 5.0))
         frame, report = risk_value_segments(pd.DataFrame(self.churn()), clv)
         segments = frame["segment"].tolist()
-        self.assertEqual(segments, ["high_risk_high_value", "low_risk_high_value",
+        self.assertEqual(segments, ["high_risk_high_value", "low_risk_low_value",
                                     "unscored"])
         self.assertEqual(frame.loc[2, "segment_reason"], "no_churn_score")
         self.assertEqual(report["scored_both"], 2)
         self.assertEqual(report["source"], "kkbox")
-        self.assertEqual(report["rule"]["rule_version"], "risk_value_v1")
+        self.assertEqual(report["rule"]["rule_version"], "risk_value_v2")
         self.assertEqual(report["segments"]["high_risk_high_value"]["clients"], 1)
+        # Médiane de tout le lot (5, 10, 50), client sans churn compris.
+        self.assertEqual(report["rule"]["value_threshold"], 10.0)
+        self.assertEqual(report["clv_computable"], 3)
+        self.assertTrue(frame["value_threshold"].eq(10.0).all())
+
+    def test_four_segments_exist_and_unavailable_clv_is_outside_the_median(self):
+        import pandas as pd
+        keys = [f"telco:{index}" for index in range(5)]
+        common = {"customer_key": keys, "data_origin": "synthetic"}
+        churn = pd.DataFrame({**common, "prediction_at": "2020-03-01", "probability": [0.9, 0.9, 0.1, 0.1, 0.9]})
+        clv = pd.DataFrame({**common, "as_of": "2020-03-01", "revenue_clv": [40.0, 10.0, 30.0, 20.0, None],
+                            "amount_unit": "source", "unavailable_reason": [None] * 4 + ["already_churned"]})
+        frame, report = risk_value_segments(churn, clv)
+        self.assertEqual(report["rule"]["value_threshold"], 25.0)
+        self.assertEqual(frame["segment"].tolist(), ["high_risk_high_value", "high_risk_low_value",
+                                                      "low_risk_high_value", "low_risk_low_value", "unscored"])
+
+    def test_cli_dates_an_undated_clv_and_checks_it(self):
+        import pandas as pd
+        from .risk_value import run_risk_value
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            churn = pd.DataFrame(self.churn("telco", origin="synthetic"))
+            clv = self.clv("telco", origin="synthetic", unavailable=(None, "already_churned", "horizon_beyond_follow_up"),
+                           revenue=(50.0, None, None)).drop(columns="as_of")
+            churn.to_parquet(folder / "churn.parquet")
+            clv.to_parquet(folder / "clv.parquet")
+            paths = (folder / "churn.parquet", folder / "clv.parquet")
+            date = pd.Timestamp(churn["prediction_at"].iloc[0]).date().isoformat()
+            with self.assertRaisesRegex(ValueError, "--as-of"):
+                run_risk_value(*paths, folder / "a.parquet", folder / "a.json")
+            with self.assertRaises(ValueError):
+                run_risk_value(*paths, folder / "b.parquet", folder / "b.json", "1999-01-01")
+            run_risk_value(*paths, folder / "c.parquet", folder / "c.json", date)
+            frame = pd.read_parquet(folder / "c.parquet")
+            self.assertEqual(frame["segment"].tolist(), ["high_risk_low_value", "unscored", "unscored"])
+            self.assertTrue(frame["value_threshold"].eq(50.0).all())
+            self.assertEqual(frame.loc[1, "segment_reason"], "clv_unavailable:already_churned")
+            with self.assertRaisesRegex(ValueError, "nouveaux fichiers"):
+                run_risk_value(*paths, folder / "c.parquet", folder / "c.json", date)
 
     def test_kkbox_null_clv_is_documented_unavailable(self):
         import pandas as pd
@@ -175,6 +217,8 @@ class RiskValueTest(unittest.TestCase):
         self.assertEqual(set(frame["segment"]), {"unscored"})
         self.assertTrue(frame["segment_reason"].tolist()[0].startswith("clv_unavailable:"))
         self.assertEqual(report["scored_both"], 0)
+        self.assertIsNone(report["rule"]["value_threshold"])
+        self.assertTrue(frame["value_threshold"].isna().all())
         self.assertEqual(report["reasons"]["clv_unavailable:no_survival_model"], 2)
         self.assertEqual(report["reasons"]["no_churn_score"], 1)
 

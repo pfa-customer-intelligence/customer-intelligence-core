@@ -51,7 +51,7 @@
   ],
   "input_fingerprint": "0968f950497f5ed78412976d2c533750c7e80fa0fae89783461e36a03fd78cbf",
   "input_is_simulated": true,
-  "input_provenance": "Jeu synthétique T16 — aucun client réel, scores factices aux colonnes des sorties T11 (churn), T13 (CLV) et T15 (risk_value_v1).",
+  "input_provenance": "Jeu synthétique T16 — aucun client réel, scores factices aux colonnes des sorties T11 (churn), T13 (CLV) et T15 (risk_value_v2).",
   "input_schema_version": "offers_input_v1",
   "rules_fingerprint": "a6f3cfabc1a32bd55930575a120e056f4b21e2b82ee5b5f26eaec9b93b1a9f4a",
   "rules_version": "offers_rules_v1",

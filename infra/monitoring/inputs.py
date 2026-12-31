@@ -1234,7 +1234,7 @@ def load_batch(
     """Charge, selectionne, valide et joint un lot de reference ou courant."""
     score = resolve_score(score_kind, source)
     kkbox_expiry_rule = source == "kkbox" and score.kind == "churn_probability"
-    contract = source_contract(source)
+    contract = source_contract(source, score.kind)
     features_raw_all = _normalize_native_columns(read_table(path, role))
     if features_raw_all.empty:
         raise MonitoringInputError("lot_vide", f"Le lot {role} est vide (0 ligne).", details={"role": role})

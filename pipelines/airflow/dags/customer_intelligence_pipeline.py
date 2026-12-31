@@ -115,7 +115,7 @@ def task_check(**context) -> None:
 
 def task_publish(**context) -> None:
     """Reconstruit le Gold publié, puis inscrit le lot au journal dans une transaction."""
-    from pipelines.airflow.publication import apply_schema, publish_batch
+    from pipelines.airflow.publication import apply_schema, publish_batch, restore_copilot_views
 
     source, _ = run_parameters(context)
     batch_pk = imported_batch_pk(context)
@@ -123,6 +123,7 @@ def task_publish(**context) -> None:
     run_dbt("seed")
     run_dbt("run", "--select", *model_selection(source))
     published = publish_batch(batch_pk)
+    restore_copilot_views()
     LOGGER.info("Lot %s %s", batch_pk, "publié" if published else "déjà publié : rien n'a changé")
 
 

@@ -39,7 +39,7 @@ T13 et T15, sans couche intermédiaire. Un jeu synthétique est fourni dans
 | `provenance` | chaîne | origine des scores, jamais une donnée personnelle |
 | `churn[]` | table | sortie churn T11, au moins une ligne |
 | `clv[]` | table | sortie CLV T13 |
-| `segments[]` | table | segments T15 `risk_value_v1` |
+| `segments[]` | table | segments T15 `risk_value_v2` |
 | `customer_state[]` | table | état opérationnel du client (hors scores) |
 
 Chaque table est une liste d'objets JSON ou, en Python, un DataFrame (lu par
@@ -66,6 +66,10 @@ Une valeur nulle (`probability`, `revenue_clv`) n'est **jamais remplacée par
 zéro** ni par une offre inventée : elle produit l'un de ces motifs. Un client
 absent de `customer_state` est écarté (`customer_inactive`,
 `missing_proposal_state`, `missing_last_action_date`).
+
+`no_prior_action = true` (facultatif) signale un historique lu et vide : aucun délai
+n'est alors à respecter. Sans ce champ, une `last_action_at` nulle reste une date
+inconnue et écarte le client. Aucune date n'est inventée.
 
 ### Contrôles de croisement (T15 §5)
 
@@ -99,7 +103,7 @@ scénario. Coûts telco : 10, 25 et 5 ; coûts kkbox (démonstration) : 30, 45 e
 | `churn_min` | `>=` | seuil minimal de risque |
 | `churn_max` | `<=` | seuil maximal de risque |
 | `clv_min` | `>=` sur `revenue_clv` | seuil minimal de valeur, **par source** (`{"telco": …, "kkbox": …}`) dans l'unité de la source |
-| `segments` | appartenance | segments T15 `risk_value_v1` autorisés |
+| `segments` | appartenance | segments T15 `risk_value_v2` autorisés |
 | `active_required` | `active is True` | client actif obligatoire |
 | `exclude_in_progress` | `proposal_in_progress is not True` | pas de doublon actif |
 | `min_days_since_last_action` | `>=` | délai minimal depuis la dernière action |

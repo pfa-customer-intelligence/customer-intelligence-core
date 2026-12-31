@@ -1,6 +1,8 @@
-# Contrat proposé T12 — Survie v1
+# Contrat T12 / T32 — Survie v2
 
 Le modèle de survie donne, pour chaque client, des **probabilités** de rester client à des horizons explicites. Il n'annonce jamais de date de départ certaine ni de durée « restante » ponctuelle. Code : `models/survival/`.
+
+**Changement de v1 à v2 (T32)** : les clients ne sont plus comptés à risque depuis le mois 0, mais depuis leur entrée dans la fenêtre observée. Un modèle v1 est refusé par `predict.py` (`survival_version` attendue : `survival_v2`). Résultats et comparaison : [rapport](../../models/survival/reports/telco_survival_v2.md).
 
 ## Telco (apprentissage et évaluation)
 
@@ -9,31 +11,38 @@ Le modèle de survie donne, pour chaque client, des **probabilités** de rester 
 | Élément | Définition |
 | --- | --- |
 | Durée | `Tenure in Months`, ancienneté en mois à la fin du trimestre observé (strictement positive) |
+| Entrée | `max(Tenure in Months - 3, 0)` : le client n'est à risque que pendant le trimestre observé. **Hypothèse : fenêtre d'observation de 3 mois** |
 | Événement | `Churn = 1` : départ pendant le trimestre |
 | Censure | À droite, à l'ancienneté, pour tous les autres clients (`Churn = 0`), y compris les 454 clients arrivés dans le trimestre |
 | Origine | `synthetic`, imposée par la source (jeu fictif IBM) |
 
-**Variables `survival_features_v1`** (liste explicite dans `models/survival/dataset.py`) : 23 numériques (imputation médiane puis standardisation) et 5 catégorielles (`Contract`, `Gender`, `Internet Type`, `Offer`, `Payment Method` ; modalité la plus fréquente, puis encodage 0/1 sans la première modalité). Toutes les transformations sont ajustées sur l'apprentissage seulement.
+**Variables `survival_features_v2`** (liste explicite dans `models/survival/dataset.py`) : 23 numériques (imputation médiane puis standardisation) et 4 catégorielles (`Contract`, `Gender`, `Internet Type`, `Payment Method` ; modalité la plus fréquente, puis encodage 0/1 sans la première modalité). Toutes les transformations sont ajustées sur l'apprentissage seulement.
 
 | Exclusion | Colonnes |
 | --- | --- |
 | Identifiants et localisation | `customer_key`, `source`, `Customer ID`, `City`, `Zip Code`, `Latitude`, `Longitude` |
 | Fuites (`models.churn.telco`) | `Satisfaction Score`, `Churn`, `Customer Status`, `Churn Reason`, `Churn Category`, `Churn Score`, `CLTV` |
 | Cumuls qui encodent l'ancienneté | `Total Charges`, `Total Revenue`, `Total Long Distance Charges`, `Total Extra Data Charges`, `Total Refunds`, `Number of Referrals`, `Referred a Friend` |
+| Modalités qui découpent l'ancienneté | `Offer` |
 | Durée | `Tenure in Months` |
+
+**Passage de v1 à v2** : `survival_features_v1` contenait `Offer`. Sur les 7 043 clients, chaque offre correspond à une plage d'ancienneté : Offer E = 1 à 10 mois, D = 10 à 23, C = 24 à 39, B = 40 à 65, A = 66 à 72. La variable donnait donc la durée au modèle. Elle est exclue pour cette raison, et non à cause d'un score. `predict.py` refuse un modèle entraîné avec la v1.
 
 **Partitions** : aléatoires 60/20/20, stratifiées sur `Churn`, graine 42. Telco ne couvre qu'un trimestre : aucune partition chronologique n'est possible, c'est une limite.
 
-**Modèles** : Kaplan-Meier (référence, sans variable) et Cox à pénalité ridge (lifelines). Le `penalizer` est choisi parmi 0,001, 0,01, 0,1 et 1 sur la validation (C-index maximal, le plus fort à égalité). Le test final n'est utilisé qu'une fois, après ce choix.
+**Modèles**, tous deux avec entrée retardée (ensemble à risque {entrée < t ≤ durée}) : Kaplan-Meier (référence, sans variable) et Cox à pénalité ridge (coefficients lifelines, `entry_col`). Le risque de base est calculé par notre fonction `breslow_cumulative_hazard`, car celui de lifelines 0.30.3 ignore l'entrée. Le `penalizer` est choisi parmi 0,001, 0,01, 0,1 et 1 sur la validation (C-index tronqué maximal, le plus fort à égalité). Le test final n'est utilisé qu'une fois, après ce choix.
 
 **Évaluation** (validation et test, pour les deux modèles) :
 
-- C-index de Harrell ;
-- Brier IPCW à 3, 6 et 12 mois (Graf et al.), avec G = Kaplan-Meier de la censure sur l'apprentissage ; Brier intégré de 1 à 12 mois (trapèzes sur les mois entiers, divisé par 11) ;
-- calibration à 3, 6 et 12 mois : moyenne de S(t) prédite contre Kaplan-Meier observé sur la partition ;
+- C-index limité aux paires où les deux clients sont à risque au même moment ;
+- probabilité de départ sur la fenêtre observée, `1 − S(durée) / S(entrée)` : moyenne prédite contre taux observé, score de Brier et calibration par dixième de risque ;
 - effectifs, événements et part censurée par partition.
 
-**Limites connues** : jeu fictif d'un seul trimestre, en Californie. L'extrait ne contient que les clients présents pendant le trimestre : les clients partis avant n'y figurent pas (troncature à gauche non corrigée), ce qui peut biaiser S(t) aux faibles anciennetés. L'ancienneté est plafonnée à 72 mois.
+**Contrôle bloquant** : sur l'apprentissage, la somme des risques cumulés doit être à moins de 1 % des départs observés, et la somme des probabilités à moins de 25 %. Sinon l'entraînement s'arrête sans écrire de modèle.
+
+Les Brier IPCW et le C-index de Harrell de la v1 sont retirés : ils supposaient un suivi depuis le mois 0.
+
+**Limites connues** : les horizons de 6 et 12 mois prolongent un risque mesuré sur un seul trimestre, sans vérification possible ; jeu fictif d'un seul trimestre, en Californie. L'extrait ne contient que les clients présents pendant le trimestre : les clients partis avant n'y figurent pas, d'où l'entrée retardée. Le mois exact du départ dans le trimestre n'est pas connu. L'ancienneté est plafonnée à 72 mois.
 
 ## Horizons et unité
 
@@ -61,7 +70,7 @@ Une ligne par client de l'entrée, **sans aucune colonne de date**.
 | Motif | Condition | Effet |
 | --- | --- | --- |
 | `invalid_tenure` | Ancienneté manquante ou négative | Trois probabilités nulles |
-| `no_features` | Aucune variable `survival_features_v1` renseignée | Trois probabilités nulles |
+| `no_features` | Aucune variable `survival_features_v2` renseignée | Trois probabilités nulles |
 | `already_churned` | `Churn = 1` dans l'entrée | Trois probabilités nulles |
 | `horizon_beyond_follow_up` | T + h dépasse l'ancienneté maximale de l'apprentissage | Seuls les horizons concernés sont nuls |
 

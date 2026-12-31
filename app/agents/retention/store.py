@@ -66,10 +66,21 @@ def finish_run(db: AppDatabase, run_id: str, status: str, result: dict[str, Any]
 # --- Propositions ---------------------------------------------------------------------------------
 
 def operational_state(db: AppDatabase, source: str) -> dict[str, dict[str, Any]]:
-    """Proposition active et date de la dernière proposition par client de la source (RET-02)."""
+    """Proposition active et dernière action par client de la source (RET-02).
+
+    Une action est une proposition, une décision, un événement de ticket ou un résultat de contact.
+    Un client absent du résultat n'a aucune action enregistrée.
+    """
     prefix = f"{source}:%"
-    last = db.rows("""SELECT customer_key, max(created_at) AS last_action_at FROM retention.proposals
-        WHERE source=? AND usage=? GROUP BY customer_key""", (source, USAGE))
+    last = db.rows("""SELECT customer_key, max(action_at) AS last_action_at FROM (
+        SELECT customer_key, created_at AS action_at FROM retention.proposals WHERE source=? AND usage=?
+        UNION ALL SELECT p.customer_key, d.decided_at FROM retention.proposal_decisions d
+            JOIN retention.proposals p ON p.proposal_id=d.proposal_id WHERE p.source=? AND p.usage=?
+        UNION ALL SELECT t.customer_key, e.created_at FROM retention.ticket_events e
+            JOIN retention.tickets t ON t.ticket_id=e.ticket_id WHERE t.source=?
+        UNION ALL SELECT t.customer_key, r.created_at FROM retention.ticket_results r
+            JOIN retention.tickets t ON t.ticket_id=r.ticket_id WHERE t.source=?
+        ) AS actions GROUP BY customer_key""", (source, USAGE, source, USAGE, source, source))
     active = {row["customer_key"] for row in db.rows(
         "SELECT customer_key FROM retention.active_proposals WHERE usage=? AND customer_key LIKE ?", (USAGE, prefix))}
     state = {row["customer_key"]: {"active": row["customer_key"] in active,

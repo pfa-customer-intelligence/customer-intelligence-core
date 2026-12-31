@@ -1,8 +1,8 @@
 """Vérification du parcours Telco (première chaîne XGBoost/SHAP du cahier des charges).
 
 Le cahier des charges prévoit une première chaîne de churn sur Telco, puis KKBox. Ce
-module **vérifie** ce que l'export Telco unique (T01) peut réellement supporter, sans
-entraîner de modèle ni revendiquer de métrique sur données réelles :
+module **vérifie** ce que l'export Telco unique (T01) peut réellement supporter. Le modèle
+est entraîné par ``telco_train.py`` (T32), sur ces mêmes limites :
 
 - `Satisfaction Score` est une enquête de fin de trimestre : elle peut être connue
   après le départ du client et constitue un risque de fuite (T01 le signale déjà) ;

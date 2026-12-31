@@ -57,7 +57,7 @@ AMEX_NUMERIC_FEATURES = ("n_statements",) + tuple(
     name for name in AMEX_FEATURES if name not in AMEX_CATEGORICAL_FEATURES
 )
 
-# Variables T12 / contrat survival-v1 (survival_features_v1).
+# Variables T12 / contrat survival-v2 (survival_features_v2).
 TELCO_NUMERIC_FEATURES = (
     "Age", "Avg Monthly GB Download", "Avg Monthly Long Distance Charges", "Dependents",
     "Device Protection Plan", "Internet Service", "Married", "Monthly Charge", "Multiple Lines",
@@ -67,7 +67,7 @@ TELCO_NUMERIC_FEATURES = (
     "Under 30", "Unlimited Data",
 )
 TELCO_CATEGORICAL_FEATURES = (
-    "Contract", "Gender", "Internet Type", "Offer", "Payment Method",
+    "Contract", "Gender", "Internet Type", "Payment Method",
 )
 
 # Variables T15 / contrat segmentation-v1 (bank_activity_v1), sortie de regle.
@@ -114,7 +114,7 @@ SOURCE_CONTRACTS: dict[str, SourceContract] = {
     ),
     "telco": SourceContract(
         source="telco",
-        feature_version="survival_features_v1",
+        feature_version="survival_features_v2",
         numerical_features=TELCO_NUMERIC_FEATURES,
         categorical_features=TELCO_CATEGORICAL_FEATURES,
     ),
@@ -124,6 +124,20 @@ SOURCE_CONTRACTS: dict[str, SourceContract] = {
         numerical_features=BANK_NUMERIC_FEATURES,
         categorical_features=BANK_CATEGORICAL_FEATURES,
     ),
+}
+
+# Le churn Telco (T32) ajoute l'anciennete aux variables de survie ; le croisement
+# risque / valeur part de ce score.
+TELCO_CHURN_CONTRACT = SourceContract(
+    source="telco",
+    feature_version="telco_churn_features_v1",
+    numerical_features=(*TELCO_NUMERIC_FEATURES, "Tenure in Months"),
+    categorical_features=TELCO_CATEGORICAL_FEATURES,
+)
+#: Scores dont les variables different de celles de leur source.
+SCORE_FEATURE_CONTRACTS: dict[tuple[str, str], SourceContract] = {
+    ("telco", "churn_probability"): TELCO_CHURN_CONTRACT,
+    ("telco", "risk_value_segment"): TELCO_CHURN_CONTRACT,
 }
 
 #: Segments publies par T15 pour la source bancaire (contrat segmentation-v1).
@@ -148,10 +162,11 @@ class ScoreContract:
 # Memes correspondances que MODEL_KINDS dans app/backend/app/model_metrics.py.
 SCORE_KINDS: dict[str, ScoreContract] = {
     "churn_probability": ScoreContract(
-        kind="churn_probability", sources=("kkbox",), unit="ratio", value_type="probability",
-        horizons={"kkbox": "30 jours après expiration"}, horizon_days={"kkbox": 30},
+        kind="churn_probability", sources=("kkbox", "telco"), unit="ratio", value_type="probability",
+        horizons={"kkbox": "30 jours après expiration", "telco": "trimestre observé"},
+        horizon_days={"kkbox": 30, "telco": 90},
         minimum=0.0, maximum=1.0, evaluation="binary",
-        label_aliases=("is_churn", "observed_outcome"),
+        label_aliases=("is_churn", "Churn", "observed_outcome"),
     ),
     "default_probability": ScoreContract(
         kind="default_probability", sources=("amex",), unit="ratio", value_type="probability",
@@ -210,11 +225,11 @@ SCORE_KINDS: dict[str, ScoreContract] = {
         allowed_categories={"telco": None, "bank": BANK_SEGMENTS},
     ),
     "risk_value_segment": ScoreContract(
-        kind="risk_value_segment", sources=("kkbox",), unit="catégorie", value_type="categorical",
-        horizons={"kkbox": None}, horizon_days={"kkbox": 0},
+        kind="risk_value_segment", sources=("kkbox", "telco"), unit="catégorie", value_type="categorical",
+        horizons={"kkbox": None, "telco": None}, horizon_days={"kkbox": 0, "telco": 0},
         evaluation="multiclass",
         label_aliases=("segment", "observed_outcome"),
-        allowed_categories={"kkbox": None},
+        allowed_categories={"kkbox": None, "telco": None},
     ),
 }
 
@@ -269,7 +284,8 @@ def resolve_score(kind: str, source: str) -> ResolvedScore:
     )
 
 
-def source_contract(source: str) -> SourceContract:
+def source_contract(source: str, score_kind: str | None = None) -> SourceContract:
+    """Variables d'une source, ou celles du score quand elles different (churn Telco)."""
     from .errors import MonitoringInputError
 
     if source not in SOURCE_CONTRACTS:
@@ -277,4 +293,4 @@ def source_contract(source: str) -> SourceContract:
             "source_inconnue",
             f"Source inconnue : {source}. Valeurs acceptees : {', '.join(SOURCES)}.",
         )
-    return SOURCE_CONTRACTS[source]
+    return SCORE_FEATURE_CONTRACTS.get((source, score_kind), SOURCE_CONTRACTS[source])

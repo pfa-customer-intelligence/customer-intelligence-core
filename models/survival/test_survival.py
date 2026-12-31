@@ -4,7 +4,7 @@
 2. exclusions des identifiants, des fuites et des cumuls ;
 3. transformations ajustées sur l'apprentissage seul ;
 4. test final indépendant du choix du modèle ;
-5. Kaplan-Meier et Brier IPCW sur un exemple calculé à la main ;
+5. Kaplan-Meier, Breslow et C-index avec entrée retardée, calculés à la main ;
 6. survie conditionnelle dans [0, 1], décroissante avec l'horizon, sans colonne de date ;
 7. règles KKBox (renouvelé, départ, censuré, sans inscription) ;
 8. chaîne train → predict de bout en bout, sorties hors du dépôt.
@@ -20,39 +20,44 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from lifelines import KaplanMeierFitter
+from lifelines import CoxPHFitter, KaplanMeierFitter
 
 from models.churn.telco import EXCLUDED_COLUMNS, LEAKAGE_COLUMNS
 
 from .dataset import (
-    CATEGORICAL_FEATURES, CUMULATIVE_COLUMNS, FEATURES, IDENTIFIER_COLUMNS, NUMERIC_FEATURES, fit_preprocessor,
-    split, survival_frame,
+    CATEGORICAL_FEATURES, CUMULATIVE_COLUMNS, EXCLUDED_FROM_FEATURES, FEATURE_VERSION, FEATURES, IDENTIFIER_COLUMNS,
+    NUMERIC_FEATURES, TENURE_ENCODING_COLUMNS, fit_preprocessor, split, survival_frame, transform, verify_real_telco,
 )
 from .kkbox import build_durations
 from .predict import OUTPUT_COLUMNS, SURVIVAL_COLUMNS, load_model, predict, run_prediction
 from .train import (
-    brier_ipcw, censoring_distribution, cox_survival, integrated_brier, kaplan_meier, output_outside_repo,
-    run_training, train,
+    at_risk, breslow_cumulative_hazard, calibration_by_risk, check_training_departures, cox_survival, evaluate,
+    kaplan_meier, output_outside_repo, relative_risk, run_training, train, truncated_c_index, window_hazard,
 )
 
 FAKE_REVISION = "0123456789abcdef0123456789abcdef01234567"
 
 
-def synthetic_telco(rows: int = 600, seed: int = 7) -> pd.DataFrame:
-    """``telco_clean`` fictif (45 colonnes), suivant un vrai processus de survie censuré.
+def synthetic_monthly_rate(contract, charge):
+    """Risque mensuel vrai du générateur."""
+    return 0.02 * np.exp(1.4 * (np.asarray(contract) == "Month-to-Month") + 0.02 * (np.asarray(charge) - 70))
 
-    Départ latent exponentiel, de risque lié au contrat et à la facture ; fin
-    d'observation uniforme sur 1 à 72 mois ; ancienneté = minimum des deux, arrondie au
-    mois supérieur ; ``Churn = 1`` si le départ précède la fin d'observation.
+
+def synthetic_telco(rows: int = 600, seed: int = 7) -> pd.DataFrame:
+    """``telco_clean`` fictif (45 colonnes), observé pendant un seul trimestre comme Telco.
+
+    Chaque client est présent au début du trimestre à une ancienneté de 0 à 69 mois : ceux partis
+    avant n'existent pas dans l'extrait. Départ exponentiel ensuite, de risque lié au contrat et à
+    la facture ; ``Churn = 1`` s'il survient dans les 3 mois, à l'ancienneté du mois de départ.
     """
     rng = np.random.default_rng(seed)
     contract = rng.choice(["Month-to-Month", "One Year", "Two Year"], rows, p=[0.5, 0.25, 0.25])
     charge = rng.uniform(20, 120, rows).round(2)
-    rate = 0.005 * np.exp(1.4 * (contract == "Month-to-Month") + 0.02 * (charge - 70))
-    departure = rng.exponential(1 / rate)
-    follow_up = rng.uniform(0, 72, rows)
-    churn = (departure <= follow_up).astype(int)
-    tenure = np.clip(np.ceil(np.minimum(departure, follow_up)), 1, 72).astype(int)
+    rate = synthetic_monthly_rate(contract, charge)
+    start = rng.integers(0, 70, rows)
+    departure = np.ceil(rng.exponential(1 / rate))
+    churn = (departure <= 3).astype(int)
+    tenure = (start + np.minimum(departure, 3)).astype(int)
     binary = {name: rng.integers(0, 2, rows) for name in NUMERIC_FEATURES}
     ids = [f"{index:04d}-SYNTH" for index in range(rows)]
     frame = pd.DataFrame({
@@ -102,6 +107,9 @@ class TelcoDatasetTest(unittest.TestCase):
         self.assertEqual(frame.loc[2, ["duration", "event"]].tolist(), [40.0, 0])
         np.testing.assert_array_equal(frame["duration"], telco["Tenure in Months"].astype(float))
         np.testing.assert_array_equal(frame["event"], telco["Churn"])
+        # Entrée retardée : 3 mois de fenêtre, jamais avant 0.
+        self.assertEqual(frame.loc[:2, "entry"].tolist(), [0.0, 0.0, 37.0])
+        self.assertTrue((frame["entry"] < frame["duration"]).all())
 
     def test_invalid_duration_or_event_rejected(self):
         for column, value in (("Tenure in Months", 0), ("Tenure in Months", np.nan), ("Churn", 2)):
@@ -125,14 +133,54 @@ class TelcoDatasetTest(unittest.TestCase):
             self.assertNotIn(name, FEATURES)
         self.assertEqual(CUMULATIVE_COLUMNS["Number of Referrals"], "cumul qui encode l'ancienneté")
         self.assertEqual(CUMULATIVE_COLUMNS["Referred a Friend"], "cumul qui encode l'ancienneté")
-        self.assertEqual((len(NUMERIC_FEATURES), len(CATEGORICAL_FEATURES), len(FEATURES)), (23, 5, 28))
+        self.assertEqual((len(NUMERIC_FEATURES), len(CATEGORICAL_FEATURES), len(FEATURES)), (23, 4, 27))
         telco = synthetic_telco(10)
         self.assertEqual(telco.shape[1], 45)
         self.assertTrue({"Number of Referrals", "Referred a Friend"} <= set(telco.columns))
         frame = survival_frame(telco)
-        self.assertEqual(list(frame.columns), ["customer_key", "duration", "event", *FEATURES])
+        self.assertEqual(list(frame.columns), ["customer_key", "entry", "duration", "event", *FEATURES])
         self.assertFalse({"Number of Referrals", "Referred a Friend"} & set(frame.columns))
         self.assertEqual(len(FEATURES), len(set(FEATURES)))
+
+    def test_offer_is_excluded_because_it_encodes_tenure(self):
+        self.assertEqual(FEATURE_VERSION, "survival_features_v2")
+        self.assertIn("révèle l'ancienneté", TENURE_ENCODING_COLUMNS["Offer"])
+        self.assertIn("Offer", EXCLUDED_FROM_FEATURES)
+        self.assertNotIn("Offer", FEATURES)
+        telco = synthetic_telco(300)
+        self.assertNotIn("Offer", survival_frame(telco).columns)
+        # Changer Offer ne change donc ni les transformations ni les prédictions.
+        changed = telco.assign(Offer="Offer A")
+        pd.testing.assert_frame_equal(survival_frame(telco), survival_frame(changed))
+
+    def test_training_refuses_generated_or_incomplete_files(self):
+        telco = synthetic_telco(50)
+        with self.assertRaisesRegex(ValueError, "SYNTH"):
+            verify_real_telco(telco)
+        renamed = telco.assign(customer_key=[f"telco:{index:04d}-ABCDE" for index in range(50)])
+        with self.assertRaisesRegex(ValueError, "7043"):
+            verify_real_telco(renamed)
+        with tempfile.TemporaryDirectory() as directory:
+            telco.to_parquet(Path(directory) / "telco_clean.parquet", index=False)
+            with self.assertRaisesRegex(ValueError, "SYNTH"):
+                run_training(Path(directory) / "telco_clean.parquet", Path(directory) / "experience", FAKE_REVISION)
+            self.assertFalse((Path(directory) / "experience").exists())
+
+    def test_model_trained_with_v1_features_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "model_metadata.json").write_text(json.dumps(
+                {"survival_version": "survival_v2", "feature_version": "survival_features_v1", "features": [*FEATURES, "Offer"],
+                 "horizons_months": [3, 6, 12]}), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "survival_features_v2"):
+                load_model(Path(directory))
+
+    def test_model_trained_without_delayed_entry_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "model_metadata.json").write_text(json.dumps(
+                {"feature_version": FEATURE_VERSION, "features": FEATURES, "horizons_months": [3, 6, 12]}),
+                encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "survival_v2"):
+                load_model(Path(directory))
 
     def test_split_is_stratified_reproducible_and_disjoint(self):
         frame = survival_frame(synthetic_telco(500))
@@ -162,45 +210,71 @@ class TelcoDatasetTest(unittest.TestCase):
 
 
 class SurvivalMetricsTest(unittest.TestCase):
-    # Exemple à la main : (T, d) = (1, 1), (2, 0), (3, 1), (4, 0).
-    durations = np.array([1.0, 2.0, 3.0, 4.0])
-    events = np.array([True, False, True, False])
+    # Exemple à la main, (entrée, durée, départ) : A (0, 2, 1), B (0, 3, 0), C (2, 4, 1), D (3, 5, 1).
+    entries = np.array([0.0, 0.0, 2.0, 3.0])
+    durations = np.array([2.0, 3.0, 4.0, 5.0])
+    events = np.array([True, False, True, True])
+    risk = np.array([2.0, 1.0, 3.0, 4.0])
+
+    def test_risk_set_by_hand(self):
+        # t = 2 : A, B (C entre en 2, donc après) ; t = 3 : B, C ; t = 4 : C, D ; t = 5 : D.
+        self.assertEqual(at_risk(self.entries, self.durations, [2, 3, 4, 5]).tolist(), [2, 2, 2, 1])
 
     def test_kaplan_meier_by_hand_and_against_lifelines(self):
-        survival = kaplan_meier(self.durations, self.events)
-        # S(1) = 3/4 ; S(3) = 3/4 * (1 - 1/2) = 3/8.
-        np.testing.assert_allclose(survival.at([0.5, 1, 2, 3, 10]), [1, 0.75, 0.75, 0.375, 0.375])
-        np.testing.assert_allclose(survival.before([1, 3]), [1, 0.75])
+        survival = kaplan_meier(self.durations, self.events, self.entries)
+        # S(2) = 1/2 ; S(4) = 1/2 × 1/2 ; S(5) = 0.
+        np.testing.assert_allclose(survival.at([1, 2, 3, 4, 5]), [1, 0.5, 0.5, 0.25, 0])
         rng = np.random.default_rng(1)
-        durations, events = rng.integers(1, 30, 200).astype(float), rng.uniform(size=200) < 0.4
-        reference = KaplanMeierFitter().fit(durations, events).survival_function_at_times(range(0, 31))
-        np.testing.assert_allclose(kaplan_meier(durations, events).at(range(0, 31)), reference.to_numpy())
+        entries = rng.integers(0, 20, 300).astype(float)
+        durations, events = entries + rng.integers(1, 10, 300), rng.uniform(size=300) < 0.3
+        grid = range(0, 31)
+        for start in (None, entries):
+            reference = KaplanMeierFitter().fit(durations, events, entry=start).survival_function_at_times(grid)
+            np.testing.assert_allclose(kaplan_meier(durations, events, start).at(grid), reference.to_numpy())
 
-    def test_censoring_distribution_by_hand(self):
-        censoring = censoring_distribution(self.durations, self.events)
-        # Censures en 2 (3 à risque) et 4 (1 à risque) : G(2) = 2/3, G(4) = 0.
-        np.testing.assert_allclose(censoring.at([1, 2, 3, 4]), [1, 2 / 3, 2 / 3, 0])
-        np.testing.assert_allclose(censoring.before([2, 3, 4]), [1, 2 / 3, 2 / 3])
+    def test_breslow_by_hand(self):
+        baseline = breslow_cumulative_hazard(self.durations, self.events, self.entries, self.risk)
+        # Sauts : 1/(2+1) en 2 ; 1/(3+4) en 4 ; 1/4 en 5.
+        np.testing.assert_allclose(baseline.at([1, 2, 3, 4, 5]),
+                                   [0, 1 / 3, 1 / 3, 1 / 3 + 1 / 7, 1 / 3 + 1 / 7 + 1 / 4])
+        part = pd.DataFrame({"entry": self.entries, "duration": self.durations})
+        # Départs attendus = départs observés : c'est la propriété contrôlée à l'entraînement.
+        self.assertAlmostEqual(window_hazard(baseline, part, self.risk).sum(), 3.0)
 
-    def test_brier_ipcw_by_hand(self):
-        censoring = censoring_distribution(self.durations, self.events)
-        predicted = np.array([0.2, 0.6, 0.7, 0.9])
-        # t = 2.5 : 0.2²/G(1-) + 0 (censuré avant t) + 0.3²/G(2.5) + 0.1²/G(2.5)
-        #         = (0.04 + 0.135 + 0.015) / 4 = 0.0475
-        self.assertAlmostEqual(brier_ipcw(self.durations, self.events, predicted, 2.5, censoring), 0.0475)
-        # t = 3 : l'événement en 3 compte, pondéré par G(3-) = 2/3.
-        #         (0.04 + 0.49 * 1.5 + 0.01 * 1.5) / 4 = 0.1975
-        self.assertAlmostEqual(brier_ipcw(self.durations, self.events, predicted, 3.0, censoring), 0.1975)
-        # G appris sur un apprentissage dont le suivi s'arrête en 2 (G(2) = 0) : IPCW non défini en 3.
-        short = censoring_distribution([1.0, 2.0], [True, False])
-        with self.assertRaises(ValueError):
-            brier_ipcw([5.0], [False], [0.5], 3.0, short)
-        self.assertAlmostEqual(integrated_brier({1: 0.1, 2: 0.3, 3: 0.2}), (0.2 + 0.25) / 2)
+    def test_lifelines_baseline_ignores_entry_and_is_refused(self):
+        telco = survival_frame(synthetic_telco(600))
+        frame = telco[["entry", "duration", "event", "Monthly Charge"]]
+        cox = CoxPHFitter().fit(frame, duration_col="duration", event_col="event", entry_col="entry")
+        risk = relative_risk(cox, frame)
+        ours = breslow_cumulative_hazard(frame["duration"], frame["event"], frame["entry"], risk)
+        observed = frame["event"].sum()
+        self.assertAlmostEqual(window_hazard(ours, frame, risk).sum(), observed, places=6)
+        # Le risque de base de lifelines est celui d'une entrée à 0 pour tous.
+        library = cox.baseline_cumulative_hazard_.iloc[:, 0]
+        without_entry = breslow_cumulative_hazard(frame["duration"], frame["event"], np.zeros(len(frame)), risk)
+        np.testing.assert_allclose(library.to_numpy(), without_entry.at(library.index), rtol=1e-6)
+        with self.assertRaisesRegex(ValueError, "Risque de base incohérent"):
+            check_training_departures(window_hazard(without_entry, frame, risk), frame["event"])
 
-    def test_perfect_prediction_scores_zero(self):
-        censoring = censoring_distribution(self.durations, self.events)
-        predicted = np.array([0.0, 0.5, 1.0, 1.0])
-        self.assertEqual(brier_ipcw(self.durations, self.events, predicted, 2.5, censoring), 0.0)
+    def test_c_index_counts_only_pairs_at_risk_together(self):
+        # A en 2 : B seul (C et D pas encore entrés), 2 > 1 : concordante. C en 4 : D, 3 < 4 : discordante.
+        # D en 5 : personne. Sans l'entrée, A serait aussi comparé à C et D.
+        self.assertEqual(truncated_c_index(self.entries, self.durations, self.events, self.risk), (0.5, 2))
+        self.assertEqual(truncated_c_index(np.zeros(4), self.durations, self.events, self.risk)[1], 4)
+        self.assertEqual(truncated_c_index(self.entries, self.durations, self.events, np.zeros(4))[0], 0.5)
+        self.assertEqual(truncated_c_index(self.entries, self.durations, np.zeros(4), self.risk), (None, 0))
+
+    def test_window_metrics_by_hand(self):
+        part = pd.DataFrame({"entry": self.entries, "duration": self.durations, "event": [1, 0, 1, 1]})
+        values = evaluate(part, self.risk, [0.8, 0.2, 0.6, 1.0])
+        self.assertAlmostEqual(values["brier_window"], (0.04 + 0.04 + 0.16 + 0) / 4)
+        self.assertAlmostEqual(values["predicted_departure_rate"], 0.65)
+        self.assertEqual(values["observed_departure_rate"], 0.75)
+        bins = calibration_by_risk([0.1, 0.2, 0.7, 0.9], [0, 0, 1, 0], bins=2)
+        self.assertEqual([row["rows"] for row in bins], [2, 2])
+        np.testing.assert_allclose([row["predicted"] for row in bins], [0.15, 0.8])
+        self.assertEqual([row["observed"] for row in bins], [0.0, 0.5])
+        self.assertEqual(len(calibration_by_risk([0.3] * 4, [0, 1, 0, 1])), 1)
 
 
 class TrainTest(unittest.TestCase):
@@ -213,30 +287,42 @@ class TrainTest(unittest.TestCase):
         report = self.report
         self.assertEqual(report["transforms_fit_on"], "train")
         self.assertIn(report["selected_penalizer"], [row["penalizer"] for row in report["penalizer_search"]])
+        self.assertEqual(report["survival_version"], "survival_v2")
         for name in ("kaplan_meier", "cox"):
             for part in ("validation", "test"):
                 values = report[name][part]
-                self.assertEqual(set(values["brier_ipcw"]), {"3", "6", "12"})
-                self.assertEqual(set(values["calibration"]), {"3", "6", "12"})
-                self.assertTrue(0 <= values["integrated_brier_1_12"] <= 1)
-        self.assertEqual(report["kaplan_meier"]["test"]["c_index_harrell"], 0.5)
-        self.assertGreater(report["cox"]["test"]["c_index_harrell"], 0.6)
+                self.assertTrue(0 <= values["brier_window"] <= 1)
+                self.assertEqual(sum(row["rows"] for row in values["calibration_by_risk"]), values["rows"])
+                # Les Brier IPCW supposaient un suivi depuis 0 : ils ne sont plus publiés.
+                self.assertFalse([key for key in values if "ipcw" in key or "integrated" in key])
+        self.assertEqual(report["kaplan_meier"]["test"]["c_index_truncated"], 0.5)
+        self.assertGreater(report["cox"]["test"]["c_index_truncated"], 0.6)
         for part in ("train", "validation", "test"):
             counts = report["partitions"][part]
             self.assertEqual(counts["rows"], counts["events"] + counts["censored"])
 
-    def test_cox_survival_matches_lifelines(self):
-        from .dataset import transform
+    def test_training_departures_match_observed(self):
+        check = self.report["training_check"]
+        observed = int(self.parts["train"]["event"].sum())
+        self.assertEqual(check["observed_departures"], observed)
+        self.assertAlmostEqual(check["expected_departures_cumulative_hazard"], observed, places=6)
+        self.assertLess(check["predicted_departures_probability"], observed)
 
-        matrix = transform(self.model.preprocessor, self.parts["test"].head(5))
-        ours = cox_survival(self.model.cox, matrix, [3, 6, 12])
-        theirs = self.model.cox.predict_survival_function(matrix, times=[3, 6, 12]).to_numpy().T
-        np.testing.assert_allclose(ours, theirs, rtol=1e-8)
+    def test_recovers_the_true_three_month_risk(self):
+        # Le vrai risque du générateur est connu : sans entrée retardée, il serait très sous-estimé.
+        telco = synthetic_telco(4000, seed=3)
+        model, _ = train(split(survival_frame(telco)))
+        stayed = telco.loc[telco["Churn"].eq(0) & telco["Tenure in Months"].le(60)]
+        truth = 1 - np.exp(-3 * synthetic_monthly_rate(stayed["Contract"], stayed["Monthly Charge"]))
+        metadata = {"model_version": "run-1", "data_origin": "synthetic", "model_sha256": "f" * 64}
+        predicted = 1 - predict(stayed, model, metadata)["survival_3m"].to_numpy()
+        self.assertAlmostEqual(predicted.mean(), truth.mean(), delta=0.03)
+        self.assertGreater(np.corrcoef(predicted, truth)[0, 1], 0.85)
 
     def test_final_test_does_not_change_model(self):
         altered = {name: part.copy() for name, part in self.parts.items()}
         altered["test"]["event"] = 1 - altered["test"]["event"]
-        altered["test"]["duration"] = altered["test"]["duration"][::-1].to_numpy()
+        altered["test"][["entry", "duration"]] = altered["test"][["entry", "duration"]][::-1].to_numpy()
         model, report = train(altered)
         self.assertEqual(report["selected_penalizer"], self.report["selected_penalizer"])
         self.assertEqual(report["penalizer_search"], self.report["penalizer_search"])
@@ -265,9 +351,7 @@ class PredictTest(unittest.TestCase):
     def test_conditional_survival_equals_ratio(self):
         row = self.telco.loc[self.telco["Churn"].eq(0)].head(1).copy()
         row["Tenure in Months"] = 10
-        from .dataset import transform
-
-        survival = cox_survival(self.model.cox, transform(self.model.preprocessor, row), [10, 13, 16, 22])[0]
+        survival = cox_survival(self.model, transform(self.model.preprocessor, row), [10, 13, 16, 22])[0]
         scored = predict(row, self.model, self.metadata)
         np.testing.assert_allclose(scored[SURVIVAL_COLUMNS].to_numpy()[0], survival[1:] / survival[0], rtol=1e-10)
 
@@ -312,7 +396,7 @@ class EndToEndTest(unittest.TestCase):
             repo = Path(__file__).resolve().parents[2]
             environment = {**os.environ, "MLFLOW_DISABLE_AGENT_HINT": "1"}
             subprocess.run([sys.executable, "-m", "models.survival.train", "--telco", str(root / "telco_clean.parquet"),
-                            "--output-dir", str(root / "experience"), "--code-revision", FAKE_REVISION],
+                            "--output-dir", str(root / "experience"), "--code-revision", FAKE_REVISION, "--test-data"],
                            cwd=repo, env=environment, check=True, capture_output=True)
             subprocess.run([sys.executable, "-m", "models.survival.predict", "--telco",
                             str(root / "telco_clean.parquet"), "--model-dir", str(root / "experience"),

@@ -2,7 +2,7 @@
   "schema_version": "offers_input_v1",
   "as_of": "2026-12-19",
   "is_simulated": true,
-  "provenance": "Jeu synthétique T16 — aucun client réel, scores factices aux colonnes des sorties T11 (churn), T13 (CLV) et T15 (risk_value_v1).",
+  "provenance": "Jeu synthétique T16 — aucun client réel, scores factices aux colonnes des sorties T11 (churn), T13 (CLV) et T15 (risk_value_v2).",
   "churn": [
     {
       "customer_key": "telco:0001",

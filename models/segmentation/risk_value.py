@@ -23,11 +23,15 @@ motif explicite (``no_churn_score``, ``no_clv``, ``clv_unavailable:<motif>``), j
 valeur de score inventée.
 """
 
+import argparse
+import json
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 
 from .registry import (
-    RISK_VALUE_RULE_VERSION, RISK_VALUE_SEGMENTS, RISK_THRESHOLD, VALUE_THRESHOLD,
+    RISK_VALUE_RULE_VERSION, RISK_VALUE_SEGMENTS, RISK_THRESHOLD,
     risk_value_rule,
 )
 
@@ -80,13 +84,15 @@ def cross_source_refused(churn, clv):
     return None
 
 
-def risk_value_segments(churn, clv, risk_threshold=RISK_THRESHOLD, value_threshold=VALUE_THRESHOLD):
+def risk_value_segments(churn, clv, risk_threshold=RISK_THRESHOLD):
     """Croise churn T11 et CLV T13 d'une même source, à la même date de référence.
 
     ``churn`` : sortie ``models/churn/score.py`` ou tableau minimal (``customer_key``,
     ``prediction_at``, ``probability``, ``data_origin``, éventuellement ``model_version``,
     ``threshold``). ``clv`` : sortie ``models/clv/kkbox.py`` (``customer_key``, ``as_of``,
     ``revenue_clv``, ``amount_unit``, ``data_origin``, ``unavailable_reason``).
+    Le seuil de valeur est la médiane des ``revenue_clv`` calculables de ``clv`` (tout le lot) ; une
+    CLV égale à la médiane est « valeur faible ».
     Retourne ``(frame, rapport)`` agrégé ; une ligne par clé de churn.
     """
     churn = _columns(churn, CHURN_COLUMNS, "churn")
@@ -115,11 +121,14 @@ def risk_value_segments(churn, clv, risk_threshold=RISK_THRESHOLD, value_thresho
         if len(churn_origin | clv_origin) > 1:
             raise ValueError("Origines de données incompatibles entre churn et CLV.")
 
+    computable = pd.to_numeric(clv["revenue_clv"], errors="coerce")[clv["unavailable_reason"].isna()].dropna()
+    value_threshold = float(computable.median()) if len(computable) else None
+
     merged = churn.merge(clv, on="customer_key", how="left", suffixes=("", "_clv"),
                          validate="one_to_one")
     merged["risk_value_rule_version"] = RISK_VALUE_RULE_VERSION
     merged["risk_threshold"] = risk_threshold
-    merged["value_threshold"] = value_threshold
+    merged["value_threshold"] = np.nan if value_threshold is None else value_threshold
     probability = pd.to_numeric(merged["probability"], errors="coerce")
     revenue = pd.to_numeric(merged.get("revenue_clv"), errors="coerce")
     has_churn = probability.notna() & merged.get("eligibility_reason").isna() \
@@ -127,7 +136,8 @@ def risk_value_segments(churn, clv, risk_threshold=RISK_THRESHOLD, value_thresho
     has_value = revenue.notna() & (merged["unavailable_reason"].isna()
                                    if "unavailable_reason" in merged.columns else True)
     high_risk = has_churn & (probability >= risk_threshold)
-    high_value = has_value & (revenue > value_threshold)
+    above = revenue > (np.inf if value_threshold is None else value_threshold)
+    high_value = has_value & above
     reason = pd.Series([None] * len(merged), index=merged.index, dtype="object")
     reason[~has_churn] = "no_churn_score"
     reason[has_churn & ~has_value] = "no_clv"
@@ -147,17 +157,18 @@ def risk_value_segments(churn, clv, risk_threshold=RISK_THRESHOLD, value_thresho
         np.where(has_churn, pd.Series(probability >= risk_threshold).astype("Int8"), 0), dtype="Int8")
     merged.loc[~has_churn, "risk_class"] = pd.NA
     merged["value_class"] = pd.array(
-        np.where(has_value, pd.Series(revenue > value_threshold).astype("Int8"), 0), dtype="Int8")
+        np.where(has_value, pd.Series(above).astype("Int8"), 0), dtype="Int8")
     merged.loc[~has_value, "value_class"] = pd.NA
 
     counts = merged["segment"].value_counts().to_dict()
     total = len(merged)
     report = {
-        "rule": risk_value_rule(risk_threshold, value_threshold),
+        "rule": risk_value_rule(value_threshold, risk_threshold),
         "source": source,
         "data_origin": sorted(set(merged["data_origin"].dropna())) if "data_origin" in merged.columns else None,
         "as_of": sorted(str(date.date()) for date in dates_churn),
         "rows": total,
+        "clv_computable": int(len(computable)),
         "scored_both": int((has_churn & has_value).sum()),
         "segments": {name: {"clients": int(counts.get(name, 0)),
                             "share": float(counts.get(name, 0) / total) if total else None}
@@ -167,6 +178,30 @@ def risk_value_segments(churn, clv, risk_threshold=RISK_THRESHOLD, value_thresho
         "unsupported_sources": UNSUPPORTED_SOURCES,
     }
     return merged, report
+
+
+#: Colonnes publiées : la règle, ses entrées et leur provenance, sans les SHAP du churn.
+OUTPUT_COLUMNS = ("customer_key", "prediction_at", "segment", "segment_reason", "risk_class", "value_class", "probability",
+                  "revenue_clv", "risk_threshold", "value_threshold", "risk_value_rule_version", "model_version",
+                  "clv_version", "data_origin")
+
+
+def run_risk_value(churn_path, clv_path, output_path, report_path, as_of=None):
+    """Croise deux fichiers Parquet ; ``as_of`` date une CLV qui n'a pas de colonne de date (Telco)."""
+    outputs = [Path(output_path).resolve(), Path(report_path).resolve()]
+    if any(path.is_relative_to(Path(__file__).resolve().parents[2]) for path in outputs):
+        raise ValueError("Les sorties doivent être stockées hors du dépôt.")
+    if any(path.exists() for path in outputs):
+        raise ValueError("Choisir de nouveaux fichiers de sortie.")
+    churn, clv = pd.read_parquet(churn_path), pd.read_parquet(clv_path)
+    if "as_of" not in clv.columns:
+        if as_of is None:
+            raise ValueError("CLV sans date : indiquer --as-of, la date du calcul.")
+        clv = clv.assign(as_of=pd.Timestamp(as_of))
+    frame, report = risk_value_segments(churn, clv)
+    frame[[name for name in OUTPUT_COLUMNS if name in frame.columns]].to_parquet(outputs[0], index=False)
+    outputs[1].write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return report
 
 
 def assess_source_support(churn=None, clv=None):
@@ -193,3 +228,22 @@ def assess_source_support(churn=None, clv=None):
     if refusal:
         return {"supported": False, "source": source, "reason": refusal}
     return {"supported": True, "source": source, "reason": "entrées compatibles (source, date, origine)"}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--churn", type=Path, required=True)
+    parser.add_argument("--clv", type=Path, required=True)
+    parser.add_argument("--as-of", help="Date d'une CLV non datée ; doit être celle du churn.")
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--report", type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        report = run_risk_value(args.churn, args.clv, args.output, args.report, args.as_of)
+    except ValueError as error:
+        parser.error(str(error))
+    print(json.dumps({name: item["clients"] for name, item in report["segments"].items()}))
+
+
+if __name__ == "__main__":
+    main()

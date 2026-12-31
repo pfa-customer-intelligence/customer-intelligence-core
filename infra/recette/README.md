@@ -54,9 +54,11 @@ Comptes : attributs non gérés activés, puis un `analyst` et un `manager`
 Lot Telco (`MINIO_ENDPOINT=http://127.0.0.1:9000` et comptes du `.env`) :
 
 ```bash
-python storage/transfer.py put silver telco telco-r1 synthetic data telco_clean.parquet
+# Vrai fichier T01 seulement : 7 043 clients, 45 colonnes, 1 869 départs, aucun `SYNTH`.
+python -c "import pandas as pd; from models.survival.dataset import verify_real_telco; verify_real_telco(pd.read_parquet('telco_clean.parquet'))"
+python storage/transfer.py put silver telco telco-r2 synthetic data telco_clean.parquet
 dc exec airflow airflow dags unpause customer_intelligence_pipeline
-dc exec airflow airflow dags trigger customer_intelligence_pipeline --conf '{"source":"telco","batch_id":"telco-r1"}'
+dc exec airflow airflow dags trigger customer_intelligence_pipeline --conf '{"source":"telco","batch_id":"telco-r2"}'
 ```
 
 | Scénario | Attendu |

@@ -3,6 +3,7 @@ import { fetchDashboard } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { SOURCES, scopedSources, formatDate, formatValue, labelOrigin, Status } from '../components/DataDisplay'
 import PortfolioHero from '../components/PortfolioHero'
+import { RISK_VALUE_SEGMENT_LABELS } from '../components/portfolio'
 
 const MODEL_NAMES = { churn_probability: 'Churn — probabilité moyenne', default_probability: 'Défaut — probabilité moyenne', survival_3m: 'Survie à 3 mois', survival_6m: 'Survie à 6 mois', survival_12m: 'Survie à 12 mois', revenue_clv: 'CLV moyenne (revenu)', margin_clv: 'CLV moyenne (marge)', monthly_revenue: 'Revenu mensuel moyen', segment: 'Segment', risk_value_segment: 'Segment risque / valeur' }
 
@@ -47,7 +48,7 @@ function SourceReport({ source, period }) {
       </tr>)}</tbody></table></div>
       <h3>Sorties des modèles</h3>
       {!source.models.length ? <p className="muted">Aucune sortie compatible publiée pour ce lot et cette période.</p> : <div className="metric-grid">{source.models.map((metric, index) => <article className="metric-box" key={`${metric.kind}-${metric.version}-${metric.horizon}-${metric.label || index}`}>
-        <div className="panel-heading"><h3>{MODEL_NAMES[metric.kind] || metric.kind}{metric.label && ` · ${metric.label}`}</h3><Status status={metric.status} /></div>
+        <div className="panel-heading"><h3>{MODEL_NAMES[metric.kind] || metric.kind}{metric.label && ` · ${(metric.kind === 'risk_value_segment' && RISK_VALUE_SEGMENT_LABELS[metric.label]) || metric.label}`}</h3><Status status={metric.status} /></div>
         <strong className="metric-value">{formatValue(metric.value, metric.unit === 'catégorie' ? 'clients' : metric.unit)}</strong>
         <p className="card-meta">{formatValue(metric.denominator)} / {formatValue(metric.population)} résultat(s) · horizon {metric.horizon || 'non applicable'}</p>
         <p className="card-meta">Référence {formatDate(metric.reference_start)} — {formatDate(metric.reference_end)} · version {metric.version}</p>

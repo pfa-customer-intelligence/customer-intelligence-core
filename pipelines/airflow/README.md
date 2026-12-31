@@ -23,6 +23,8 @@ L'ordre est strict : `import >> transform >> check >> publish`. Chaque étape ne
 | `check` | `dbt test` du lot candidat et des tables de dépôt de la source ; un seul échec arrête le run |
 | `publish` | `schema.sql`, `dbt seed` et `dbt run` du Gold publié, puis, dans une transaction, inscription `(source, batch_id, batch_pk, now())` avec `ON CONFLICT DO NOTHING` : le Gold bascule au COMMIT |
 
+Si le Copilot est activé (schéma `copilot` présent), `publish` recrée ensuite ses vues : dbt les supprime en recréant le Gold.
+
 `(source, batch_id)` est relu dans `ingestion.batches` pour le `batch_pk` du lot : si T06 renvoie un lot jumeau (mêmes fichiers sous un autre identifiant), c'est ce lot réel qui est inscrit.
 
 ## Paramètres du DAG
@@ -66,7 +68,7 @@ PostgreSQL : `POSTGRES_*` dans `.env`, comme pour T06.
 
 ## Tests
 
-Sept tests sur PostgreSQL 16.4, avec de vrais lots synthétiques importés par T06 (`LocalStore`) : chargement du DAG et ordre des quatre tâches, publication d'un lot valide, rejeu sans effet, lot refusé par `check` jamais publié, paramètre manquant, rejeu d'un ancien lot après un lot refusé, et un run complet par Airflow (`dag.test()`). Ils ne sont jamais ignorés : sans `T09_POSTGRES_DSN` ou `DBT_BIN`, ils échouent. Chaque test crée puis supprime sa propre base.
+Huit tests sur PostgreSQL 16.4, avec de vrais lots synthétiques importés par T06 (`LocalStore`) : chargement du DAG et ordre des quatre tâches, publication d'un lot valide, rejeu sans effet, lot refusé par `check` jamais publié, paramètre manquant, rejeu d'un ancien lot après un lot refusé, et un run complet par Airflow (`dag.test()`). Ils ne sont jamais ignorés : sans `T09_POSTGRES_DSN` ou `DBT_BIN`, ils échouent. Chaque test crée puis supprime sa propre base.
 
 ```sh
 docker run -d --name t09-pg -e POSTGRES_PASSWORD=<mot de passe> -p 127.0.0.1:55432:5432 postgres:16.4
