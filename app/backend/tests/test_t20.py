@@ -984,7 +984,7 @@ def test_reader_script_is_up_to_date_and_idempotent():
     assert "CREATE SCHEMA IF NOT EXISTS copilot" in script and "CREATE TABLE" not in script
     assert "REVOKE ALL ON SCHEMA public FROM copilot_reader" in script
     granted = set(re.findall(r"GRANT SELECT ON copilot\.(\w+) TO copilot_reader", script))
-    assert granted == {name for tables in TABLES.values() for name in tables} | {"model_metrics", "indicator_dictionary", "published_batches"}
+    assert granted == {name for tables in TABLES.values() for name in tables} | {"model_metrics", "indicator_dictionary", "published_batches", "published_kinds"}
     for name, columns in SENSITIVE.items():
         view = script.split(f"VIEW copilot.{name} ")[1].split(";")[0]
         assert not any(f'"{column}"' in view for column in columns) and "_batch_pk" not in view
@@ -1048,6 +1048,9 @@ def test_postgres_copilot_reader_role(tmp_path):
             assert reader.execute("SELECT count(*) FROM copilot.gold_telco_customers").fetchone()[0] == 4
             assert reader.execute("SELECT count(*) FROM copilot.gold_kkbox_transactions").fetchone()[0] == 4
             assert reader.execute("SELECT count(*) FROM copilot.model_metrics").fetchone()[0] == 2
+            kinds = set(reader.execute("SELECT source, kind, label FROM copilot.published_kinds").fetchall())
+            seen = set(reader.execute("SELECT DISTINCT source, kind, label FROM copilot.model_metrics").fetchall())
+            assert seen <= kinds and {row[:2] for row in kinds} == {row[:2] for row in seen}
             for statement in ("SELECT * FROM gold.gold_telco_customers", "SELECT age FROM copilot.gold_telco_customers",
                               "SELECT bd FROM copilot.gold_kkbox_members", "SELECT * FROM publish.published_batch",
                               "SELECT * FROM app_read.model_metrics", "SELECT explanations FROM copilot.model_metrics",

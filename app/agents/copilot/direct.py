@@ -245,6 +245,7 @@ def comment(columns: list[str], rows: list[list]) -> str | None:
     if len(rows) > MAX_COMMENT_ROWS:
         return None
     written = [[("non disponible" if value is None else str(cell_text(value))) for value in row] for row in rows]
+    name = {"mediane": "Médiane"}.get(columns[-1], columns[-1].capitalize())
     if len(columns) == 1:
-        return f"{columns[0].capitalize()} : {written[0][0]}."
-    return f"{columns[-1].capitalize()} : " + " ; ".join(f"{' / '.join(row[:-1])} = {row[-1]}" for row in written) + "."
+        return f"{name} : {written[0][0]}."
+    return f"{name} : " + " ; ".join(f"{' / '.join(row[:-1])} = {row[-1]}" for row in written) + "."

@@ -18,6 +18,9 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS app_read.model_metrics (
     data_origin varchar NOT NULL, reason varchar, explanations varchar NOT NULL,
     PRIMARY KEY (customer_key, batch_id, kind, as_of)
 )"""
+# Un score d'une source se lit sans parcourir ceux des autres (Copilot) ; DuckDB n'en a pas besoin.
+KIND_INDEX = """CREATE INDEX IF NOT EXISTS model_metrics_kind_idx
+    ON app_read.model_metrics (source, batch_id, data_origin, kind, label)"""
 
 # Source contracts expose distinct semantics; payment default never becomes churn.
 MODEL_KINDS = {
@@ -123,6 +126,8 @@ def publish_file(db, filename, *, source, batch, model, fallback_date=None):
             else:
                 db.connection.executemany(query, values)
             count += len(rows)
+    if db.postgres:
+        db.execute(KIND_INDEX)
     if not count:
         raise ValueError("Fichier sans résultat ; publication annulée.")
     return count

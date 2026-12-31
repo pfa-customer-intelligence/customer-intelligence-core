@@ -26,6 +26,11 @@ from app.gold import connect as connect_gold
 from app.gold import publications
 
 
+#: Réglages PostgreSQL de la seule transaction du Copilot. Les vues filtrées sont estimées à une ligne : le planificateur
+#: choisirait une boucle imbriquée, sans fin sur un million de scores. Le parallélisme dépasse la mémoire partagée de Docker.
+PLANNER = {"enable_nestloop": "off", "max_parallel_workers_per_gather": "0", "work_mem": "64MB", "jit": "off"}
+
+
 class QueryFailed(Exception):
     """Échec d'exécution : ``code`` stable (``query_timeout``, ``sql_error``, ``gold_unavailable``)."""
 
@@ -137,6 +142,8 @@ def _fetch(db: Database, query: str, params: list, settings: Settings) -> tuple[
     seconds = settings.copilot_statement_timeout_seconds
     if db.postgres:
         db.connection.execute(f"SET LOCAL statement_timeout = {int(seconds) * 1000}")
+        for name, value in PLANNER.items():
+            db.connection.execute(f"SET LOCAL {name} = '{value}'")
         cursor = db.connection.cursor(row_factory=tuple_row)
         cursor.execute(query, params)
         return [column.name for column in cursor.description], cursor.fetchall()

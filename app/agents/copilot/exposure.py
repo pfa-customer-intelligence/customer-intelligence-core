@@ -13,6 +13,7 @@ from app.gold import CUSTOMER_TABLES
 
 MODEL_METRICS = "model_metrics"
 DICTIONARY = "indicator_dictionary"
+KINDS_VIEW = "published_kinds"  # lue par le backend seulement, jamais par le SQL du LLM
 KEYS = ("customer_key", "batch_id")
 
 # Colonnes métier autorisées (noms snake_case des contrats d'ingestion, repris tels quels en Gold).
@@ -149,8 +150,12 @@ MAX_VALUES = 12
 def published_values(db, exposure: Exposure) -> None:
     """Complète ``exposure`` : kinds publiés avec leurs labels, et modalités des colonnes de ``VALUE_COLUMNS``."""
     if MODEL_METRICS in exposure.columns:
-        body, params = exposure.cte(MODEL_METRICS, None)
-        for row in db.rows(f"SELECT DISTINCT kind, label FROM ({body}) AS scores ORDER BY kind, label", params):
+        if exposure.via_views:
+            query, params = f"SELECT kind, label FROM copilot.{KINDS_VIEW} WHERE source=? ORDER BY kind, label", [exposure.source]
+        else:
+            body, params = exposure.cte(MODEL_METRICS, None)
+            query = f"SELECT DISTINCT kind, label FROM ({body}) AS scores ORDER BY kind, label"
+        for row in db.rows(query, params):
             labels = exposure.kinds.setdefault(row["kind"], [])
             if row["label"] is not None:
                 labels.append(row["label"])
@@ -266,21 +271,49 @@ def reader_script() -> str:
             ]
         lines += ["END IF;", "END", "$source$;", ""]
     model_columns = ", ".join(f'm."{column}"' for column in MODEL_COLUMNS)
+    same = "m.source=p.source AND m.batch_id=p.batch_id AND m.data_origin=p.data_origin"
     dictionary_columns = ", ".join(f'd."{column}"' for column in DICTIONARY_COLUMNS)
-    lines += ["DO $models$", "DECLARE", "    registries text := 'false';", "BEGIN"]
+    lines += [
+        "-- Une branche par source, jointe à son registre (une ligne par client et par lot) : un OR de EXISTS relisait",
+        "-- tout le registre pour chaque score, sans fin sur KKBox.",
+        "DO $models$", "DECLARE", "    branches text := '';", "BEGIN"]
     for source in TABLES:
         lines += [f"    IF {_tables_present(source)} THEN",
-                  f"        registries := registries || $sql$\n         OR (m.source='{source}' AND {_registry(source, 'm', 'm.source')})$sql$;",
+                  "        branches := branches || CASE WHEN branches = '' THEN '' ELSE ' UNION ALL ' END || $sql$",
+                  f"    SELECT {model_columns}",
+                  "    FROM app_read.model_metrics m",
+                  f"    JOIN ({PUBLISHED}) p ON p.source=m.source AND p.batch_id=m.batch_id AND p.data_origin=m.data_origin",
+                  f"    JOIN gold.{CUSTOMER_TABLES[source]} c ON c.customer_key=m.customer_key AND c._source=m.source AND c.batch_id=m.batch_id",
+                  f"    WHERE m.source='{source}'$sql$;",
                   "    END IF;"]
     lines += [
-        f"    EXECUTE $sql$CREATE OR REPLACE VIEW copilot.{MODEL_METRICS} WITH (security_barrier) AS",
-        f"    SELECT {model_columns}",
-        "    FROM app_read.model_metrics m",
-        f"    JOIN ({PUBLISHED}) p ON p.source=m.source AND p.batch_id=m.batch_id AND p.data_origin=m.data_origin",
-        "    WHERE $sql$ || registries;",
+        "    IF branches = '' THEN",
+        f"        branches := $sql$SELECT {model_columns} FROM app_read.model_metrics m WHERE false$sql$;",
+        "    END IF;",
+        f"    EXECUTE 'CREATE OR REPLACE VIEW copilot.{MODEL_METRICS} WITH (security_barrier) AS ' || branches;",
         "END",
         "$models$;",
         f"GRANT SELECT ON copilot.{MODEL_METRICS} TO copilot_reader;",
+        "",
+        "-- Noms des indicateurs publiés et de leurs labels, lus de proche en proche dans l'index, sans parcourir les scores.",
+        f"CREATE OR REPLACE VIEW copilot.{KINDS_VIEW} WITH (security_barrier) AS",
+        "    WITH RECURSIVE published AS (",
+        f"        {PUBLISHED}",
+        "    ), kinds AS (",
+        f"        SELECT p.source, p.batch_id, p.data_origin, (SELECT min(m.kind) FROM app_read.model_metrics m WHERE {same}) AS kind",
+        "        FROM published p",
+        "        UNION ALL",
+        f"        SELECT p.source, p.batch_id, p.data_origin, (SELECT min(m.kind) FROM app_read.model_metrics m WHERE {same} AND m.kind > p.kind)",
+        "        FROM kinds p WHERE p.kind IS NOT NULL",
+        "    ), labels AS (",
+        f"        SELECT p.*, (SELECT min(m.label) FROM app_read.model_metrics m WHERE {same} AND m.kind = p.kind) AS label",
+        "        FROM kinds p WHERE p.kind IS NOT NULL",
+        "        UNION ALL",
+        "        SELECT p.source, p.batch_id, p.data_origin, p.kind,",
+        f"               (SELECT min(m.label) FROM app_read.model_metrics m WHERE {same} AND m.kind = p.kind AND m.label > p.label)",
+        "        FROM labels p WHERE p.label IS NOT NULL",
+        "    ) SELECT source, kind, label FROM labels;",
+        f"GRANT SELECT ON copilot.{KINDS_VIEW} TO copilot_reader;",
         "",
         f"CREATE OR REPLACE VIEW copilot.{DICTIONARY} WITH (security_barrier) AS",
         f"    SELECT {dictionary_columns} FROM gold.gold_indicator_dictionary d;",

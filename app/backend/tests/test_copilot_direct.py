@@ -42,6 +42,7 @@ def sql_of(question):
     ("CLV moyenne par contrat", f"SELECT g.contract, avg(m.value) AS moyenne {JOINED}'revenue_clv' GROUP BY g.contract ORDER BY g.contract"),
     ("Compare la survie moyenne à 3 et 12 mois", "SELECT m.kind, avg(m.value) AS moyenne FROM model_metrics m WHERE m.kind IN "
      "('survival_3m', 'survival_12m') GROUP BY m.kind ORDER BY m.kind"),
+    ("Combien de clients Telco ont quitté l’opérateur ?", f"SELECT count(DISTINCT g.customer_key) AS clients {CUSTOMERS} WHERE g.churn = 1"),
     ("Combien de clients ont résilié ?", f"SELECT count(DISTINCT g.customer_key) AS clients {CUSTOMERS} WHERE g.churn = 1"),
     ("Taux de churn observé par contrat", f"SELECT g.contract, avg(g.churn) AS taux {CUSTOMERS} GROUP BY g.contract ORDER BY g.contract"),
     ("Répartition des clients par moyen de paiement",

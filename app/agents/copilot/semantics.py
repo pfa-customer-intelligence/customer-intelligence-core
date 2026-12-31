@@ -37,7 +37,7 @@ KINDS = {
 }
 
 ESTIMATED = r"probabilit|\bscores?\b|\brisques?\b|\bpredi|\bestim|\bprevu|\bprevision|\bmodele"
-DEPARTURE = r"churn|\bdeparts?\b|resili|desabonn|attrition|\bpartir\b|quitter|\bpartis?\b|\bparties?\b"
+DEPARTURE = r"churn|\bdeparts?\b|resili|desabonn|attrition|\bpartir\b|\bquitte(?:r|s|es?)?\b|\bpartis?\b|\bparties?\b"
 RISK_VALUE = re.compile(r"risques?\b.{0,30}\bvaleur|\bvaleur\b.{0,30}\brisque|risk_value")
 SURVIVAL_WORDS = re.compile(r"\bsurvi[ev]|\brest(er|ent|e)\b.{0,12}\b(client|abonne)")
 CLV_WORDS = re.compile(r"\bclv\b|\bvaleurs?\s+(a\s+)?vie\b|\bvaleurs?\s+(d[eu]s?\s+|d'un\s+)?clients?\b|lifetime")

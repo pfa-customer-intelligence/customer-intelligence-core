@@ -192,6 +192,7 @@ services:
       GOLD_DATABASE_URL: postgresql://ci_gold_reader:${GOLD_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-customer_intelligence}
       APP_DATABASE_URL: postgresql://ci_app:${APP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-customer_intelligence}
       COPILOT_DATABASE_URL: ${COPILOT_DATABASE_URL:-}
+      COPILOT_STATEMENT_TIMEOUT_SECONDS: ${COPILOT_STATEMENT_TIMEOUT_SECONDS:-45}
       MLFLOW_TRACKING_URI: sqlite:////data/mlflow/tracking.db
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:1.5b-instruct}
