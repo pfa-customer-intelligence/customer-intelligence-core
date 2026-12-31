@@ -91,7 +91,7 @@ La constante est le revenu réel moyen des membres mesurés, inconnu à l'avance
 
 **Lecture.** La CLV est utilisable pour un total ou une moyenne. Elle ne l'est pas pour la valeur d'un abonné : l'erreur moyenne atteint un tiers du revenu réel et ne bat une constante que de 9 %. Le premier décile est fortement sous-estimé.
 
-**Paiements répétés.** Aucune ligne n'est identique à une autre sur toutes ses colonnes : le nettoyage de T04 les avait déjà retirées. Il reste 581 paiements non annulés faits le même jour par un même abonné (176 abonnés, sur 102 724 paiements). Ils diffèrent par le montant, la durée ou l'expiration, et rien ne dit lequel serait en trop : tous sont comptés. N'en garder qu'un par jour donne presque le même résultat (biais -44,40, MAE 402,85, Spearman 0,399).
+**Paiements répétés.** Aucune ligne n'est identique à une autre sur toutes ses colonnes : le nettoyage de T02 les avait déjà retirées. Il reste 581 paiements non annulés faits le même jour par un même abonné (176 abonnés, sur 102 724 paiements). Ils diffèrent par le montant, la durée ou l'expiration, et rien ne dit lequel serait en trop : tous sont comptés. N'en garder qu'un par jour donne presque le même résultat (biais -44,40, MAE 402,85, Spearman 0,399).
 
 **Abonnements longs.** Pour les 2 438 abonnés à plus de 31 jours, la CLV étale un montant payé en une fois : MAE 685,86, Spearman 0,041, biais +23,0 %. Leur classement n'a pas de valeur. Pour les 10 144 autres : MAE 337,94, Spearman 0,469, biais -9,1 %.
 
