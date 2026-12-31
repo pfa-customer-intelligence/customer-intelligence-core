@@ -71,8 +71,8 @@ def _datetime(series: pd.Series, name: str) -> pd.Series:
 
 
 def _month_mask(values: pd.Series, months) -> pd.Series:
-    stamps = values.dt.strftime("%Y-%m")
-    return stamps.isin(set(months))
+    wanted = [int(month[:4]) * 12 + int(month[5:7]) for month in months]
+    return (values.dt.year * 12 + values.dt.month).isin(wanted)
 
 
 def prepare_labels(
