@@ -299,6 +299,7 @@ class DatabaseTests(unittest.TestCase):
         deposit_bank(self.root, "r1")
         first = self.run_bank()
         self.assertEqual((first.status, first.rows_loaded, first.rows_rejected), ("loaded", 6, 0))
+        self.assertEqual(self.scalar("SELECT reltuples FROM pg_class WHERE oid = 'staging.bank_transactions'::regclass"), 3)
         second = self.run_bank()
         self.assertEqual(second.status, "skipped_duplicate")
         self.assertEqual((self.count("staging.bank_customers"), self.count("staging.bank_transactions")), (3, 3))

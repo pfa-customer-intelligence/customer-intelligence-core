@@ -395,6 +395,9 @@ def _import_locked(store, dsn, ledger, contract, source, batch_id, layer,
                         cursor.executemany(
                             "INSERT INTO ingestion.rejects (batch_pk, table_name, row_number, reason, column_name, value) "
                             "VALUES (%s, %s, %s, %s, %s, %s)", [(batch_pk, name, *s) for s in counts["samples"]])
+            for table in contract.tables.values():
+                # Sans statistiques, les contrôles et le tableau de bord d'un gros lot partent sur un plan sans fin.
+                loader.execute(sql.SQL("ANALYZE {}").format(_staging(table)))
             checks = relation_violations(loader, contract, batch_pk)
             for check_name, severity, violations in checks:
                 ledger.execute("INSERT INTO ingestion.batch_checks VALUES (%s, %s, %s, %s)",
