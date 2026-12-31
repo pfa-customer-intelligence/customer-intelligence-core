@@ -225,7 +225,7 @@ def build(question: str, plan: Plan, exposure: Exposure) -> str | None:
             return None
         if attribute and attribute not in exposure.column_names(table):
             return None
-        source, value, counted = f"{table} g", f"g.{column}", "count(DISTINCT g.customer_key)"
+        source, value, counted = f"{table} g", f"g.{column}", "count(*)"  # une ligne par client
         if attribute:
             order.append(f"g.{attribute}")
         if plan.departed:
