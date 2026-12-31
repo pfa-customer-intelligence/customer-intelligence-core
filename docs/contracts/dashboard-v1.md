@@ -38,8 +38,8 @@ SELECT count(*) AS transactions, count(DISTINCT t.customer_key) AS clients
 FROM gold.gold_kkbox_transactions t
 WHERE t._source = 'kkbox' AND t.batch_id = '<lot-publié>'
   AND CAST(t.transaction_date AS date) BETWEEN '2017-03-01' AND '2017-03-31'
-  AND EXISTS (SELECT 1 FROM gold.gold_kkbox_members c
-              WHERE c.customer_key=t.customer_key AND c._source=t._source AND c.batch_id=t.batch_id);
+  AND t.customer_key IN (SELECT c.customer_key FROM gold.gold_kkbox_members c
+                         WHERE c._source = 'kkbox' AND c.batch_id = '<lot-publié>');
 ```
 
 ## Modèles et fraîcheur
@@ -47,6 +47,19 @@ WHERE t._source = 'kkbox' AND t.batch_id = '<lot-publié>'
 Les sorties publiées par T18 sont filtrées par source, origine et lot Gold, puis par `as_of` dans la période. Pour chaque client/type d'indicateur, seule la dernière référence de cette période est utilisée. Les valeurs continues sont moyennées sur les valeurs non nulles, par version, horizon et unité ; les segments sont comptés par catégorie (y compris les populations explicitement non scorées, selon la règle). Une comparaison de modèle exige le même type, horizon, version et unité. Les sorties AmEx sont des défauts, jamais du churn. Les CLV ne sont pas agrégées entre devises et sources. La population de modèle est celle des résultats effectivement importés ; elle peut être inférieure au registre de clients.
 
 `FRESHNESS_DAYS` (30 jours par défaut) s'applique à la publication T09 et à la fin de référence datée. Les résultats historiques restent marqués périmés avec leurs dates dans les comparaisons. Les instantanés non datés affichent uniquement la fraîcheur de publication. Les modèles d'anciens lots ne sont pas mélangés aux agrégats courants. Les données Telco synthétiques sont toujours identifiées séparément des données observées.
+
+## Gros lots : valeurs enregistrées (T33)
+
+Le lot KKBox a 18,4 millions de journaux : calculer ses indicateurs à chaque ouverture dépasse le délai de la page. Un lot publié ne change plus, donc ses valeurs **sans période** peuvent être calculées une fois :
+
+```bash
+cd app/backend && python -m app.dashboard_read --source kkbox   # compte d'écriture, après la publication des scores
+```
+
+- `app_read.dashboard_values` garde une ligne par source, lue seulement si le lot et sa date de publication sont ceux du lot courant. Sinon, le calcul se fait comme avant.
+- Publier des scores pour une source supprime sa ligne : relancer la commande ensuite.
+- Les statuts de fraîcheur sont recalculés à chaque lecture.
+- **Limite** : avec une période choisie, le calcul reste direct, donc trop long pour ce lot KKBox.
 
 ## Reproduction et limites
 

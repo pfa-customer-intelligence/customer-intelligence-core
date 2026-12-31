@@ -91,3 +91,31 @@ def test_dashboard_queries_use_t06_snake_case_columns():
             quotes = 3 if body[:3] in ('"""', "'''") else 1
             literals.append(body[quotes:-quotes])
     assert not [literal for literal in literals if '"' in literal]
+
+
+def test_stored_values_match_live_values_and_follow_publications(client, token_factory, gold_fixture):
+    """Les valeurs enregistrées donnent la même réponse que le calcul, et disparaissent quand les scores changent."""
+    from app.core.config import get_settings
+    from app.gold import connect
+    from app.model_metrics import publish_file
+
+    token = auth(token_factory, "*")
+    live = client.get("/api/v1/dashboard?source=kkbox", headers=token).json()
+    assert live["sources"][0]["models"] and live["sources"][0]["activity"]["total"]
+    with connect(get_settings(), write=True) as db:
+        batch = dashboard_read.store(db, "kkbox")
+    assert client.get("/api/v1/dashboard?source=kkbox", headers=token).json() == live
+    with connect(get_settings(), write=True) as db:
+        db.execute("UPDATE app_read.dashboard_values SET payload=replace(payload, '0.8', '0.123')")
+    altered = client.get("/api/v1/dashboard?source=kkbox", headers=token).json()
+    assert altered != live  # preuve que la table est bien lue
+    period = "&start=2017-03-01&end=2017-03-31"  # une période est toujours calculée
+    values = client.get(f"/api/v1/dashboard?source=kkbox{period}", headers=token).json()["sources"][0]["models"]
+    assert next(item["value"] for item in values if item["kind"] == "churn_probability") == 0.8
+    scores = gold_fixture.parent / "churn.parquet"
+    with duckdb.connect() as db:
+        db.execute(f"""COPY (SELECT 'kkbox:absent' AS customer_key, 'observed' AS data_origin, TIMESTAMPTZ '2017-04-01' AS prediction_at,
+            'v2' AS model_version, 0.5 AS probability) TO '{scores}' (FORMAT parquet)""")
+    with connect(get_settings(), write=True) as db:
+        publish_file(db, scores, source="kkbox", batch=batch, model="churn")
+        assert db.one("SELECT count(*) AS n FROM app_read.dashboard_values")["n"] == 0

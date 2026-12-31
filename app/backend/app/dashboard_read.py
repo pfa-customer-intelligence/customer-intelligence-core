@@ -1,9 +1,16 @@
 """T19 : indicateurs de référence calculés dans Gold, par source/période."""
 
+import argparse
+import json
 from datetime import date, datetime, timedelta, timezone
 
-from app.gold import CUSTOMER_TABLES, is_stale, publication_status, publications
+from app.core.config import get_settings
+from app.gold import CUSTOMER_TABLES, SOURCES, connect, is_stale, publication_status, publications
 from app.model_metrics import TABLE
+
+VALUES_TABLE = "app_read.dashboard_values"
+VALUES_SCHEMA = """CREATE TABLE IF NOT EXISTS app_read.dashboard_values (
+    source varchar PRIMARY KEY, batch_id varchar NOT NULL, published_at timestamptz NOT NULL, payload varchar NOT NULL)"""
 
 EVENTS = {
     "kkbox": ("gold_kkbox_transactions", "transaction_date", "Transactions"),
@@ -24,8 +31,8 @@ def table_selection(source, info, table, date_column=None, period=None):
     """Écarte les orphelins T06 et borner les événements au lot, source, registre et période."""
     condition, params = period_clause(f"t.{date_column}", period) if date_column else ("", [])
     return (f"""SELECT t.* FROM gold.{table} t WHERE t._source=? AND t.batch_id=?{condition}
-        AND EXISTS (SELECT 1 FROM gold.{CUSTOMER_TABLES[source]} c WHERE c.customer_key=t.customer_key
-        AND c._source=t._source AND c.batch_id=t.batch_id)""", [source, info["batch_id"], *params])
+        AND t.customer_key IN (SELECT c.customer_key FROM gold.{CUSTOMER_TABLES[source]} c
+        WHERE c._source=? AND c.batch_id=?)""", [source, info["batch_id"], *params, source, info["batch_id"]])
 
 
 def coverage(db, source, info, table, column):
@@ -152,8 +159,8 @@ def model_selection(source, info, period=None):
     """Résultats de modèles du lot publié : source, lot, origine du lot, client présent dans le registre, période."""
     condition, params = period_clause("m.as_of", period)
     return (f"""SELECT m.* FROM {TABLE} m WHERE m.source=? AND m.batch_id=? AND m.data_origin=?{condition}
-        AND EXISTS (SELECT 1 FROM gold.{CUSTOMER_TABLES[source]} c WHERE c.customer_key=m.customer_key AND c._source=m.source AND c.batch_id=m.batch_id)""",
-            [source, info["batch_id"], info["data_origin"], *params])
+        AND m.customer_key IN (SELECT c.customer_key FROM gold.{CUSTOMER_TABLES[source]} c WHERE c._source=? AND c.batch_id=?)""",
+            [source, info["batch_id"], info["data_origin"], *params, source, info["batch_id"]])
 
 
 def model_values(db, source, info, period):
@@ -173,6 +180,52 @@ def model_values(db, source, info, period):
     return [*rows, *segments]
 
 
+def compute(db, source, info, period):
+    """Valeurs brutes d'un lot, sans statut : elles ne changent pas tant que le lot et ses scores restent les mêmes."""
+    query, params = table_selection(source, info, CUSTOMER_TABLES[source])
+    return {"indicators": indicator_values(db, source, info, period), "activity": activity(db, source, info, period),
+            "models": model_values(db, source, info, period),
+            "customer_count": db.one(f"SELECT count(*) AS n FROM ({query}) AS clients", params)["n"]}
+
+
+def stored(db, source, info):
+    """Valeurs sans période enregistrées par ``store`` pour ce lot publié, ou None."""
+    if not db.has_relation("app_read", "dashboard_values"):
+        return None
+    row = db.one(f"SELECT payload FROM {VALUES_TABLE} WHERE source=? AND batch_id=? AND published_at=?",
+                 (source, info["batch_id"], info["published_at"]))
+    return json.loads(row["payload"], object_hook=_decode) if row else None
+
+
+def store(db, source):
+    """Calcule et enregistre les valeurs du lot publié (gros lots). Les statuts restent calculés à la lecture."""
+    info = publications(db, [source]).get(source)
+    if info is None:
+        raise ValueError("Aucun lot publié pour cette source.")
+    db.execute("CREATE SCHEMA IF NOT EXISTS app_read")
+    db.execute(VALUES_SCHEMA)
+    payload = json.dumps(compute(db, source, info, None), default=_encode)
+    db.execute(f"DELETE FROM {VALUES_TABLE} WHERE source=?", (source,))
+    db.execute(f"INSERT INTO {VALUES_TABLE} VALUES (?,?,?,?)", (source, info["batch_id"], info["published_at"], payload))
+    return info["batch_id"]
+
+
+def _encode(value):
+    if isinstance(value, datetime):
+        return {"$datetime": value.isoformat()}
+    if isinstance(value, date):
+        return {"$date": value.isoformat()}
+    raise TypeError(f"Type non enregistrable : {type(value).__name__}.")
+
+
+def _decode(value):
+    if value.keys() == {"$datetime"}:
+        return datetime.fromisoformat(value["$datetime"])
+    if value.keys() == {"$date"}:
+        return date.fromisoformat(value["$date"])
+    return value
+
+
 def report(db, sources, settings, period):
     published = publications(db, sources)
     previous = None if period is None else (period[0] - (period[1] - period[0] + timedelta(days=1)), period[0] - timedelta(days=1))
@@ -185,7 +238,8 @@ def report(db, sources, settings, period):
                 "data_origin": None, "indicators": [], "activity": None, "models": [], "customer_count": None})
             continue
         info = published[source]
-        current = indicator_values(db, source, info, period)
+        values = (stored(db, source, info) if period is None else None) or compute(db, source, info, period)
+        current = values["indicators"]
         before = indicator_values(db, source, info, previous) if previous else {}
         metrics = []
         for definition in definitions:
@@ -202,10 +256,10 @@ def report(db, sources, settings, period):
                 "previous_value": prior.get("value") if comparable else None,
                 "previous_denominator": prior.get("denominator") if comparable else None,
                 "delta": indicator["value"] - prior["value"] if comparable else None})
-        events = activity(db, source, info, period)
+        events = values["activity"]
         prior_events = activity(db, source, info, previous) if previous else {}
         events["previous_total"] = prior_events.get("total")
-        models = model_values(db, source, info, period)
+        models = values["models"]
         prior_models = model_values(db, source, info, previous) if previous else []
         def model_key(row):
             return (row["kind"], row["unit"], row["horizon"], row["version"], row.get("label"))
@@ -213,10 +267,20 @@ def report(db, sources, settings, period):
         for model in models:
             model["status"] = "unavailable" if model["value"] is None else observation_status(info, settings, model["reference_end"])
             model["previous_value"] = indexed.get(model_key(model), {}).get("value")
-        query, params = table_selection(source, info, CUSTOMER_TABLES[source])
-        customer_count = db.one(f"SELECT count(*) AS n FROM ({query}) AS clients", params)["n"]
-        result.append({**publication_status(info, settings), "customer_count": customer_count,
+        result.append({**publication_status(info, settings), "customer_count": values["customer_count"],
                        "indicators": metrics, "activity": events, "models": models})
     return {"sources": result, "period": {"start": period[0], "end": period[1]} if period else None,
             "previous_period": {"start": previous[0], "end": previous[1]} if previous else None,
             "freshness_days": settings.freshness_days}
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Enregistre les valeurs du tableau de bord du lot publié.")
+    parser.add_argument("--source", choices=SOURCES, required=True)
+    args = parser.parse_args()
+    with connect(get_settings(), write=True) as db:
+        print(f"Tableau de bord enregistré : {store(db, args.source)}")
+
+
+if __name__ == "__main__":
+    main()

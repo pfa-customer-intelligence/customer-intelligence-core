@@ -107,6 +107,8 @@ def publish_file(db, filename, *, source, batch, model, fallback_date=None):
     # Une remise remplace atomiquement les résultats de ce type pour ce lot.
     kinds = [kind[0] for kind in MODEL_KINDS[model][1]]
     db.execute(f"DELETE FROM {TABLE} WHERE source=? AND batch_id=? AND kind IN ({','.join('?' for _ in kinds)})", [source, batch, *kinds])
+    if db.has_relation("app_read", "dashboard_values"):  # les valeurs enregistrées contiennent les anciens scores
+        db.execute("DELETE FROM app_read.dashboard_values WHERE source=?", [source])
     query = f"INSERT INTO {TABLE} VALUES ({','.join('?' for _ in range(13))})"
     count = 0
     with duckdb.connect() as reader:

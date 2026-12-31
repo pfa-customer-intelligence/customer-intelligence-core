@@ -310,6 +310,28 @@ Ces 31 passages supplémentaires n'ont donné aucune réponse fausse.
 La base contient 2 tickets : celui du 30/12 et celui-ci, un par proposition approuvée. Parmi les 20 nouveaux clients, 6 sont
 « risque fort, valeur forte » et 14 « risque faible, valeur forte ».
 
+## Publication KKBox, `kkbox-r1` (T33)
+
+31/12/2026, heures en UTC, même projet `t32-recette`. Lot = remise Silver complète de T02, fichiers reconstruits depuis Kaggle, `data_origin = observed`.
+
+| Heure | Scénario | Résultat |
+| --- | --- | --- |
+| 09:01 | Dépôt MinIO, 4 fichiers et 2 pièces de provenance | réussi en 22 s, tailles et lignes conformes au manifeste T02 |
+| 09:55:11 | DAG sur `kkbox-r1` | réussi en 11 min 14 : import 9 min 04, transformation 19 s, contrôles 1 min 22, publication 21 s |
+| 10:06 | Comptage dans PostgreSQL | 6 769 473 membres, 970 960 labels, 1 431 009 transactions, 18 392 162 journaux : égal à T02 |
+| 10:07 | Registre T25 | `kkbox-churn` et `kkbox-survival`, version 1, en service |
+| 10:08:37 | Publication des scores, 1 176 489 abonnés | churn 1 min 32, survie 2 min 28, CLV 3 min 20, risque / valeur 1 min 26 ; 8 indicateurs, 1 176 489 lignes chacun |
+| 10:22:59 | Valeurs du tableau de bord enregistrées | 4 min 17, une fois par publication |
+| 10:28 | Temps de réponse de l'API, un seul utilisateur | tableau de bord 0,05 s ; liste des clients 1,95 s ; fiche client 6,2 à 10,9 s |
+
+**Tableau de bord.** Au premier essai, il ne répondait pas : chaque indicateur relisait 18,4 millions de journaux, et la première requête durait encore après 76 s. Deux corrections : la recherche des clients du registre utilise `IN`, de même résultat, et les valeurs d'un lot publié sont [enregistrées](../../docs/contracts/dashboard-v1.md#gros-lots--valeurs-enregistrées-t33).
+
+**Écart attendu entre les fichiers et le tableau de bord.** 117 096 abonnés ont des transactions mais sont absents de `members_v3`. Leurs scores sont publiés, mais le tableau de bord ne compte que les clients du registre : 432 467 non classés au lieu de 549 563, et un churn moyen de 6,40 % au lieu de 6,19 %.
+
+**Restent lents** : la fiche client, faute d'index par client sur les journaux, et le tableau de bord avec une période choisie.
+
+Résultats : [churn](../../models/churn/reports/kkbox_churn_v1.md), [survie](../../models/survival/reports/kkbox_survival_v1.md), [CLV et risque / valeur](../../models/clv/reports/kkbox_clv_v1.md). Aucune offre de rétention n'est produite pour KKBox : les scores datent de 2017 et l'état actuel des abonnés est inconnu.
+
 ## Essais locaux antérieurs
 
 Exécutés avant l'intégration de T27, sur la base `d009718`, sous Windows/WSL 2 avec
