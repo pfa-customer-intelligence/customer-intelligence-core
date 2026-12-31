@@ -21,6 +21,8 @@ from app import REPOSITORY_ROOT
 from app.agents.copilot import graph as copilot_graph
 from app.agents.copilot import runner, store
 from app.agents.copilot.execution import QueryFailed, cap, connect_copilot, load_exposure, run_query
+from app.gold import Database
+from app.model_metrics import mark_registered
 from app.agents.copilot.exposure import SENSITIVE, TABLES, allowed_columns, reader_script
 from app.agents.copilot.sqlcheck import CheckedSql, SqlRejected, check_sql
 from app.agents.copilot.text import focus_question, frame_messages, mentioned_sources, validate_comment
@@ -1039,6 +1041,16 @@ def test_postgres_copilot_reader_role(tmp_path):
         admin.execute("ALTER TABLE gold.attente RENAME TO gold_kkbox_train")
         admin.execute(script)
         admin.execute(script)  # idempotent
+        # Un score sans fiche client, publié ensuite, est repéré à la publication et reste invisible du Copilot.
+        admin.execute("""INSERT INTO app_read.model_metrics SELECT (jsonb_populate_record(m, '{"customer_key": "telco:SANS-FICHE"}')).*
+            FROM app_read.model_metrics m WHERE source='telco' LIMIT 1""")
+        with psycopg.connect(admin_url, row_factory=psycopg.rows.dict_row) as writer:
+            kinds = [row["kind"] for row in writer.execute("SELECT DISTINCT kind FROM app_read.model_metrics WHERE source='telco'")]
+            mark_registered(Database(writer, True), "telco", "telco-r2", kinds)
+            with pytest.raises(ValueError):
+                mark_registered(Database(writer, True), "telco", "telco-absent", kinds)
+        hidden = admin.execute("SELECT customer_key FROM app_read.model_metrics WHERE source='telco' AND NOT registered").fetchall()
+        assert ("telco:SANS-FICHE",) in hidden
         admin.execute("DROP ROLE IF EXISTS copilot_test_login")
         admin.execute(pgsql.SQL("CREATE ROLE copilot_test_login LOGIN PASSWORD {} IN ROLE copilot_reader").format(pgsql.Literal(password)))
         admin.execute(pgsql.SQL("GRANT CONNECT ON DATABASE {} TO copilot_test_login").format(pgsql.Identifier(admin.info.dbname)))

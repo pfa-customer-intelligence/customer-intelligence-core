@@ -131,7 +131,11 @@ class Exposure:
         if self.via_views:
             condition, params = period_clause(f'"{dated}"', applied) if dated else ("", [])
             if name in (MODEL_METRICS, DICTIONARY):
-                return f"SELECT {columns} FROM copilot.{name} WHERE source=?{condition}", [self.source, *params]
+                if name == DICTIONARY:
+                    return f"SELECT {columns} FROM copilot.{name} WHERE source=?{condition}", [self.source, *params]
+                # Lot et origine déjà connus : l'index se lit sans attendre la jointure avec la publication.
+                return (f"SELECT {columns} FROM copilot.{name} WHERE source=? AND batch_id=? AND data_origin=?{condition}",
+                        [self.source, self.info["batch_id"], self.info["data_origin"], *params])
             return f"SELECT {columns} FROM copilot.{name} WHERE true{condition}", params
         if name == MODEL_METRICS:
             query, params = model_selection(self.source, self.info, applied)
@@ -274,25 +278,28 @@ def reader_script() -> str:
     same = "m.source=p.source AND m.batch_id=p.batch_id AND m.data_origin=p.data_origin"
     dictionary_columns = ", ".join(f'd."{column}"' for column in DICTIONARY_COLUMNS)
     lines += [
-        "-- Une branche par source, jointe à son registre (une ligne par client et par lot) : un OR de EXISTS relisait",
-        "-- tout le registre pour chaque score, sans fin sur KKBox.",
-        "DO $models$", "DECLARE", "    branches text := '';", "BEGIN"]
+        "-- registered : le client du score a une fiche dans le registre. Rempli à la publication des scores",
+        "-- (app.model_metrics) ; ici, une seule fois, pour les scores publiés avant l'ajout de la colonne.",
+        "DO $registered$", "BEGIN",
+        "    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='app_read'",
+        f"            AND table_name='{MODEL_METRICS}' AND column_name='registered') THEN",
+        f"        ALTER TABLE app_read.{MODEL_METRICS} ADD COLUMN registered boolean NOT NULL DEFAULT true;",
+        "        SET LOCAL enable_nestloop = off;"]
     for source in TABLES:
-        lines += [f"    IF {_tables_present(source)} THEN",
-                  "        branches := branches || CASE WHEN branches = '' THEN '' ELSE ' UNION ALL ' END || $sql$",
-                  f"    SELECT {model_columns}",
-                  "    FROM app_read.model_metrics m",
-                  f"    JOIN ({PUBLISHED}) p ON p.source=m.source AND p.batch_id=m.batch_id AND p.data_origin=m.data_origin",
-                  f"    JOIN gold.{CUSTOMER_TABLES[source]} c ON c.customer_key=m.customer_key AND c._source=m.source AND c.batch_id=m.batch_id",
-                  f"    WHERE m.source='{source}'$sql$;",
-                  "    END IF;"]
+        lines += [f"        IF to_regclass('gold.{CUSTOMER_TABLES[source]}') IS NOT NULL THEN",
+                  f"            UPDATE app_read.{MODEL_METRICS} m SET registered=false WHERE m.source='{source}' AND NOT EXISTS (SELECT 1",
+                  f"                FROM gold.{CUSTOMER_TABLES[source]} c WHERE c.customer_key=m.customer_key AND c.batch_id=m.batch_id);",
+                  "        ELSE",
+                  f"            UPDATE app_read.{MODEL_METRICS} SET registered=false WHERE source='{source}';",
+                  "        END IF;"]
     lines += [
-        "    IF branches = '' THEN",
-        f"        branches := $sql$SELECT {model_columns} FROM app_read.model_metrics m WHERE false$sql$;",
-        "    END IF;",
-        f"    EXECUTE 'CREATE OR REPLACE VIEW copilot.{MODEL_METRICS} WITH (security_barrier) AS ' || branches;",
-        "END",
-        "$models$;",
+        "        SET LOCAL enable_nestloop = on;",
+        "    END IF;", "END", "$registered$;", "",
+        f"CREATE OR REPLACE VIEW copilot.{MODEL_METRICS} WITH (security_barrier) AS",
+        f"    SELECT {model_columns}",
+        f"    FROM app_read.{MODEL_METRICS} m",
+        f"    JOIN ({PUBLISHED}) p ON p.source=m.source AND p.batch_id=m.batch_id AND p.data_origin=m.data_origin",
+        "    WHERE m.registered;",
         f"GRANT SELECT ON copilot.{MODEL_METRICS} TO copilot_reader;",
         "",
         "-- Noms des indicateurs publiés et de leurs labels, lus de proche en proche dans l'index, sans parcourir les scores.",

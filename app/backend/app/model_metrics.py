@@ -8,7 +8,7 @@ from datetime import date, datetime, timezone
 import duckdb
 
 from app.core.config import get_settings
-from app.gold import SOURCES, connect, utc
+from app.gold import CUSTOMER_TABLES, SOURCES, connect, utc
 
 TABLE = "app_read.model_metrics"
 SCHEMA = """CREATE TABLE IF NOT EXISTS app_read.model_metrics (
@@ -19,8 +19,10 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS app_read.model_metrics (
     PRIMARY KEY (customer_key, batch_id, kind, as_of)
 )"""
 # Un score d'une source se lit sans parcourir ceux des autres (Copilot) ; DuckDB n'en a pas besoin.
+# ``registered`` : le client du score a une fiche dans le registre du lot. Vérifié une fois ici, et non à chaque question.
+REGISTERED = "ALTER TABLE app_read.model_metrics ADD COLUMN IF NOT EXISTS registered boolean NOT NULL DEFAULT true"
 KIND_INDEX = """CREATE INDEX IF NOT EXISTS model_metrics_kind_idx
-    ON app_read.model_metrics (source, batch_id, data_origin, kind, label)"""
+    ON app_read.model_metrics (source, batch_id, data_origin, kind, label) INCLUDE (customer_key, value, registered)"""
 
 # Source contracts expose distinct semantics; payment default never becomes churn.
 MODEL_KINDS = {
@@ -99,6 +101,16 @@ def normalize(row, *, source, batch, origin, model, fallback_date=None):
                str(version), origin, metric_reason, json.dumps(extra, ensure_ascii=False))
 
 
+def mark_registered(db, source, batch, kinds):
+    """Repère les scores sans fiche client dans le registre publié du lot (PostgreSQL)."""
+    registry = f"gold.{CUSTOMER_TABLES[source]}"
+    if not db.one(f"SELECT 1 AS found FROM {registry} WHERE batch_id=? LIMIT 1", [batch]):
+        raise ValueError("Publier le lot avant ses scores : son registre de clients est absent de Gold.")
+    db.execute("SET LOCAL enable_nestloop = off")
+    db.execute(f"""UPDATE {TABLE} m SET registered=false WHERE m.source=? AND m.batch_id=? AND m.kind IN ({','.join('?' for _ in kinds)})
+        AND NOT EXISTS (SELECT 1 FROM {registry} c WHERE c.customer_key=m.customer_key AND c.batch_id=m.batch_id)""", [source, batch, *kinds])
+
+
 def publish_file(db, filename, *, source, batch, model, fallback_date=None):
     if source not in MODEL_KINDS[model][0]:
         raise ValueError("Modèle incompatible avec la source.")
@@ -107,6 +119,8 @@ def publish_file(db, filename, *, source, batch, model, fallback_date=None):
         raise ValueError("Lot de données réussi introuvable.")
     db.execute("CREATE SCHEMA IF NOT EXISTS app_read")
     db.execute(SCHEMA)
+    if db.postgres:
+        db.execute(REGISTERED)
     # Une remise remplace atomiquement les résultats de ce type pour ce lot.
     kinds = [kind[0] for kind in MODEL_KINDS[model][1]]
     db.execute(f"DELETE FROM {TABLE} WHERE source=? AND batch_id=? AND kind IN ({','.join('?' for _ in kinds)})", [source, batch, *kinds])
@@ -127,6 +141,7 @@ def publish_file(db, filename, *, source, batch, model, fallback_date=None):
                 db.connection.executemany(query, values)
             count += len(rows)
     if db.postgres:
+        mark_registered(db, source, batch, kinds)
         db.execute(KIND_INDEX)
     if not count:
         raise ValueError("Fichier sans résultat ; publication annulée.")

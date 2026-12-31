@@ -162,9 +162,12 @@ Le contrôle est lexical et volontairement strict : il refuse parfois une requê
   (T18/T19) avec les mêmes CTE.
 - Dans cette transaction seulement, `SET LOCAL` coupe les boucles imbriquées, le parallélisme et le JIT
   (`PLANNER`, `execution.py`) : les vues sont estimées à une ligne et le plan choisi ne finissait pas sur KKBox.
-- `copilot.model_metrics` lit une branche par source, jointe à son registre. `copilot.published_kinds` donne au
-  backend les noms des indicateurs et labels publiés, lus dans l'index `model_metrics_kind_idx`.
-- Compose fixe `COPILOT_STATEMENT_TIMEOUT_SECONDS` à 45 : une question sur un score KKBox lit 6,8 millions de fiches.
+- `app_read.model_metrics.registered` indique si le client du score a une fiche dans le registre du lot. La colonne
+  est remplie à la publication des scores (sous PostgreSQL), pour ne pas refaire cette recherche à chaque question.
+  `copilot.model_metrics` ne montre que les scores `registered`. Le lot doit donc être publié avant ses scores.
+  `copilot.published_kinds` donne au backend les noms des indicateurs et labels publiés.
+  Les questions sur un score lisent l'index `model_metrics_kind_idx`, qui contient aussi la valeur.
+- Compose fixe `COPILOT_STATEMENT_TIMEOUT_SECONDS` à 45 : une répartition d'un score KKBox par attribut lit 6,8 millions de fiches.
 - Le script crée les vues des seules sources dont le Gold existe. dbt supprime ces vues en recréant
   le Gold : l'étape `publish` du DAG rejoue le script après chaque publication, si le Copilot est activé.
 - Au plus `COPILOT_MAX_ROWS` lignes puis au plus `COPILOT_MAX_RESULT_BYTES` octets ; toute coupe
