@@ -127,7 +127,7 @@ explicite (`no_churn_score`, `no_clv`, `clv_unavailable:<motif>`).
 
 | Source | Risque / valeur | Raison |
 | --- | --- | --- |
-| `kkbox` | Oui, sous conditions | Churn T11 observé et revenu T13 ; `revenue_clv` nul avec `no_survival_model` (aucun modèle de survie KKBox) → `unscored` documenté, `amount_unit = source` |
+| `kkbox` | Oui, sous conditions | Churn T11 et CLV T13 observés, à la même date ; CLV non calculable → `unscored` avec motif, `amount_unit = source` |
 | `telco` | Oui, sous conditions | Churn T11 et CLV T13 sur Telco synthétique ; jamais croisé avec du observé |
 | `bank` (TTRS) | **Non** | TTRS ne fournit ni churn, ni CLV, ni revenu/marge/devise : seul le module comportemental `bank_activity_v1` s'applique, indépendamment |
 | `amex` | **Non applicable** | Le score de défaut AmEx (T14) est un score de défaut expérimental, distinct du churn |

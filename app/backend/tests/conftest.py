@@ -90,14 +90,14 @@ def gold_fixture(tmp_path_factory):
             monthly_charge double, churn integer, senior_citizen integer, {','.join(f'{s} integer' for s in services)})""")
         for idx, key, charge, churn in [(1, "0001", 50, 1), (2, "0002", None, 0), (3, "zero", 0, 0)]:
             db.execute(f"INSERT INTO gold.gold_telco_customers VALUES ({','.join('?' for _ in range(20))})", [f"telco:{key}", "telco-r1", "telco", idx, "One Year", idx*12, charge, churn, 0, *([1]*11)])
-        db.execute(f"CREATE TABLE gold.gold_kkbox_members ({common}, registration_init_time timestamp, registered_via integer)")
-        db.execute("INSERT INTO gold.gold_kkbox_members VALUES ('kkbox:0001','kkbox-r1','kkbox',1,'2016-01-01',9), ('kkbox:with/slash','kkbox-r1','kkbox',2,NULL,NULL)")
+        db.execute(f"CREATE TABLE gold.gold_kkbox_members ({common}, registration_init_time timestamp, registered_via integer, msno varchar)")
+        db.execute("INSERT INTO gold.gold_kkbox_members VALUES ('kkbox:0001','kkbox-r1','kkbox',1,'2016-01-01',9,'0001'), ('kkbox:with/slash','kkbox-r1','kkbox',2,NULL,NULL,'with/slash')")
         db.execute(f"CREATE TABLE gold.gold_kkbox_train ({common}, is_churn integer)")
         db.execute("INSERT INTO gold.gold_kkbox_train VALUES ('kkbox:0001','kkbox-r1','kkbox',1,1), ('kkbox:with/slash','kkbox-r1','kkbox',2,0)")
-        db.execute(f"CREATE TABLE gold.gold_kkbox_transactions ({common}, transaction_date timestamp, membership_expire_date timestamp, actual_amount_paid double)")
-        db.execute("INSERT INTO gold.gold_kkbox_transactions VALUES ('kkbox:0001','kkbox-r1','kkbox',1,'2017-02-01','2017-03-01',100), ('kkbox:0001','kkbox-r1','kkbox',2,'2017-03-01','2017-04-01',110)")
-        db.execute(f"CREATE TABLE gold.gold_kkbox_user_logs ({common}, date timestamp, total_secs double)")
-        db.execute("INSERT INTO gold.gold_kkbox_user_logs VALUES ('kkbox:0001','kkbox-r1','kkbox',1,'2017-02-01',30), ('kkbox:0001','kkbox-r1','kkbox',2,'2017-03-01',60), ('kkbox:0001','kkbox-r1','kkbox',3,'2017-03-03',90)")
+        db.execute(f"CREATE TABLE gold.gold_kkbox_transactions ({common}, transaction_date timestamp, membership_expire_date timestamp, actual_amount_paid double, _batch_pk bigint DEFAULT 2)")
+        db.execute("INSERT INTO gold.gold_kkbox_transactions (customer_key, batch_id, _source, _row_number, transaction_date, membership_expire_date, actual_amount_paid) VALUES ('kkbox:0001','kkbox-r1','kkbox',1,'2017-02-01','2017-03-01',100), ('kkbox:0001','kkbox-r1','kkbox',2,'2017-03-01','2017-04-01',110)")
+        db.execute(f"CREATE TABLE gold.gold_kkbox_user_logs ({common}, date timestamp, total_secs double, _batch_pk bigint DEFAULT 2)")
+        db.execute("INSERT INTO gold.gold_kkbox_user_logs (customer_key, batch_id, _source, _row_number, date, total_secs) VALUES ('kkbox:0001','kkbox-r1','kkbox',1,'2017-02-01',30), ('kkbox:0001','kkbox-r1','kkbox',2,'2017-03-01',60), ('kkbox:0001','kkbox-r1','kkbox',3,'2017-03-03',90)")
         db.execute(f"CREATE TABLE gold.gold_amex_labels ({common}, target integer)")
         db.execute("INSERT INTO gold.gold_amex_labels VALUES ('amex:0001','amex-r1','amex',1,1)")
         db.execute(f"CREATE TABLE gold.gold_amex_statements ({common}, s_2 timestamp)")
@@ -114,7 +114,7 @@ def gold_fixture(tmp_path_factory):
             ('telco:0001','telco','telco-r1','revenue_clv','2020-01-01',120.5,NULL,'source','12 mois','v1','synthetic',NULL,'{}'),
             ('telco:0001','telco','telco-old','survival_3m','2020-01-01',0.5,NULL,'ratio','3 mois','v1','synthetic',NULL,'{}'),
             ('kkbox:0001','kkbox','kkbox-r1','churn_probability','2017-03-01',0.8,'1','ratio','30 jours après expiration','v1','observed',NULL,'{"shap_log_odds":{"usage":0.5}}'),
-            ('kkbox:0001','kkbox','kkbox-r1','revenue_clv','2017-03-01',NULL,NULL,'source',NULL,'v1','observed','no_survival_model','{}')""")
+            ('kkbox:0001','kkbox','kkbox-r1','revenue_clv','2017-03-01',NULL,NULL,'source',NULL,'v1','observed','no_current_subscription','{}')""")
     return path
 
 

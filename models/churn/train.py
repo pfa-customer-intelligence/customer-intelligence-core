@@ -9,8 +9,10 @@ Protocole (cahier des charges §7.1, T11) :
    puis figé ; c'est une décision distincte du modèle, avec sa propre version ;
 4. le test final n'est utilisé qu'une fois, pour le rapport ; il ne change ni modèle
    ni seuil ;
-5. rapport : PR-AUC, précision, rappel, prévalence, matrice de confusion, calibration
-   (Brier + courbe), tailles de cohortes, équilibre des classes, exclusions.
+5. rapport : ROC-AUC, PR-AUC, précision, rappel, prévalence, matrice de confusion, calibration
+   (Brier + courbe), tailles de cohortes, équilibre des classes, exclusions ;
+6. stabilité : validation croisée à 5 plis sur entraînement + validation. Un membre présent
+   plusieurs mois reste dans un seul pli.
 
 Les SHAP (globaux et locaux) viennent de ``score.py`` sur le test : contributions en
 log-cotes, valeur de base, et vérification que les contributions locales reconstituent
@@ -31,8 +33,9 @@ from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     auc, average_precision_score, brier_score_loss, confusion_matrix, f1_score,
-    precision_recall_curve, precision_score, recall_score,
+    precision_recall_curve, precision_score, recall_score, roc_auc_score,
 )
+from sklearn.model_selection import StratifiedGroupKFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from xgboost import DMatrix, XGBClassifier
@@ -42,6 +45,7 @@ from .dataset import (
 )
 
 SEED = 42
+CV_FOLDS = 5
 MODEL_PARAMS = {
     "n_estimators": 80, "max_depth": 3, "learning_rate": 0.06, "n_jobs": 1,
     "objective": "binary:logistic", "random_state": SEED, "eval_metric": "logloss",
@@ -68,6 +72,7 @@ def metrics(labels, probabilities, threshold):
         "rows": int(len(labels)),
         "churn_count": int(np.asarray(labels).sum()),
         "prevalence": float(np.mean(labels)),
+        "roc_auc": float(roc_auc_score(labels, probabilities)),
         "average_precision": float(average_precision_score(labels, probabilities)),
         "pr_auc": float(auc(recall, precision)),
         "precision": float(precision_score(labels, predicted, zero_division=0)),
@@ -105,17 +110,34 @@ def fit_transformers(training, validation, test):
     return imputer, scaler, transformed
 
 
+def cross_validation(frame):
+    """Stabilité sur ``CV_FOLDS`` plis groupés par membre ; ``frame`` ne contient jamais le test."""
+    labels = frame["is_churn"].astype("int64").to_numpy()
+    groups = pd.factorize(frame["customer_key"])[0]
+    folds = {REFERENCE_NAME: [], CANDIDATE_NAME: []}
+    splitter = StratifiedGroupKFold(n_splits=CV_FOLDS, shuffle=True, random_state=SEED)
+    for fit_index, held_index in splitter.split(labels, labels, groups):
+        for name, model in zip((REFERENCE_NAME, CANDIDATE_NAME), build_models()):
+            model.fit(frame[FEATURES].iloc[fit_index], labels[fit_index])
+            scores = model.predict_proba(frame[FEATURES].iloc[held_index])[:, 1]
+            folds[name].append({"roc_auc": float(roc_auc_score(labels[held_index], scores)),
+                                "average_precision": float(average_precision_score(labels[held_index], scores)),
+                                "brier": float(brier_score_loss(labels[held_index], scores))})
+    return {"folds": CV_FOLDS, "rows": int(len(frame)), "partitions": ["train", "validation"],
+            "groups": "customer_key",
+            **{name: {key: {"mean": float(np.mean([fold[key] for fold in values])),
+                            "std": float(np.std([fold[key] for fold in values], ddof=1)),
+                            "values": [fold[key] for fold in values]} for key in values[0]}
+               for name, values in folds.items()}}
+
+
 def train(parts):
     """Entraîne référence et candidat, choisit les seuils sur validation, évalue le test."""
     training, validation, test = (parts[name] for name in ("train", "validation", "test"))
     # Vérifie que l'ajustement ne dépend que de l'entraînement : mêmes paramètres quand on
     # refait les transformations sans regarder validation ni test.
     imputer, scaler, _ = fit_transformers(training, validation, test)
-    reference = make_pipeline(
-        SimpleImputer(strategy="median", keep_empty_features=True), StandardScaler(),
-        LogisticRegression(random_state=SEED),
-    )
-    candidate = XGBClassifier(**MODEL_PARAMS)
+    reference, candidate = build_models()
     report = {"transforms_fit_on": "train",
               "transforms": {"medians": imputer.statistics_.tolist(),
                              "scaler_mean": scaler.mean_.tolist(),
@@ -133,6 +155,7 @@ def train(parts):
         scores = model.predict_proba(test[FEATURES])[:, 1]
         report[name]["test"] = metrics(test["is_churn"].astype("float64").to_numpy(), scores,
                                        report[name]["threshold"])
+    report["cross_validation"] = cross_validation(pd.concat([training, validation], ignore_index=True))
     # SHAP globaux sur le test (TreeSHAP), et vérification de la reconstruction de la marge.
     matrix = DMatrix(test[FEATURES], feature_names=FEATURES)
     contributions = candidate.get_booster().predict(matrix, pred_contribs=True)

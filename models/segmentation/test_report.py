@@ -146,7 +146,7 @@ class RiskValueTest(unittest.TestCase):
         }
 
     def clv(self, source="kkbox", date_value="2020-03-01", origin="observed",
-            unavailable=("no_survival_model", "no_survival_model", "no_survival_model"),
+            unavailable=("no_current_subscription", "no_current_subscription", "no_current_subscription"),
             revenue=(None, None, None)):
         import pandas as pd
         return pd.DataFrame({
@@ -219,7 +219,7 @@ class RiskValueTest(unittest.TestCase):
         self.assertEqual(report["scored_both"], 0)
         self.assertIsNone(report["rule"]["value_threshold"])
         self.assertTrue(frame["value_threshold"].isna().all())
-        self.assertEqual(report["reasons"]["clv_unavailable:no_survival_model"], 2)
+        self.assertEqual(report["reasons"]["clv_unavailable:no_current_subscription"], 2)
         self.assertEqual(report["reasons"]["no_churn_score"], 1)
 
     def test_refuses_mixed_source_date_or_origin(self):

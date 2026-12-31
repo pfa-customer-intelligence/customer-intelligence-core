@@ -59,6 +59,10 @@ Sans lot publié à la date de la demande, aucun snapshot n’est produit : les 
 
 **Usage.** Le rejeu sert à l’apprentissage et au test sur l’historique : il suppose que les faits d’un jour étaient connus dès le lendemain. Le scoring courant reste en mode `publication` (par défaut), le seul qui garantit qu’aucune information publiée après `prediction_at` n’est utilisée.
 
+### Calcul hors PostgreSQL (T33)
+
+`pipelines/feast/duckdb_snapshots.py` calcule les mêmes snapshots sur des fichiers Parquet, pour l'historique complet : même fenêtre de 30 jours, `available_at = observed_through`, 0 pour un membre présent sans activité, aucun snapshot pour un membre absent. Un test compare les deux calculs sur un vrai PostgreSQL. La sortie se lit avec `extract.py --snapshots`, donc `availability_basis = snapshot`.
+
 ## Feast
 
 Feast recherche le dernier snapshot avec `available_at <= prediction_at` pour la clé `customer_key`. La vue n’a pas de TTL : la fraîcheur est appliquée avant la jointure, par la politique ci-dessus ; la jointure Feast sert uniquement à choisir le snapshot le plus récent parmi ceux que la politique autorise. L’apprentissage et le scoring par lot utilisent la même extraction.

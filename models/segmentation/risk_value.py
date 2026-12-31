@@ -5,8 +5,8 @@ compatibles en date et en provenance. Règles :
 
 - source ``kkbox`` : churn T11 (``models/churn``, ``customer_key`` ``kkbox:<msno>``,
   ``prediction_at``, ``probability``) et CLV T13 (``models/clv/kkbox.py``,
-  ``monthly_revenue``, ``revenue_clv`` nulle avec motif ``no_survival_model`` faute de
-  modèle de survie KKBox, ``amount_unit = source``, ``data_origin = observed``) ;
+  ``monthly_revenue``, ``revenue_clv`` nulle avec un motif si elle n'est pas calculable,
+  ``amount_unit = source``, ``data_origin = observed``) ;
 - source ``telco`` : churn et survie/CLV T12/T13 sont synthétiques (``data_origin =
   synthetic``) et ne se mélangent jamais avec du observé ;
 - source ``bank`` (TTRS) : **aucun score de churn ni CLV** (TTRS ne fournit ni revenu, ni

@@ -81,6 +81,6 @@ Une demande inéligible garde des valeurs nulles, jamais un zéro artificiel. Le
 
 Le seuil est une décision distincte du modèle : pour chaque modèle, le seuil qui maximise F1 sur la validation (le plus élevé à égalité), puis figé. La configuration porte `decision_version`, `threshold` et une empreinte SHA-256 de `{decision_version, model, threshold, horizon_days, objective}`. Elle est enregistrée dans `model_metadata.json` et recopiée sur chaque ligne de score.
 
-## Ce qui reste à valider
+## Entraînement T33
 
-`LABEL_CUTOFF`, les dates de transition des partitions et la recette sur données réelles (voir `models/churn/README.md`, « Recette en attente »).
+`cohorts.py` applique cette règle mois par mois sur l'historique complet. Dates retenues : `validation_start` = 2016-11-30, `test_start` = 2017-01-31, `evaluation_at` = 2017-03-31 (UTC). Un label connu le jour même de `validation_start` est exclu (`label_known_at < validation_start`) et compté. Résultats : [rapport](../../models/churn/reports/kkbox_churn_v1.md).

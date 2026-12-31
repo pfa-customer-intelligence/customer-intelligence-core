@@ -84,6 +84,15 @@ def test_telco_churn_and_risk_value_are_published_with_their_own_horizon():
         ("risk_value_segment", "high_risk_high_value", None, "risk_value_v2")]
 
 
+def test_kkbox_survival_is_published_in_days_under_the_shared_kinds():
+    row = {"customer_key": "kkbox:a", "data_origin": "observed", "model_version": "v1", "as_of": "2017-04-01",
+           "survival_90d": .9, "survival_180d": .8, "survival_365d": None, "unavailable_reason": "horizon_beyond_follow_up"}
+    rows = list(normalize(row, source="kkbox", batch="r1", origin="observed", model="survival"))
+    assert [(item[3], item[5], item[8], item[11]) for item in rows] == [
+        ("survival_3m", .9, "90 jours", None), ("survival_6m", .8, "180 jours", None),
+        ("survival_12m", None, "365 jours", "horizon_beyond_follow_up")]
+
+
 def test_undated_outputs_require_explicit_reference():
     row = {"customer_key": "telco:a", "data_origin": "synthetic", "model_version": "v1",
            "survival_3m": .9, "survival_6m": .7, "survival_12m": None}

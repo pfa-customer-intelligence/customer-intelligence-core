@@ -1,6 +1,6 @@
 # T11 — Premier modèle de churn KKBox
 
-Cette version exécute le protocole sur des données de recette synthétiques. Elle compare une régression logistique à XGBoost et conserve les scores, leurs explications et les expériences MLflow hors du dépôt.
+Le modèle est entraîné sur l'historique réel de Kaggle (T33) : [résultats](reports/kkbox_churn_v1.md). Il compare une régression logistique à XGBoost et conserve les scores, leurs explications et les expériences MLflow hors du dépôt.
 
 [Contrat des labels, du contexte, des partitions et du scoring v1](../../docs/contracts/kkbox-churn-v1.md) · [Contrat des variables T10](../../docs/contracts/kkbox-feast-v1.md)
 
@@ -9,7 +9,7 @@ Cette version exécute le protocole sur des données de recette synthétiques. E
 - Entrée variables : sortie de `pipelines.feast.extract` (T10), contrat `kkbox_behavior_v1`, avec la clé source, la date de référence, le lot Gold, les instants (`observed_through`, `available_at`, `published_at`, `observation_end`), `availability_basis` (`publication`, `replay`, `snapshot` ou nulle) et `unavailable_reason`.
 - Entrée labels séparée, Parquet avec `customer_key`, `prediction_at`, `expires_at`, `label_known_at`, `is_churn`. Les dates portent un fuseau. La cible vaut 1 si l’abonnement n’a pas été renouvelé dans les 30 jours suivant l’expiration, selon la définition KKBox. La date de prédiction précède ou coïncide avec l’expiration. Tous les labels attendent la fin de la fenêtre de 30 jours.
 - Les dates de transition sont explicites. Les données d’entraînement sont antérieures à la validation, qui est antérieure au test final. Les labels qui ne sont pas connus à temps pour l’étape suivante sont écartés et comptés ; les demandes sans variable sont ventilées par `unavailable_reason`, et `model_metadata.json` compte les lignes retenues par `availability_basis`. Les transformations (imputation, standardisation) sont ajustées sur l’apprentissage. Le seuil de chaque modèle maximise F1 sur la validation, puis reste fixe sur le test ; c’est une décision distincte du modèle (`kkbox_churn_decision_v1` + empreinte SHA-256).
-- Le rapport contient PR-AUC, précision, rappel, prévalence, matrice de confusion et calibration (Brier et valeurs par intervalle), tailles de cohortes, équilibre des classes et exclusions par partition.
+- Le rapport contient ROC-AUC, PR-AUC, une validation croisée à 5 plis par membre (sans le test), précision, rappel, prévalence, matrice de confusion et calibration (Brier et valeurs par intervalle), tailles de cohortes, équilibre des classes et exclusions par partition.
 - Le score exige un **contexte d’expiration** (`customer_key`, `prediction_at`, `expires_at`). Une demande est éligible si elle a des variables exploitables **et** une expiration dans l’horizon (30 jours après la prédiction ou le jour même). Sinon `probability`, `risk_class` et les SHAP restent nuls, avec un motif dans `eligibility_reason` (`no_features`, `no_expiration_context`, `expiration_outside_horizon`). Jamais un zéro artificiel.
 - Le contexte est joint aux variables par `(customer_key, prediction_at)`. Le scoring refuse toute ligne `availability_basis = replay` : le scoring courant reste en mode `publication` (contrat T10).
 - Chaque ligne de score porte : date de prédiction, date d’expiration, horizon effectif (jours), instants des variables, lot Gold, métadonnées T10 (`availability_basis`, `unavailable_reason`, `published_at`, `observation_end`), version du modèle, version des variables, origine des données (`observed`/`synthetic`), seuil, version et empreinte de la décision.
@@ -27,20 +27,22 @@ Avec `--only-known`, seules les lignes `label_known_at` renseigné sont écrites
 
 ## Chemin réel (données observées)
 
-1. `labels.py` calcule les labels connus (`--only-known`) depuis les transactions T02.
-2. Les demandes sont les couples `(customer_key, prediction_at)` de ces labels.
-3. L’extraction Gold en rejeu historique sert ces demandes (le mode `publication` ne sert aucune demande de 2017, voir le contrat T10).
-4. L’entraînement s’exécute avec `--data-origin observed`.
+1. `data_prep/kkbox/prepare_full.py` prépare l'historique complet (transactions 2015-01 à 2017-03, journaux d'écoute par mois).
+2. `cohorts.py` calcule les labels connus, **un mois d'expiration à la fois**, et les demandes de variables. Un seul appel sur plusieurs mois ne garderait que la dernière expiration de chaque membre, donc trop de départs dans les premiers mois.
+3. `pipelines.feast.duckdb_snapshots` calcule les variables avec DuckDB, à l'identique de `gold.py` en rejeu, puis `extract.py --snapshots` les sert. Les journaux ne passent pas dans PostgreSQL. Traiter un mois à la fois limite la mémoire.
+4. `train.py --data-origin observed`.
+5. `amount_reference.py` : référence simple, taux de départ par tranche de `paid_amount_30d`. Point de comparaison seulement, ajouté après lecture du test.
+6. `cohorts.py --scoring-at` écrit les demandes et le contexte des abonnés à une date, puis `score.py`.
 
 ```sh
-python -m models.churn.labels --transactions ../data/churn/transactions_clean.parquet --target-month 2017-02 --only-known --output ../data/churn/labels-observed.parquet --report ../data/churn/labels-observed-report.json
-python -c "import pandas as pd; d='../data/churn/'; pd.read_parquet(d+'labels-observed.parquet')[['customer_key','prediction_at']].to_parquet(d+'requests-observed.parquet', index=False)"
-POSTGRES_HOST=localhost POSTGRES_PORT=5432 POSTGRES_USER=postgres POSTGRES_PASSWORD=... POSTGRES_DB=customer_intelligence \
-  python -m pipelines.feast.extract --gold --availability replay --requests ../data/churn/requests-observed.parquet --output ../data/churn/extraction-observed.parquet
-python -m models.churn.train --features ../data/churn/extraction-observed.parquet --labels ../data/churn/labels-observed.parquet --validation-start ... --test-start ... --evaluation-at ... --data-origin observed --code-revision "$(git rev-parse HEAD)" --output-dir ../data/churn/experience-observed
+D=../data/kkbox
+python -m models.churn.cohorts --transactions $D/clean/transactions_clean.parquet --target-month 2016-07 --target-month 2016-08 --target-month 2016-09 --target-month 2016-10 --target-month 2016-12 --target-month 2017-02 --coverage-through 2017-03-31 --control 2017-02 $D/clean/train_clean.parquet --control 2017-03 $D/clean/train_v2_clean.parquet --output-dir $D/cohortes
+python -m pipelines.feast.duckdb_snapshots --requests $D/cohortes/requests.parquet --transactions $D/clean/transactions_clean.parquet --user-logs $D/clean/user_logs --batch-id kkbox-historique --output $D/snapshots.parquet
+python -m pipelines.feast.extract --snapshots $D/snapshots.parquet --requests $D/cohortes/requests.parquet --output $D/extraction.parquet
+python -m models.churn.train --features $D/extraction.parquet --labels $D/cohortes/labels.parquet --validation-start 2016-11-30T00:00:00Z --test-start 2017-01-31T00:00:00Z --evaluation-at 2017-03-31T00:00:00Z --data-origin observed --code-revision "$(git rev-parse HEAD)" --output-dir $D/churn-01
+python -m models.churn.amount_reference --features $D/extraction.parquet --labels $D/cohortes/labels.parquet --model-dir $D/churn-01 --code-revision "$(git rev-parse HEAD)" --output $D/reference-tranches.json
+python -m models.churn.cohorts --transactions $D/clean/transactions_clean.parquet --scoring-at 2017-04-01 --output-dir $D/score
 ```
-
-Le scoring d’un modèle ainsi entraîné se fait sur une extraction en mode `publication`.
 
 ## Exécuter
 
@@ -66,10 +68,11 @@ python -m models.churn.score --features ../data/churn/extraction.parquet --conte
 
 La commande d’entraînement écrit `model.ubj`, `model_metadata.json`, `evaluation.json`, `tracking.db` (MLflow SQLite) et `artifacts/`. Le manifeste référence les empreintes des entrées et du modèle ; le scoring vérifie l’empreinte avant chargement.
 
-## Recette en attente
+## Limites
 
-- **Labels réels et journaux d’écoute** : l’export T02 (`*_v2`) couvre les transactions du 2015-01-01 au 2017-03-31 et les journaux d’écoute du 2017-03-01 au 2017-03-31 seulement (`LABEL_CUTOFF` non fixée). Un label n’est connu que si `expires_at + 30 jours <= 2017-03-31`, soit une expiration au plus tard le 2017-03-01 ; la date de prédiction (veille) tombe donc au plus tard le 2017-02-28 et la fenêtre de 30 jours des variables en janvier-février 2017, où l’export ne contient aucun journal d’écoute. `listening_days_30d` et `listening_seconds_30d` vaudraient alors 0 (client présent dans le lot) au lieu d’une absence de donnée : le modèle apprendrait une inactivité fictive. La recette réelle attend l’import par T02 des fichiers KKBox d’origine (`transactions.csv`, `user_logs.csv`, `train.csv`).
-- `gold.gold_kkbox_train` contient `is_churn` mais ne documente ni la date de référence de chaque cohorte, ni la date de connaissance des labels, ni une partition finale hors période : à valider avec T02/T08.
+- L'export T02 seul (fichiers `_v2`) ne suffit pas : ses journaux couvrent mars 2017 seulement. D'où l'historique complet.
+- `train` et `train_v2` servent de contrôle, jamais d'entrée. Les labels de mars 2017 restent inconnus : il faudrait des transactions jusqu'à fin avril.
+- Les données s'arrêtent au 31/03/2017 : le score publié porte sur le 01/04/2017, pas sur aujourd'hui.
 
 ## Telco
 

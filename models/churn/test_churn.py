@@ -14,6 +14,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import pandas as pd
@@ -25,6 +26,7 @@ from .dataset import FEATURES, FEATURE_VERSION, HORIZON_DAYS, availability_basis
 from .labels import prepare_labels
 from .score import CONTRIBUTION_COLUMNS, score
 from .telco import telco_assessment
+from . import train as train_module
 from .train import decision_config, train
 
 
@@ -103,6 +105,29 @@ class ChurnTest(unittest.TestCase):
         _, other = train(perturbed)
         self.assertEqual(report["transforms"]["medians"], other["transforms"]["medians"])
         self.assertEqual(report["transforms"]["scaler_mean"], other["transforms"]["scaler_mean"])
+
+    def test_cross_validation_keeps_each_member_in_one_fold(self):
+        rng = np.random.default_rng(0)
+        frame = pd.DataFrame(rng.normal(size=(600, len(FEATURES))), columns=FEATURES)
+        frame["customer_key"] = [f"kkbox:{number % 200}" for number in range(600)]
+        frame["is_churn"] = (rng.random(600) < 0.3).astype(int)
+        seen = []
+
+        class Spy:
+            def fit(self, values, labels):
+                self.members = set(frame.loc[values.index, "customer_key"])
+
+            def predict_proba(self, values):
+                held = set(frame.loc[values.index, "customer_key"])
+                seen.append((self.members & held, held))
+                return np.column_stack([np.zeros(len(values)), rng.random(len(values))])
+
+        with mock.patch.object(train_module, "build_models", lambda: (Spy(), Spy())):
+            report = train_module.cross_validation(frame)
+        self.assertEqual(len(seen), 10)
+        self.assertTrue(all(not common for common, _ in seen))
+        self.assertEqual(set().union(*(held for _, held in seen)), set(frame["customer_key"]))
+        self.assertEqual(len(report["xgboost"]["roc_auc"]["values"]), 5)
 
     def test_decision_config_is_distinct_and_traceable(self):
         first = decision_config("xgboost", 0.42)

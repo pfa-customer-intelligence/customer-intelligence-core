@@ -173,8 +173,8 @@ def risk_value_assessment():
                                 "reason": UNSUPPORTED_SOURCES["amex"]}},
         "kkbox": {
             "supported": True,
-            "reason": "churn T11 (observed) et revenu T13 ; CLV de marge nulle avec motif "
-                      "no_survival_model (aucun modèle de survie KKBox) : lignes unscored documentées",
+            "reason": "churn T11 (observed) et CLV T13 sur la survie kkbox_survival_v1 ; "
+                      "CLV non calculable : ligne unscored avec motif",
             "requirements": "même source, même date de référence, même origine ; refus sinon",
         },
         "telco": {

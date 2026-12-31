@@ -179,7 +179,7 @@ sont `unscored`. Le seuil de risque reste 0,5.
 
 Motifs `unscored` : `no_churn_score` (churn manquant ou client non éligible à la
 prédiction churn), `no_clv` (client absent du CLV), `clv_unavailable:<motif>` (CLV non
-calculable, ex. `no_survival_model` pour KKBox faute de modèle de survie, `already_churned`
+calculable, ex. `departed_before` pour KKBox, `already_churned`
 ou `horizon_beyond_follow_up` pour Telco ; voir contrat CLV v1). Aucune valeur de score
 n'est inventée.
 
@@ -194,7 +194,7 @@ pas une date d'observation ; elle doit être égale à `prediction_at` du churn.
 
 | Source | Risque / valeur | Raison |
 | --- | --- | --- |
-| `kkbox` | Oui, sous conditions | Churn T11 `observed` et revenu T13 ; `revenue_clv` nul avec `no_survival_model` pour KKBox (libellé `unscored`), `amount_unit = source` |
+| `kkbox` | Oui, sous conditions | Churn T11 et CLV T13 `observed`, à la même date ; CLV non calculable → `unscored` avec motif, `amount_unit = source` |
 | `telco` | Oui, sous conditions | Churn T32 et CLV T13 sur Telco synthétique (`data_origin = synthetic`) ; jamais croisé avec du observé |
 | `bank` (TTRS) | **Non** | TTRS ne fournit ni churn, ni CLV, ni revenu/marge/devise (contrat CLV v1) : seul le module comportemental `bank_activity_v1` s'applique, indépendamment |
 | `amex` | **Non applicable** | Le score de défaut AmEx (T14, contrat `amex-default-v1`) est un score de défaut expérimental, distinct du churn : il n'entre pas dans la règle risque / valeur |

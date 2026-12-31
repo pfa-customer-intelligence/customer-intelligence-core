@@ -1538,6 +1538,16 @@ def test_contrats_sources_et_model_metrics(tmp_path, monkeypatch):
     for months in telco["HORIZONS_MONTHS"]:
         kind = f"survival_{months}m"
         assert resolve_score(kind, "telco").horizon == f"{months} mois"
+    survival = literal_assignments(
+        "models/survival/kkbox_train.py",
+        {"NUMERIC_FEATURES", "CATEGORICAL_FEATURES", "HORIZONS_DAYS", "FEATURE_VERSION"},
+    )
+    for kind, days in zip(("survival_3m", "survival_6m", "survival_12m"), survival["HORIZONS_DAYS"]):
+        contract = source_contract("kkbox", kind)
+        assert contract.feature_version == survival["FEATURE_VERSION"]
+        assert contract.numerical_features == tuple(survival["NUMERIC_FEATURES"])
+        assert contract.categorical_features == tuple(survival["CATEGORICAL_FEATURES"])
+        assert (resolve_score(kind, "kkbox").horizon, resolve_score(kind, "kkbox").horizon_days) == (f"{days} jours", days)
 
     kkbox_doc = (REPO_ROOT / "docs" / "contracts" / "kkbox-feast-v1.md").read_text(encoding="utf-8")
     kkbox_contract = SOURCE_CONTRACTS["kkbox"]
