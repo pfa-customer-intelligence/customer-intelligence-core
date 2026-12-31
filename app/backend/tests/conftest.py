@@ -77,11 +77,11 @@ def gold_fixture(tmp_path_factory):
     with duckdb.connect(str(path)) as db:
         for schema in ("gold", "publish", "ingestion", "app_read"):
             db.execute(f"CREATE SCHEMA {schema}")
-        db.execute("CREATE TABLE ingestion.batches (batch_pk bigint, source varchar, batch_id varchar, origin varchar, status varchar)")
+        db.execute("CREATE TABLE ingestion.batches (batch_pk bigint, source varchar, batch_id varchar, origin varchar, status varchar, rows_loaded bigint)")
         db.execute("CREATE TABLE publish.published_batch (source varchar, batch_id varchar, batch_pk bigint, published_at timestamptz)")
         for index, source in enumerate(("telco", "kkbox", "amex", "bank"), 1):
             origin = "synthetic" if source == "telco" else "observed"
-            db.execute("INSERT INTO ingestion.batches VALUES (?, ?, ?, ?, 'succeeded')", [index, source, f"{source}-r1", origin])
+            db.execute("INSERT INTO ingestion.batches VALUES (?, ?, ?, ?, 'succeeded', 10)", [index, source, f"{source}-r1", origin])
             db.execute("INSERT INTO publish.published_batch VALUES (?, ?, ?, CURRENT_TIMESTAMP)", [source, f"{source}-r1", index])
         db.execute("CREATE VIEW publish.v_published_batches AS SELECT source,batch_id,batch_pk FROM publish.published_batch")
         common = "customer_key varchar, batch_id varchar, _source varchar, _row_number bigint"

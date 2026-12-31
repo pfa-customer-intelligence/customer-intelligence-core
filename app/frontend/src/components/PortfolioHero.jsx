@@ -11,6 +11,7 @@ function Breakdown({ breakdown }) {
       <div><span>{row.label}</span><b>{percent(row.share)}</b></div>
       <div className="share-track"><div className={row.loss ? 'share-bar loss' : 'share-bar'} style={{ width: `${100 * row.share}%` }} /></div>
     </div>)}
+    <p className="card-meta">Calculé sur {formatValue(breakdown.population)} clients.</p>
     {breakdown.hidden > 0 && <p className="card-meta">{breakdown.hidden} autre(s) segment(s) dans les sorties des modèles.</p>}
   </section>
 }
@@ -55,6 +56,7 @@ export default function PortfolioHero({ sources, reports, failed, filteredSource
     ring={{ value: rate.value, text: rateText, label: known ? `${rateText} ${item.lostLabel}` : item.missing }}
     figures={[
       { value: formatValue(item.customers), label: 'clients', missing: typeof item.customers !== 'number' },
+      ...(item.partial ? [{ value: formatValue(rate.denominator), label: 'dans le calcul du taux' }] : []),
       known && rate.lost !== null
         ? { value: formatValue(rate.lost), label: item.lostLabel, accent: true }
         : { value: known ? rateText : item.missing, label: item.lostLabel, accent: known, missing: !known },
