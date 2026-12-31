@@ -63,8 +63,12 @@ def build_durations(transactions: pd.DataFrame, members: pd.DataFrame,
     months = sorted(set(active.loc[active["membership_expire_date"].le(observable_until),
                                    "membership_expire_date"].dt.strftime("%Y-%m")))
     known = []
+    # Un mois ne dépend que des membres qui ont une expiration ce mois-là.
+    expiring = active["membership_expire_date"].dt.year * 12 + active["membership_expire_date"].dt.month
     for month in months:
-        labels, _ = prepare_labels(frame, target_months=(month,), coverage_through=coverage)
+        concerned = active.loc[expiring.eq(int(month[:4]) * 12 + int(month[5:7])), "msno"].unique()
+        labels, _ = prepare_labels(frame.loc[frame["msno"].isin(concerned)], target_months=(month,),
+                                   coverage_through=coverage)
         known.append(labels.loc[labels["label_known_at"].notna()])
     labels = pd.concat(known, ignore_index=True) if known else pd.DataFrame(columns=["customer_key", "expires_at",
                                                                                       "is_churn"])
