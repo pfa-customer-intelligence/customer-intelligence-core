@@ -9,12 +9,15 @@ export function labelOrigin(origin) {
   return { observed: 'Observée', synthetic: 'Synthétique', replayed: 'Rejouée' }[origin] || 'Non renseignée'
 }
 
+const UNITS = { source: 'unités source', 'unité source': 'unités source' }
+
 export function formatValue(value, unit) {
   if (value === null || value === undefined || value === '') return 'Non disponible'
   if (typeof value !== 'number') return String(value)
   if (unit === 'ratio') return new Intl.NumberFormat('fr-FR', { style: 'percent', maximumFractionDigits: 2 }).format(value)
   const formatted = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 }).format(value)
-  return unit && unit !== 'count' ? `${formatted} ${unit}` : formatted
+  if (!unit || unit === 'count') return formatted
+  return `${formatted} ${UNITS[unit] || unit}`
 }
 
 const REASONS = {

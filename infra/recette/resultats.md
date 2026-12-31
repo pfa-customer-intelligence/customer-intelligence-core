@@ -487,7 +487,31 @@ Mêmes lignes que `kkbox-r1`, fichiers réécrits avec une autre compression pou
 Un premier essai de publication des scores a été refusé : le fichier de churn portait l'identifiant `kkbox-r1`. Seul cet identifiant a été changé, dans une copie du fichier.
 
 Retour au lot validé : les volumes d'origine ont été rebranchés. Leurs fichiers ont la même empreinte avant et après (2 863 pour PostgreSQL, 1 160 pour MinIO ; chemin, taille et date), et `kkbox-r1` est toujours le lot publié.
-@@CONTROLE@@
+### Contrôle final avec les quatre sources
+
+**Suites locales** : 886 tests réussis, 2 ignorés, 0 échec, en 9 minutes. Les 2 tests ignorés appellent le vrai modèle Ollama : lancés à part, ils réussissent. Le front se construit sans erreur.
+
+**Copilot**, chaque réponse comparée à une requête SQL directe :
+
+| Lot de questions | Justes | Fausses | Échecs déclarés |
+| --- | ---: | ---: | ---: |
+| 25 questions de T34 (15 Telco, 10 KKBox) | **25** | 0 | 0 |
+| 5 questions sur la banque | 2 | 0 | 3 |
+| 5 questions sur AmEx | 0 | 0 | 5 |
+| **Total** | **27** | **0** | **8** |
+
+- Telco répond en 0,3 à 0,4 s, KKBox en 1,6 à 23,6 s.
+- Les questions sur la banque et AmEx passent presque toutes par le petit modèle `qwen2.5:1.5b-instruct`. Le chemin sans LLM de T34 ne connaît que les mots de Telco, de KKBox et des segments.
+- **AmEx, cause relevée sur 3 questions** : le modèle écrit une requête fausse, par exemple `customer_key LIKE '%AmEx%'` ou `target = 1` pour compter tous les clients. Les contrôles la refusent, à raison : aucune valeur fausse n'est affichée.
+- **Banque** : « Combien de clients compte la banque ? » dépasse le délai, car le modèle joint les 14,3 millions d'opérations pour compter les clients.
+- Un premier passage avait été coupé après 2 questions, la connexion du banc ayant échoué sur une machine chargée. Les questions n'ont pas changé ; les deux résultats étaient les mêmes.
+
+**Droits.** Quatre comptes, chacun limité à une source : tableau de bord, liste, fiche, alertes, propositions et export des trois autres sources répondent `403`. Sans connexion, `401`. Le Copilot refuse une question sur une source interdite. 0 anomalie.
+
+**Propositions Telco.** Un run complet avec Ollama : 7 043 clients évalués, 558 éligibles, 20 nouvelles propositions en 5 min 06. Au total, 130 propositions pour 130 clients distincts, aucun doublon. L'analyste ne peut pas approuver (`403`) ; le manager approuve, un seul ticket simulé est créé, même si la décision est envoyée deux fois. Un run sur la banque ou AmEx est refusé (`422`, `source_not_supported`).
+
+**Navigateur.** Pour les quatre sources, tableau de bord, liste et fiche en 1440 et 1024 px : 24 captures regardées une par une, aucun débordement, aucune erreur dans la console. AmEx parle de défaut de paiement ; le mot « churn » n'y apparaît jamais.
+
 ## Essais locaux antérieurs
 
 Exécutés avant l'intégration de T27, sur la base `d009718`, sous Windows/WSL 2 avec
@@ -569,7 +593,7 @@ synthétique et son SHA-256.
 | A28-16 | Majeure | Un import tué en cours de route laissait sa requête active dans PostgreSQL : la reprise attendait derrière elle, sans message. | **Corrigée.** Le serveur vérifie toutes les 5 s que le client est là ; test avec un processus tué, et reprise réelle de `bank-r1`. |
 | A28-17 | Majeure | Après un gros import ou une publication de scores, PostgreSQL n'avait pas de statistiques sur les nouvelles lignes : le premier tableau de bord de la banque ne finissait pas. | **Corrigée.** `ANALYZE` à la fin du chargement et après la publication des scores. |
 | A28-18 | Majeure | Avec quatre sources, le tableau de bord Telco ne répondait plus : PostgreSQL prévoyait une seule ligne de scores au lieu de 63 387. | **Corrigée.** Statistique commune à la source, au lot et à l'origine ; réponse en 0,6 s, test dédié. |
-| A28-19 | Mineure | Banque et AmEx : codes bruts à l'écran (`no_recent_activity`, `payment_code_not_documented`, `count`) et colonnes d'historique toujours vides. | **Corrigée.** Libellés en français ; une colonne sans aucune valeur est masquée. |
+| A28-19 | Mineure | Banque et AmEx : codes bruts à l'écran (`no_recent_activity`, `payment_code_not_documented`, `count`) colonnes d'historique toujours vides, montants suivis du mot « source », lot et date coupés en 1024 px. | **Corrigée.** Libellés en français ; une colonne sans aucune valeur est masquée. |
 
 ## Limites
 
@@ -587,6 +611,7 @@ synthétique et son SHA-256.
 - Le choix d'une période est refusé pour la banque, AmEx et KKBox : leurs lots dépassent 5 millions de lignes. Il fonctionne pour Telco.
 - Les scores AmEx publiés couvrent aussi les clients d'entraînement : seule la partition test mesure la qualité du modèle.
 - Aucune offre de rétention n'est proposée pour la banque et AmEx.
+- Copilot : 8 questions sur 10 sur la banque et AmEx finissent en échec déclaré. Aucune n'est fausse, mais il vaut mieux lire ces chiffres sur le tableau de bord.
 - Une session `wsl` peut être refusée pendant quelques minutes après un gros import ou une grosse copie ([détail](#sessions-wsl-refusées)).
 - Les données Telco sont fictives.
 - La CLV Telco n'est pas vérifiable : le jeu ne contient aucun paiement futur. La CLV KKBox n'a été comparée aux paiements qu'à une seule date.

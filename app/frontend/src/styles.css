@@ -160,6 +160,7 @@ h2, h3 { line-height: 1.3; }
 
 /* Tableaux. */
 .table-wrap { overflow-x: auto; }
+.nowrap { white-space: nowrap; }
 .data-table { width: 100%; border-collapse: collapse; text-align: left; font-size: .92rem; }
 .data-table th, .data-table td { padding: 12px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .data-table th { color: var(--muted); white-space: nowrap; }
