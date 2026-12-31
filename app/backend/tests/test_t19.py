@@ -1,5 +1,6 @@
 import inspect
 import io
+import shutil
 import tokenize
 
 from tests.conftest import auth_header
@@ -93,12 +94,16 @@ def test_dashboard_queries_use_t06_snake_case_columns():
     assert not [literal for literal in literals if '"' in literal]
 
 
-def test_stored_values_match_live_values_and_follow_publications(client, token_factory, gold_fixture):
+def test_stored_values_match_live_values_and_follow_publications(client, token_factory, gold_fixture, monkeypatch, tmp_path):
     """Les valeurs enregistrées donnent la même réponse que le calcul, et disparaissent quand les scores changent."""
     from app.core.config import get_settings
     from app.gold import connect
     from app.model_metrics import publish_file
 
+    copy = tmp_path / gold_fixture.name  # la base partagée par les autres tests reste intacte
+    shutil.copy(gold_fixture, copy)
+    monkeypatch.setenv("GOLD_DUCKDB_PATH", str(copy))
+    get_settings.cache_clear()
     token = auth(token_factory, "*")
     live = client.get("/api/v1/dashboard?source=kkbox", headers=token).json()
     assert live["sources"][0]["models"] and live["sources"][0]["activity"]["total"]
@@ -112,10 +117,11 @@ def test_stored_values_match_live_values_and_follow_publications(client, token_f
     period = "&start=2017-03-01&end=2017-03-31"  # une période est toujours calculée
     values = client.get(f"/api/v1/dashboard?source=kkbox{period}", headers=token).json()["sources"][0]["models"]
     assert next(item["value"] for item in values if item["kind"] == "churn_probability") == 0.8
-    scores = gold_fixture.parent / "churn.parquet"
+    scores = tmp_path / "churn.parquet"
     with duckdb.connect() as db:
         db.execute(f"""COPY (SELECT 'kkbox:absent' AS customer_key, 'observed' AS data_origin, TIMESTAMPTZ '2017-04-01' AS prediction_at,
             'v2' AS model_version, 0.5 AS probability) TO '{scores}' (FORMAT parquet)""")
     with connect(get_settings(), write=True) as db:
         publish_file(db, scores, source="kkbox", batch=batch, model="churn")
         assert db.one("SELECT count(*) AS n FROM app_read.dashboard_values")["n"] == 0
+    get_settings.cache_clear()
