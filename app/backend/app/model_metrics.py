@@ -143,6 +143,7 @@ def publish_file(db, filename, *, source, batch, model, fallback_date=None):
     if db.postgres:
         mark_registered(db, source, batch, kinds)
         db.execute(KIND_INDEX)
+        db.execute(f"ANALYZE {TABLE}")  # une source nouvelle est inconnue des statistiques : ses jointures ne finiraient pas
     if not count:
         raise ValueError("Fichier sans résultat ; publication annulée.")
     return count
