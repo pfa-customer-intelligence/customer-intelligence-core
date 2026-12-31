@@ -57,6 +57,22 @@ pip install pandas==3.0.3 numpy==2.4.5 matplotlib==3.10.9 pyarrow==24.0.0
 
 **Mémoire** : les gros fichiers sont lus par morceaux (`CHUNK_SIZE`). Avec `GLOBAL_DEDUP = True`, le traitement de `user_logs` utilise plusieurs gigaoctets de mémoire vive. Si la machine est limitée, passer ce paramètre à `False` (les doublons entre morceaux ne sont alors plus supprimés, ce qui est à indiquer dans le rapport).
 
+### Historique complet (T33)
+
+Le notebook lit les fichiers `_v2` et `_v3` seulement : ses journaux d'écoute couvrent un seul mois. `prepare_full.py` ajoute `transactions.csv`, `user_logs.csv` et `train.csv`, applique les mêmes règles, fusionne chaque original avec son `_v2` et supprime les doublons exacts.
+
+```sh
+pip install duckdb==1.4.4 py7zr==1.1.5
+python data_prep/kkbox/prepare_full.py --raw ../data/kkbox/raw --output ../data/kkbox/clean
+python data_prep/kkbox/prepare_full.py --raw ../data/kkbox/raw --output ../data/kkbox/silver --silver
+python data_prep/kkbox/test_prepare_full.py
+```
+
+- Entrée : archives `.csv.7z` de Kaggle. Elles sont lues en flux : aucun CSV n'est écrit sur le disque. Mémoire de DuckDB limitée à 4 Go.
+- Contrôle bloquant : les fichiers `_v2` et `_v3` doivent avoir l'empreinte et la taille de `reports/manifeste_sources.csv`.
+- `user_logs` ne garde que `msno`, `date` et `total_secs`, un Parquet par mois. `rapport_historique.json` donne empreintes, rejets, doublons et couverture par mois.
+- `--silver` écrit la remise T02 à déposer dans MinIO. Les nombres de lignes doivent être ceux de `reports/synthese_exports.csv`.
+
 ## 5. Paramètres (cellule 1)
 
 | Paramètre | Valeur actuelle | Sens |

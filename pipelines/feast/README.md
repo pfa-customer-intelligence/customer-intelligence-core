@@ -71,6 +71,10 @@ docker rm -f t10-pg
 
 `read_gold` relit `publish.published_batch` (T09) pour choisir, par demande, le lot `kkbox` le plus récemment publié **avant** `prediction_at` (mode `publication`, par défaut) ou le dernier lot inscrit (mode `replay`), puis calcule les variables sur `staging.kkbox_transactions` / `staging.kkbox_user_logs` de ce lot. En mode `publication`, publier un lot plus récent ne change donc pas une demande historique. Il rend aussi les demandes dont le client est absent du lot. Les vues `gold.gold_kkbox_*` restent le dernier lot publié (contrat T08 inchangé).
 
-## Recette en attente
+## Historique complet sans PostgreSQL (T33)
 
-Il reste à valider avec l’équipe : le raccordement au Gold partagé, les cohortes et dates de coupure KKBox, les bornes de fraîcheur. Telco ne fournit pas d’historique prédictif daté comparable.
+`duckdb_snapshots.py` calcule les mêmes variables sur les Parquet de l'historique KKBox, avec une mémoire limitée ; `extract.py --snapshots` lit sa sortie. Un test compare ce calcul à `gold.py` sur PostgreSQL. Commandes : [README du churn](../../models/churn/README.md#chemin-réel-données-observées).
+
+## Reste à valider
+
+Le raccordement au Gold partagé et les bornes de fraîcheur, avec l'équipe. Les cohortes KKBox sont fixées par T33. Telco ne fournit pas d'historique prédictif daté comparable.
