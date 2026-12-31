@@ -217,6 +217,13 @@ class PostgresImportTest(unittest.TestCase):
                     "ORDER BY source_row_number"
                 ).fetchall()
                 self.assertEqual(currencies, [(1, "EUR"), (2, None), (3, "EUR")])
+                # Fiche client KKBox : un index par client sur chaque table lue, sans doublon au second passage.
+                indexes = "SELECT tablename FROM pg_indexes WHERE schemaname = 'staging' AND indexname LIKE '%\\_customer'"
+                expected = ["kkbox_members", "kkbox_transactions", "kkbox_user_logs"]
+                self.assertEqual(sorted(r[0] for r in connection.execute(indexes)), expected)
+                again = dbt("run", "--select", "stg_kkbox_*", environment=environment)
+                self.assertEqual(again.returncode, 0, again.stdout[-4000:])
+                self.assertEqual(sorted(r[0] for r in connection.execute(indexes)), expected)
 
 
 if __name__ == "__main__":
