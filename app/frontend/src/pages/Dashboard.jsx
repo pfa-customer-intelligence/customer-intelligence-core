@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { fetchDashboard } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
-import { SOURCES, scopedSources, formatDate, formatValue, labelOrigin, Status } from '../components/DataDisplay'
+import { SOURCES, scopedSources, formatDate, formatReason, formatValue, labelOrigin, Status } from '../components/DataDisplay'
 import PortfolioHero from '../components/PortfolioHero'
-import { RISK_VALUE_SEGMENT_LABELS } from '../components/portfolio'
+import { segmentName } from '../components/portfolio'
 
 const MODEL_NAMES = { churn_probability: 'Churn — probabilité moyenne', default_probability: 'Défaut — probabilité moyenne', survival_3m: 'Survie à 3 mois', survival_6m: 'Survie à 6 mois', survival_12m: 'Survie à 12 mois', revenue_clv: 'CLV moyenne (revenu)', margin_clv: 'CLV moyenne (marge)', monthly_revenue: 'Revenu mensuel moyen', segment: 'Segment', risk_value_segment: 'Segment risque / valeur' }
 
@@ -35,20 +35,20 @@ function SourceReport({ source, period }) {
       <p className="muted">{labelOrigin(source.data_origin)} · Lot {source.batch_id} · publié le {formatDate(source.published_at)}</p>
       <div className="dashboard-summary">
         <div className="metric-box"><div className="card-label">Clients du lot</div><strong className="metric-value">{formatValue(source.customer_count)}</strong><span className="card-meta">Registre Gold, instantané</span></div>
-        {activity?.label && <><div className="metric-box"><div className="card-label">{activity.label} observés</div><strong className="metric-value">{formatValue(activity.total)}</strong><span className="card-meta">{period ? `Période précédente : ${formatValue(activity.previous_total)}` : 'Toute la couverture disponible'}</span></div>
+        {activity?.label && <><div className="metric-box"><div className="card-label">{activity.label} {activity.label === 'Relevés' ? 'observés' : 'observées'}</div><strong className="metric-value">{formatValue(activity.total)}</strong><span className="card-meta">{period ? `Période précédente : ${formatValue(activity.previous_total)}` : 'Toute la couverture disponible'}</span></div>
           <div className="metric-box"><div className="card-label">Clients avec événements</div><strong className="metric-value">{formatValue(activity.customers)}</strong><span className="card-meta">Clients distincts dans la période</span></div></>}
       </div>
       <Activity activity={activity} />
       <h3>Indicateurs Gold</h3>
       <div className="table-wrap"><table className="data-table indicator-table"><thead><tr><th>Indicateur / définition</th><th>Valeur</th><th>Effectif calcul</th><th>Référence / horizon</th><th>Fraîcheur</th>{period && <><th>Précédent</th><th>Écart</th></>}</tr></thead><tbody>{source.indicators.map(metric => <tr key={metric.indicator_id}>
-        <td><strong>{metric.title}</strong><small>{metric.definition}</small>{metric.grain === 'customer' && metric.basis === 'observation' && <small>Moyenne par client avec observation.</small>}{metric.reason && <small>Motif : {metric.reason}</small>}</td>
-        <td>{formatValue(metric.value, metric.unit)}{metric.value == null && <small>{metric.unit}</small>}</td><td>{formatValue(metric.denominator)}</td>
+        <td><strong>{metric.title}</strong><small>{metric.definition}</small>{metric.grain === 'customer' && metric.basis === 'observation' && <small>Moyenne par client avec observation.</small>}{metric.reason && <small>Motif : {formatReason(metric.reason)}</small>}</td>
+        <td>{formatValue(metric.value, metric.unit)}</td><td>{formatValue(metric.denominator)}</td>
         <td><small>{metric.basis === 'publication' ? 'Publication (instantané)' : 'Observation'}</small>{metric.reference_start && <>{formatDate(metric.reference_start)} — </>}{formatDate(metric.reference_end)}{metric.horizon && <small>Horizon : {metric.horizon}</small>}</td><td><Status status={metric.status} /></td>
         {period && <><td>{formatValue(metric.previous_value, metric.unit)}</td><td>{signedDelta(metric.delta, metric.unit)}</td></>}
       </tr>)}</tbody></table></div>
       <h3>Sorties des modèles</h3>
       {!source.models.length ? <p className="muted">Aucune sortie compatible publiée pour ce lot et cette période.</p> : <div className="metric-grid">{source.models.map((metric, index) => <article className="metric-box" key={`${metric.kind}-${metric.version}-${metric.horizon}-${metric.label || index}`}>
-        <div className="panel-heading"><h3>{MODEL_NAMES[metric.kind] || metric.kind}{metric.label && ` · ${(metric.kind === 'risk_value_segment' && RISK_VALUE_SEGMENT_LABELS[metric.label]) || metric.label}`}</h3><Status status={metric.status} /></div>
+        <div className="panel-heading"><h3>{MODEL_NAMES[metric.kind] || metric.kind}{metric.label && ` · ${segmentName(metric.label)}`}</h3><Status status={metric.status} /></div>
         <strong className="metric-value">{formatValue(metric.value, metric.unit === 'catégorie' ? 'clients' : metric.unit)}</strong>
         <p className="card-meta">{formatValue(metric.denominator)} / {formatValue(metric.population)} résultat(s) · horizon {metric.horizon || 'non applicable'}</p>
         <p className="card-meta">Référence {formatDate(metric.reference_start)} — {formatDate(metric.reference_end)} · version {metric.version}</p>

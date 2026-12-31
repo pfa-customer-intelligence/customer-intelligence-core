@@ -9,6 +9,11 @@ export const RISK_VALUE_SEGMENT_LABELS = {
   high_risk_high_value: 'Risque fort, valeur forte', high_risk_low_value: 'Risque fort, valeur faible',
   low_risk_high_value: 'Risque faible, valeur forte', low_risk_low_value: 'Risque faible, valeur faible', unscored: 'Sans score',
 }
+// Libellé complet, hors de la carte ; un segment déjà en français (Telco) est rendu tel quel.
+const ACTIVITY_SEGMENT_LABELS = { frequent: 'Activité fréquente', occasional: 'Activité occasionnelle', no_recent_activity: 'Aucune activité récente', no_history: 'Sans historique' }
+export function segmentName(label) {
+  return RISK_VALUE_SEGMENT_LABELS[label] || ACTIVITY_SEGMENT_LABELS[label] || label
+}
 const SEGMENT_LABELS = { bank: BANK_SEGMENT_LABELS, kkbox: RISK_VALUE_SEGMENT_LABELS, telco: RISK_VALUE_SEGMENT_LABELS }
 // Telco publie deux découpages : une carte n'en montre qu'un, sinon chaque client compterait deux fois.
 const BREAKDOWN_KINDS = { bank: 'segment', telco: 'risk_value_segment', kkbox: 'risk_value_segment' }

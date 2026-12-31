@@ -133,6 +133,7 @@ Exécuté le 30/12/2026 (Ubuntu 24.04 sous WSL 2, Docker 29.1.3, Compose 2.40.3)
 - PostgreSQL et Kafka sont sondés par simple connexion TCP : figés mais joignables, ils restent à 1 dans `ci_service_up`, et c'est `CollecteIncomplete` qui les signale après 5 min.
 - `consumer` n'a pas de healthcheck : un arrêt juste après le démarrage peut échapper à `--wait`.
 - Avant la première publication, les réponses 503 « indisponible » comptent comme erreurs et peuvent déclencher `ErreursApi`.
+- Sous WSL, après un gros import, l'ouverture d'une session peut échouer (`0x8007274c`) alors que les services tournent : attendre et réessayer plutôt que redémarrer ([détail](recette/resultats.md#sessions-wsl-refusées)).
 - Déploiement local de démonstration : HTTP, Keycloak en `start-dev`, pas de haute disponibilité, pas de sauvegarde automatique, procédure manuelle dans [infra/recette/README.md](recette/README.md).
 - Les entraînements et scorings se lancent sur la machine, pas dans un conteneur.
 - Versions d'images fixées par étiquette, pas par empreinte.
