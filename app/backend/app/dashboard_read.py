@@ -12,8 +12,9 @@ VALUES_TABLE = "app_read.dashboard_values"
 VALUES_SCHEMA = """CREATE TABLE IF NOT EXISTS app_read.dashboard_values (
     source varchar PRIMARY KEY, batch_id varchar NOT NULL, published_at timestamptz NOT NULL, payload varchar NOT NULL)"""
 
-# Une période KKBox relirait 18 millions de journaux : au-delà de ce volume, elle est refusée tout de suite.
-PERIOD_MAX_ROWS = {"kkbox": 5_000_000}
+# Une période relit tous les événements du lot (KKBox : 18 millions, banque : 14 millions, AmEx : 5,5 millions).
+# Au-delà de ce volume, elle est refusée tout de suite, quelle que soit la source.
+PERIOD_MAX_ROWS = 5_000_000
 PERIOD_UNAVAILABLE = "period_unavailable"
 
 EVENTS = {
@@ -232,10 +233,8 @@ def _decode(value):
 
 def period_too_large(db, source, info):
     """Vrai si le lot dépasse le volume accepté avec une période (lignes chargées, lues dans le registre T06)."""
-    if source not in PERIOD_MAX_ROWS:
-        return False
     row = db.one("SELECT rows_loaded FROM ingestion.batches WHERE source=? AND batch_id=?", (source, info["batch_id"]))
-    return (row["rows_loaded"] or 0) > PERIOD_MAX_ROWS[source]
+    return (row["rows_loaded"] or 0) > PERIOD_MAX_ROWS
 
 
 def report(db, sources, settings, period):
