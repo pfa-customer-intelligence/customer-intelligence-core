@@ -65,6 +65,10 @@ applicative `retention`) et T23 (campagnes).
   même `export_id`, `replayed: true`, aucune nouvelle écriture ni ligne d'audit. Même clé
   avec une requête différente : `409 idempotency_conflict`. La règle vaut aussi pour des requêtes
   simultanées : une seule reçoit `201`, les autres `200` (ou `409` si elles diffèrent).
+- Export d'indicateurs avec une période que le tableau de bord ne calcule pas (gros lot KKBox) :
+  `422 period_unavailable`, aucun fichier incomplet.
+- Deux demandes identiques au même instant : un seul export. Celle qui arrive en second relit la ligne de la
+  première pendant 2 s au plus, puis répond `200` avec `replayed = true`.
 - Clé invalide/absente : `422 invalid_idempotency_key` ; ressource/format hors valeurs :
   `422` (validation FastAPI). Source explicitement demandée hors périmètre :
   `403 forbidden_scope` ; aucune source couverte : `403 forbidden_scope`.

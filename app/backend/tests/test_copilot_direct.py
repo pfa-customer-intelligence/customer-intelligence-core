@@ -3,9 +3,10 @@
 import pytest
 
 from app.agents.copilot import direct
+from app.agents.copilot.exposure import Exposure
 from app.agents.copilot.semantics import check_meaning, focus_exposure, requested_scores
 from app.agents.copilot.sqlcheck import check_sql
-from tests.test_copilot_scores import TELCO
+from tests.test_copilot_scores import METRICS, TELCO
 from tests.test_t20 import FakeLLM, ask, copilot_gold, section, settings  # noqa: F401  (fixtures)
 
 SCORE = "FROM model_metrics m WHERE m.kind = "
@@ -78,6 +79,17 @@ def test_anything_not_understood_is_left_to_the_llm(question):
     plan = direct.parse(question, "telco")
     if plan is not None:  # compris, mais rien à lire dans les données publiées
         assert direct.build(question, plan, focus_exposure(TELCO, requested_scores(question), question)) is None
+
+
+def test_registration_channel_is_not_the_registration_date():
+    kkbox = Exposure(source="kkbox", info={}, columns={"model_metrics": METRICS, "gold_kkbox_members": [
+        ("customer_key", "varchar"), ("registered_via", "integer"), ("registration_init_time", "date")]}, kinds={"churn_probability": []})
+    question = "Quelle est la probabilité de churn moyenne des membres KKBox par canal d'inscription ?"
+    requirement = requested_scores(question)
+    exposure = focus_exposure(kkbox, requirement, question)
+    sql = direct.build(question, direct.parse(question, "kkbox"), exposure)
+    check_meaning(question, check_sql(sql, exposure), exposure, requirement)
+    assert sql.endswith("GROUP BY g.registered_via ORDER BY g.registered_via")
 
 
 def test_simple_question_never_calls_the_llm(settings):  # noqa: F811

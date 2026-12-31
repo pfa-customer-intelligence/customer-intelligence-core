@@ -75,7 +75,7 @@ CONCEPTS = {
     "total_charges": r"(charges?|frais)\s+(tota|cumul)", "total_refunds": r"rembours", "paperless_billing": r"sans papier|dematerial",
     "avg_monthly_gb_download": r"telecharg|\bdonnees consomm|\bgo\b", "phone_service": r"telephon", "internet_service": r"service internet",
     "churn": DEPARTURE, "is_churn": DEPARTURE, "target": r"\bdefauts?\b",
-    "registered_via": r"\bcanal|\bcanaux", "registration_init_time": r"inscri", "actual_amount_paid": r"\bmontants?\b|\bpaye",
+    "registered_via": r"\bcanal|\bcanaux", "registration_init_time": r"(?<!canal d')(?<!canaux d')inscri", "actual_amount_paid": r"\bmontants?\b|\bpaye",
     "payment_plan_days": r"\bduree|\bforfait", "is_auto_renew": r"renouvel", "is_cancel": r"annul", "total_secs": r"ecoute|secondes",
     "amount_raw": r"\bmontants?\b", "merchant_category_code": r"categorie", "account_type_code": r"\bcomptes?\b",
     "transaction_date": r"\bmois\b|\bdates?\b|\bjours?\b|\bannees?\b|evolution", "date": r"\bmois\b|\bdates?\b|\bjours?\b|evolution",

@@ -59,7 +59,11 @@ cd app/backend && python -m app.dashboard_read --source kkbox   # compte d'écri
 - `app_read.dashboard_values` garde une ligne par source, lue seulement si le lot et sa date de publication sont ceux du lot courant. Sinon, le calcul se fait comme avant.
 - Publier des scores pour une source supprime sa ligne : relancer la commande ensuite.
 - Les statuts de fraîcheur sont recalculés à chaque lecture.
-- **Limite** : avec une période choisie, le calcul reste direct, donc trop long pour ce lot KKBox.
+- **Période (T34)** : au-delà de 5 millions de lignes chargées (`PERIOD_MAX_ROWS`), une période choisie sur KKBox n'est pas calculée. La source répond tout de suite `reason = "period_unavailable"`, sans indicateur ni activité, et la page affiche « Période non disponible pour ce volume ». Sans période, rien ne change. Les autres sources ne sont pas concernées.
+
+## Population des taux (T34)
+
+Un taux est toujours affiché avec le nombre de clients sur lequel il est calculé. Sur `kkbox-r1`, 9,5 % porte sur les 860 967 abonnés dont le renouvellement est connu, pas sur les 6 769 473 membres. La répartition affichée à côté indique aussi sa population. Quand le taux porte sur tout le registre (Telco), un seul nombre suffit.
 
 ## Reproduction et limites
 
