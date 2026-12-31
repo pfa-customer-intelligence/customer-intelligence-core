@@ -29,7 +29,7 @@ Autres types : `churn` et `risk_value` (Telco ou KKBox), `clv` (KKBox ; revenu d
 **Churn et survie sur la fiche client (T32).** Les deux mesures peuvent différer : le churn estime le risque de départ du
 trimestre observé ; la survie à 3 mois estime la probabilité de rester pendant les 3 mois suivants. Une phrase l'explique
 sur la fiche quand les deux sont présentes. Le bloc risque / valeur affiche le seuil de valeur utilisé
-(`explanations.value_threshold`, médiane des CLV du lot).
+(`explanations.value_threshold`, médiane des CLV du lot). Pour KKBox, la phrase parle des 30 jours après l'expiration de l'abonnement, et les survies « à 3, 6 et 12 mois » sont calculées à 90, 180 et 365 jours.
 
 ## Vérification
 
