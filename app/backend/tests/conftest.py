@@ -100,12 +100,12 @@ def gold_fixture(tmp_path_factory):
         db.execute("INSERT INTO gold.gold_kkbox_user_logs (customer_key, batch_id, _source, _row_number, date, total_secs) VALUES ('kkbox:0001','kkbox-r1','kkbox',1,'2017-02-01',30), ('kkbox:0001','kkbox-r1','kkbox',2,'2017-03-01',60), ('kkbox:0001','kkbox-r1','kkbox',3,'2017-03-03',90)")
         db.execute(f"CREATE TABLE gold.gold_amex_labels ({common}, target integer)")
         db.execute("INSERT INTO gold.gold_amex_labels VALUES ('amex:0001','amex-r1','amex',1,1)")
-        db.execute(f"CREATE TABLE gold.gold_amex_statements ({common}, s_2 timestamp)")
-        db.execute("INSERT INTO gold.gold_amex_statements VALUES ('amex:0001','amex-r1','amex',1,'2018-02-01'), ('amex:0001','amex-r1','amex',2,'2018-03-01')")
+        db.execute(f"CREATE TABLE gold.gold_amex_statements ({common}, s_2 timestamp, _batch_pk bigint DEFAULT 3)")
+        db.execute("INSERT INTO gold.gold_amex_statements (customer_key, batch_id, _source, _row_number, s_2) VALUES ('amex:0001','amex-r1','amex',1,'2018-02-01'), ('amex:0001','amex-r1','amex',2,'2018-03-01')")
         db.execute(f"CREATE TABLE gold.gold_bank_customers ({common})")
         db.execute("INSERT INTO gold.gold_bank_customers VALUES ('bank:ttrs:0001','bank-r1','bank',1)")
-        db.execute(f"CREATE TABLE gold.gold_bank_transactions ({common}, transaction_date timestamp, amount_raw integer, currency varchar, merchant_category_code integer)")
-        db.execute("INSERT INTO gold.gold_bank_transactions VALUES ('bank:ttrs:0001','bank-r1','bank',1,'2020-01-01',100,NULL,1), ('bank:ttrs:0001','bank-r1','bank',2,'2020-02-01',0,NULL,2)")
+        db.execute(f"CREATE TABLE gold.gold_bank_transactions ({common}, transaction_date timestamp, amount_raw integer, currency varchar, merchant_category_code integer, _batch_pk bigint DEFAULT 4)")
+        db.execute("INSERT INTO gold.gold_bank_transactions (customer_key, batch_id, _source, _row_number, transaction_date, amount_raw, currency, merchant_category_code) VALUES ('bank:ttrs:0001','bank-r1','bank',1,'2020-01-01',100,NULL,1), ('bank:ttrs:0001','bank-r1','bank',2,'2020-02-01',0,NULL,2)")
         dictionary = Path(__file__).resolve().parents[3] / "pipelines/dbt/seeds/indicator_dictionary.csv"
         db.execute("CREATE TABLE gold.gold_indicator_dictionary AS SELECT * FROM read_csv_auto(?)", [str(dictionary)])
         from app.model_metrics import SCHEMA
