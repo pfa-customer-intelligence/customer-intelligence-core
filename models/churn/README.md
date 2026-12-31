@@ -31,7 +31,8 @@ Avec `--only-known`, seules les lignes `label_known_at` renseigné sont écrites
 2. `cohorts.py` calcule les labels connus, **un mois d'expiration à la fois**, et les demandes de variables. Un seul appel sur plusieurs mois ne garderait que la dernière expiration de chaque membre, donc trop de départs dans les premiers mois.
 3. `pipelines.feast.duckdb_snapshots` calcule les variables avec DuckDB, à l'identique de `gold.py` en rejeu, puis `extract.py --snapshots` les sert. Les journaux ne passent pas dans PostgreSQL. Traiter un mois à la fois limite la mémoire.
 4. `train.py --data-origin observed`.
-5. `cohorts.py --scoring-at` écrit les demandes et le contexte des abonnés à une date, puis `score.py`.
+5. `amount_reference.py` : référence simple, taux de départ par tranche de `paid_amount_30d`. Point de comparaison seulement, ajouté après lecture du test.
+6. `cohorts.py --scoring-at` écrit les demandes et le contexte des abonnés à une date, puis `score.py`.
 
 ```sh
 D=../data/kkbox
@@ -39,6 +40,7 @@ python -m models.churn.cohorts --transactions $D/clean/transactions_clean.parque
 python -m pipelines.feast.duckdb_snapshots --requests $D/cohortes/requests.parquet --transactions $D/clean/transactions_clean.parquet --user-logs $D/clean/user_logs --batch-id kkbox-historique --output $D/snapshots.parquet
 python -m pipelines.feast.extract --snapshots $D/snapshots.parquet --requests $D/cohortes/requests.parquet --output $D/extraction.parquet
 python -m models.churn.train --features $D/extraction.parquet --labels $D/cohortes/labels.parquet --validation-start 2016-11-30T00:00:00Z --test-start 2017-01-31T00:00:00Z --evaluation-at 2017-03-31T00:00:00Z --data-origin observed --code-revision "$(git rev-parse HEAD)" --output-dir $D/churn-01
+python -m models.churn.amount_reference --features $D/extraction.parquet --labels $D/cohortes/labels.parquet --model-dir $D/churn-01 --code-revision "$(git rev-parse HEAD)" --output $D/reference-tranches.json
 python -m models.churn.cohorts --transactions $D/clean/transactions_clean.parquet --scoring-at 2017-04-01 --output-dir $D/score
 ```
 

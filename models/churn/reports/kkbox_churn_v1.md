@@ -2,7 +2,7 @@
 
 Résultats de `models/churn/train.py` ([contrat](../../../docs/contracts/kkbox-churn-v1.md)). Données **observées** (`data_origin = observed`).
 
-**XGBoost bat nettement la référence sur le test** : ROC-AUC 0,8799 contre 0,3965, PR-AUC 0,4746 contre 0,1403, pour 5,03 % de départs. Au seuil choisi, il trouve 43 % des départs, et 58 % de ses alertes sont justes.
+**XGBoost fait mieux qu'une règle simple sur le montant payé.** Sur le test (5,03 % de départs), le gain est modeste pour classer les abonnés, ROC-AUC 0,8799 contre 0,8459, et net pour repérer les départs : PR-AUC 0,4746 contre 0,2064, F1 0,4937 contre 0,2735. Au seuil choisi, il trouve 43 % des départs, et 58 % de ses alertes sont justes.
 
 ## Données
 
@@ -50,33 +50,52 @@ Lignes utilisées : 2 858 907 (apprentissage), 796 474 (validation), 798 772 (te
 
 796 474 abonnements, 9,55 % de départs.
 
-| Métrique | Régression logistique | XGBoost |
-| --- | ---: | ---: |
-| ROC-AUC | 0,6230 | 0,8091 |
-| PR-AUC (précision moyenne) | 0,4283 | 0,6278 |
-| PR-AUC (trapèzes) | 0,4095 | 0,6338 |
-| Précision | 0,9010 | 0,7768 |
-| Rappel | 0,3701 | 0,5358 |
-| F1 | 0,5246 | 0,6341 |
-| Brier | 0,0685 | 0,0504 |
-| Seuil (F1 maximal sur la validation) | 0,1170 | 0,2668 |
+| Métrique | Régression logistique | Tranches de montant | XGBoost |
+| --- | ---: | ---: | ---: |
+| ROC-AUC | 0,6230 | 0,7908 | 0,8091 |
+| PR-AUC (précision moyenne) | 0,4283 | 0,4014 | 0,6278 |
+| PR-AUC (trapèzes) | 0,4095 | 0,5327 | 0,6338 |
+| Précision | 0,9010 | 0,6349 | 0,7768 |
+| Rappel | 0,3701 | 0,4331 | 0,5358 |
+| F1 | 0,5246 | 0,5149 | 0,6341 |
+| Brier | 0,0685 | 0,0640 | 0,0504 |
+| Seuil (F1 maximal sur la validation) | 0,1170 | 0,6515 | 0,2668 |
 
 ## Test
 
 798 772 abonnements, 5,03 % de départs.
 
-| Métrique | Régression logistique | XGBoost |
-| --- | ---: | ---: |
-| ROC-AUC | 0,3965 | 0,8799 |
-| PR-AUC (précision moyenne) | 0,1403 | 0,4746 |
-| PR-AUC (trapèzes) | 0,1341 | 0,4775 |
-| Précision | 0,6639 | 0,5797 |
-| Rappel | 0,1725 | 0,4299 |
-| F1 | 0,2739 | 0,4937 |
-| Brier | 0,0504 | 0,0335 |
-| Seuil (F1 maximal sur la validation) | 0,1170 | 0,2668 |
+| Métrique | Régression logistique | Tranches de montant | XGBoost |
+| --- | ---: | ---: | ---: |
+| ROC-AUC | 0,3965 | 0,8459 | 0,8799 |
+| PR-AUC (précision moyenne) | 0,1403 | 0,2064 | 0,4746 |
+| PR-AUC (trapèzes) | 0,1341 | 0,3278 | 0,4775 |
+| Précision | 0,6639 | 0,3310 | 0,5797 |
+| Rappel | 0,1725 | 0,2330 | 0,4299 |
+| F1 | 0,2739 | 0,2735 | 0,4937 |
+| Brier | 0,0504 | 0,0453 | 0,0335 |
+| Seuil (F1 maximal sur la validation) | 0,1170 | 0,6515 | 0,2668 |
 
-**La référence n'est pas une bonne concurrente.** Sa ROC-AUC de 0,3965 est pire que le hasard. Cause vérifiée sur les données : le lien entre montant payé en 30 jours et départ n'est pas linéaire.
+### Référence par tranches de montant payé
+
+`models/churn/amount_reference.py`, code `a9854b85be2337070b049d13b49494503d3fb2fe`. **Elle a été ajoutée après lecture du test, comme point de comparaison seulement** : le modèle, son seuil et les scores publiés ne changent pas. Un seul essai, aucun réglage.
+
+La probabilité d'un abonnement est le taux de départ de sa tranche dans l'apprentissage. Montant nul à part, puis déciles des montants positifs de l'apprentissage. Les abonnements ont peu de prix différents : les dix déciles se réduisent à 3 tranches.
+
+| `paid_amount_30d` | Départs, apprentissage | Départs, validation | Départs, test | Abonnements, test |
+| --- | ---: | ---: | ---: | ---: |
+| 0 | 65,15 % | 63,49 % | 33,10 % | 28 277 |
+| plus de 0, jusqu'à 99 | 0,11 % | 3,76 % | 0,35 % | 367 924 |
+| plus de 99, jusqu'à 149 | 3,99 % | 4,22 % | 3,89 % | 317 280 |
+| plus de 149 | 23,87 % | 22,15 % | 20,14 % | 85 291 |
+
+Le montant payé seul classe donc déjà bien les abonnés. XGBoost ajoute 0,034 de ROC-AUC sur le test (0,018 sur la validation). Au seuil choisi, la référence n'alerte que sur les montants nuls, avec 33,10 % d'alertes justes et 23,30 % des départs trouvés, contre 57,97 % et 42,99 % pour XGBoost.
+
+Ce gain ne vient pas forcément des autres variables : la dernière tranche mélange des montants de 161 à 200 et de 201 à 400, dont les taux de départ sont très différents (voir plus bas), et XGBoost peut les séparer. La comparaison ne permet pas de distinguer les deux effets, et l'incertitude des écarts n'a pas été mesurée.
+
+### Pourquoi la régression logistique échoue
+
+Sa ROC-AUC de 0,3965 est pire que le hasard. Cause vérifiée sur les données : le lien entre montant payé en 30 jours et départ n'est pas linéaire.
 
 | Montant payé en 30 jours | Part des départs, décembre 2016 | Part des départs, février 2017 |
 | --- | ---: | ---: |
@@ -86,15 +105,16 @@ Lignes utilisées : 2 858 907 (apprentissage), 796 474 (validation), 798 772 (te
 | 161 à 200 | 14,57 % | 16,53 % |
 | 201 à 400 | 51,73 % | 46,80 % |
 
-La régression logistique apprend surtout « montant faible, donc départ ». En février 2017, les montants nuls sont plus rares et partent deux fois moins, et l'abonnement le moins cher ne part presque plus : son ordre s'inverse. XGBoost apprend les deux extrémités. Une référence avec des tranches de montant serait plus exigeante ; elle n'a pas été ajoutée après avoir vu le test.
+La régression logistique apprend surtout « montant faible, donc départ ». En février 2017, les montants nuls sont plus rares et partent deux fois moins, et l'abonnement le moins cher ne part presque plus : son ordre s'inverse. La battre ne prouve pas l'apport de XGBoost, d'où la référence par tranches.
 
-**Au seuil choisi, le F1 baisse entre la validation et le test**, de 0,6341 à 0,4937, alors que la ROC-AUC monte de 0,8091 à 0,8799. La part de départs passe de 9,55 % à 5,03 %, et le seuil a été choisi sur décembre 2016. Seuil et modèle n'ont pas été modifiés ensuite.
+**Au seuil choisi, le F1 baisse entre la validation et le test**, de 0,6341 à 0,4937, alors que la ROC-AUC monte de 0,8091 à 0,8799. La part de départs passe de 9,55 % à 5,03 %, et le seuil a été choisi sur décembre 2016. La référence par tranches baisse aussi, de 0,5149 à 0,2735. Seuil et modèle n'ont pas été modifiés ensuite.
 
 ### Matrices de confusion (test)
 
 | Modèle | Vrais négatifs | Faux positifs | Faux négatifs | Vrais positifs |
 | --- | ---: | ---: | ---: | ---: |
 | Régression logistique | 755 090 | 3 509 | 33 242 | 6 931 |
+| Tranches de montant | 739 681 | 18 918 | 30 814 | 9 359 |
 | XGBoost | 746 077 | 12 522 | 22 904 | 17 269 |
 
 ### Calibration (test, 5 intervalles)
@@ -106,6 +126,9 @@ La régression logistique apprend surtout « montant faible, donc départ ». En
 | Régression logistique | 0,552 | 0,390 |
 | Régression logistique | 0,687 | 0,111 |
 | Régression logistique | 0,987 | 0,281 |
+| Tranches de montant | 0,019 | 0,020 |
+| Tranches de montant | 0,239 | 0,201 |
+| Tranches de montant | 0,652 | 0,331 |
 | XGBoost | 0,031 | 0,026 |
 | XGBoost | 0,265 | 0,242 |
 | XGBoost | 0,492 | 0,483 |
