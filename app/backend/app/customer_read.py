@@ -71,15 +71,17 @@ def all_customers(db, sources, settings, *, search, origin):
     return customer_rows(db, published, settings, selection, params) if selection else []
 
 
-def history_for(db, source, key, batch, limit=50):
+def history_for(db, source, key, batch, batch_pk=None, limit=50):
+    """``batch_pk`` : lot donné aussi par sa clé technique, pour utiliser l'index par client de ce lot (dbt)."""
     queries, params = [], []
+    lot = "" if batch_pk is None else " AND _batch_pk=?"
     for table, date_column, event, value, unit, end_date in HISTORY.get(source, []):
         unit_expr = "currency" if source == "bank" else "CAST(? AS varchar)"
         queries.append(f"""SELECT CAST({date_column} AS timestamp) AS event_at, CAST(? AS varchar) AS event_type,
             CAST({value} AS double precision) AS value, {unit_expr} AS unit,
             CAST({end_date} AS timestamp) AS end_at, _row_number AS row_number
-            FROM gold.{table} WHERE customer_key=? AND batch_id=? AND _source=? AND {date_column} IS NOT NULL""")
-        params.extend([event, *([] if source == "bank" else [unit]), key, batch, source])
+            FROM gold.{table} WHERE customer_key=? AND batch_id=? AND _source=?{lot} AND {date_column} IS NOT NULL""")
+        params.extend([event, *([] if source == "bank" else [unit]), key, batch, source, *([] if batch_pk is None else [batch_pk])])
     if not queries:
         return {"items": [], "total": None, "status": "undated_snapshot"}
     selection = " UNION ALL ".join(queries)
@@ -116,12 +118,17 @@ def customer_detail(db, source, key, settings):
     if source not in published:
         raise HTTPException(503, detail={"code": "source_unavailable", "message": "Aucun lot publié pour cette source."})
     info = published[source]
-    profile = db.one(f"SELECT {PROFILES[source]} FROM gold.{CUSTOMER_TABLES[source]} WHERE customer_key=? AND batch_id=? AND _source=?",
-                     (key, info["batch_id"], source))
+    where, params = "customer_key=? AND batch_id=? AND _source=?", [key, info["batch_id"], source]
+    batch_pk = None
+    if source == "kkbox":
+        # Millions de lignes : le profil passe par l'index unique de l'import (msno), l'historique par l'index du lot.
+        batch_pk = db.one("SELECT batch_pk FROM publish.v_published_batches WHERE source=?", (source,))["batch_pk"]
+        where, params = f"{where} AND msno=?", [*params, key.removeprefix("kkbox:")]
+    profile = db.one(f"SELECT {PROFILES[source]} FROM gold.{CUSTOMER_TABLES[source]} WHERE {where}", params)
     if profile is None:
         raise HTTPException(404, detail={"code": "customer_not_found", "message": "Client absent du lot publié."})
     if profile.get("registered_at") is not None:
         profile["registered_at"] = utc(profile["registered_at"])
     return {"customer_key": key, **publication_status(info, settings), "profile": profile,
-            "history": history_for(db, source, key, info["batch_id"]),
+            "history": history_for(db, source, key, info["batch_id"], batch_pk),
             "metrics": metrics_for(db, source, key, info, settings)}

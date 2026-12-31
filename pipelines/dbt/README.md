@@ -23,7 +23,13 @@ Le schéma `target.schema` de dbt ne sert que de valeur par défaut ; le macro `
 
 ## Index par client (KKBox)
 
-Les vues Gold n'ont pas d'index : elles utilisent ceux des tables `staging`. Sur PostgreSQL, le macro `customer_index`, appelé après `stg_kkbox_members`, `stg_kkbox_transactions` et `stg_kkbox_user_logs`, crée l'index `(customer_key, _batch_pk)` s'il manque. PostgreSQL le tient ensuite à jour. Sans lui, une fiche client relit tout le lot. Temps mesurés : [recette](../../infra/recette/resultats.md#publication-kkbox-kkbox-r1-t33).
+Les vues Gold n'ont pas d'index : elles utilisent ceux des tables `staging`. Sur PostgreSQL, le macro `customer_index`, appelé après `stg_kkbox_transactions` et `stg_kkbox_user_logs`, crée un index par client **limité au lot lu** (`where _batch_pk = N`), dès le contrôle du lot candidat, s'il manque.
+
+- Un index sur toute la table a été essayé et écarté : les clés arrivent sans ordre, et l'insertion des journaux passait de 51 à 186 s.
+- Seule une requête qui donne `_batch_pk` l'utilise ; la fiche client le fait.
+- La table des membres n'en a pas besoin : l'import crée déjà un index unique par lot et `msno`.
+
+Temps mesurés : [recette](../../infra/recette/resultats.md#publication-kkbox-kkbox-r1-t33).
 
 ## Contrats
 
