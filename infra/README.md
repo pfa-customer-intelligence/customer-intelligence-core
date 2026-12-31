@@ -126,7 +126,7 @@ Exécuté le 30/12/2026 (Ubuntu 24.04 sous WSL 2, Docker 29.1.3, Compose 2.40.3)
 - Modèle déjà présent dans un Ollama local : le copier évite le téléchargement (voir « Modèle Ollama » plus haut). Le premier téléchargement par `ollama-init` n'a jamais été mené au bout ici.
 - Ollama tourne sans GPU. L'image `0.40.19` traite le texte trois fois plus vite que `0.5.7` sur la même machine (72 contre 24 jetons/s), mais elle est plus lourde (8,6 Go contre 4,9 Go sur disque).
 - Port 11434 déjà pris par un Ollama local : mettre `OLLAMA_BIND=127.0.0.2` dans `.env`. Vérifié : les conteneurs s'appellent entre eux par `ollama:11434`.
-- Copilot : 2 réponses fausses sur 5 avec le modèle par défaut (anomalie A28-11). Toujours relire la requête SQL affichée. Les panneaux Grafana « Agents » et « Rejets Kafka », vides en T27, n'ont pas été revus.
+- Copilot : sur 30 questions Telco, 19 réponses justes, 7 échecs déclarés, 4 questions à refuser sans résultat affiché et aucune réponse fausse ([bancs](recette/resultats.md#copilot-après-correction-de-a28-11)). Compter 20 à 90 s par question sans GPU. Relire la requête SQL affichée. Les panneaux Grafana « Agents » et « Rejets Kafka », vides en T27, affichent des données.
 - Registre T25 : seul l'état `non_configure` a été vu sur de vrais rapports ; `verifie` n'est couvert que par un test.
 - Pas d'envoi de notifications : les alertes se lisent dans Prometheus et Grafana.
 - `ci_monitor` peut lire plus de tables que nécessaire : tous les schémas `publish`, `ingestion`, `events` et `agents`, dont `agents.copilot_requests` et `events.customer_events`.

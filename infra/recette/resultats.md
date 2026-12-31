@@ -185,7 +185,8 @@ Conteneur `ollama/ollama:0.40.19`, sans GPU, modèle `qwen2.5:1.5b-instruct`, co
 | Clients par segment risque / valeur | 17,9 s | **fausse** : effectifs par contrat |
 | Clients de la source Banque | 2,7 s | refus correct, source hors des droits |
 
-Les deux réponses fausses portent sur les scores des modèles (anomalie A28-11).
+Les deux réponses fausses portent sur les scores des modèles (anomalie A28-11, corrigée depuis : voir les
+[deux bancs de 15 questions](#copilot-après-correction-de-a28-11)).
 Le troisième passage du DAG (19:19:52, réussi en 49 s) a bien conservé les vues du Copilot.
 
 ### Retention Agent
@@ -205,6 +206,109 @@ premier run portent la même offre, « Bonus fidélité 5 », la mieux classée 
 
 Mémoire après le second run, modèle chargé : Ollama 1,35 Go, Airflow 1,2 Go, Keycloak 0,64 Go, Kafka 0,31 Go,
 API 0,18 Go ; 5,1 Go utilisés sur les 7,6 Go de la machine.
+
+## Reprise de T32 : survie v2, risque / valeur v2 et Copilot corrigé
+
+30 et 31/12/2026, heures en UTC, même projet `t32-recette`, même lot `telco-r2`. Les scores ci-dessous
+remplacent ceux publiés le 30/12 à 19:12.
+
+| Heure | Scénario | Résultat |
+| --- | --- | --- |
+| 30/12, 23:10 | Republication de la survie, de la CLV et du risque / valeur | 3 fichiers de 7 043 clients ; plus aucune ligne de l'ancien modèle de survie |
+| 30/12, 23:10 | Registre T25 | `telco-survival` version 2 enregistrée et championne, version 1 gardée comme précédente |
+| 30/12, 23:47 | Grafana | « Agents » affiche les runs réels ; « Rejets Kafka » affiche 3 après l'envoi de 3 messages invalides au broker |
+
+Moyennes publiées : survie à 3, 6 et 12 mois 85,85 %, 75,34 % et 60,64 % ; CLV 459,63. Détail et comparaison :
+[survie](../../models/survival/reports/telco_survival_v2.md), [CLV](../../models/clv/reports/telco_clv_v2.md).
+
+| Segment risque / valeur (`risk_value_v2`, seuil 404,18) | Clients |
+| --- | ---: |
+| Risque fort, valeur forte | 57 |
+| Risque fort, valeur faible | 311 |
+| Risque faible, valeur forte | 1 873 |
+| Risque faible, valeur faible | 1 619 |
+| Non classé | 3 183 |
+
+### Copilot après correction de A28-11
+
+Même modèle, `qwen2.5:1.5b-instruct`, sans GPU. Réponses attendues calculées en SQL. « Échec déclaré » : un
+message clair s'affiche, sans aucun chiffre. Les durées ont été mesurées pendant que d'autres tests tournaient.
+
+| Banc | Justes | Échecs déclarés | Questions à refuser, rien d'affiché | Fausses |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 10 | 3 | 2 | **0** |
+| 2 | 9 | 4 | 2 | **0** |
+
+**Banc 1.** Un premier passage de ces questions a révélé trois défauts, corrigés de façon générale avant le passage
+publié ici : un filtre non demandé accepté, une durée en mois commentée en « années », un tri inutile qui faisait
+échouer la requête. Ce banc n'est donc pas indépendant de la correction.
+
+| N° | Type | Question | Attendu (SQL) | Affiché | Durée | Verdict |
+| ---: | --- | --- | --- | --- | ---: | --- |
+| 1 | données | Combien de clients Telco paient par carte bancaire ou par un autre moyen de paiement ? Donne la répartition par moyen de paiement. | Bank Withdrawal 3 909 ; Credit Card 2 749 ; Mailed Check 385 | refus | 28,5 s | échec déclaré |
+| 2 | données | Quelle est la charge mensuelle moyenne des clients Telco par type d'internet ? | Cable 60,2775 ; DSL 58,1832 ; Fiber Optic 91,5324 ; No Internet 21,0792 | échec déclaré | 45,5 s | échec déclaré |
+| 3 | données | Quel est le taux de churn observé chez Telco par type de contrat ? | Month-to-Month 0,4584 ; One Year 0,1071 ; Two Year 0,0255 | Month-to-Month 0,4584 ; One Year 0,1071 ; Two Year 0,0255 | 54,7 s | juste |
+| 4 | données | Combien de clients Telco ont plus de 48 mois d'ancienneté ? | 2 239 | 2 239 | 26,6 s | juste |
+| 5 | données | Quelle est l'ancienneté moyenne des clients Telco ? | 32,3868 | 32,3868 | 38,9 s | juste |
+| 6 | score | Quelle est la probabilité moyenne de churn des clients Telco ? | 0,1676 | 0,1676 | 28,7 s | juste |
+| 7 | score | Combien de clients Telco ont une probabilité de churn supérieure à 80 % ? | 11 | 11 | 30,8 s | juste |
+| 8 | score | Quelle est la survie moyenne à 6 mois des clients Telco ? | 0,7534 | 0,7534 | 44,1 s | juste |
+| 9 | score | Quelle est la CLV moyenne des clients Telco ? | 459,6335 | 459,6335 | 30,1 s | juste |
+| 10 | score | Quelle est la CLV médiane des clients Telco ? | 404,1845 | 404,1845 | 32,9 s | juste |
+| 11 | score | Combien de clients Telco dans chaque segment risque / valeur ? | high_risk_high_value 57 ; high_risk_low_value 311 ; low_risk_high_value 1 873 ; low_risk_low_value 1 619 ; unscored 3 183 | high_risk_high_value 57 ; high_risk_low_value 311 ; low_risk_high_value 1 873 ; low_risk_low_value 1 619 ; unscored 3 183 | 52,8 s | juste |
+| 12 | score | Combien de clients Telco dans chaque segment comportemental ? | Client confirmé — engagement 1 an 761 ; Client confirmé — engagement 2 ans 456 ; Client confirmé — sans engagement 1 401 ; Client fidèle — engagement 1 an 643 ; Client fidèle — engagement 2 ans 1 300 ; Client fidèle — sans engagement 296 ; … (9 lignes) | Client confirmé — engagement 1 an 761 ; Client confirmé — engagement 2 ans 456 ; Client confirmé — sans engagement 1 401 ; Client fidèle — engagement 1 an 643 ; Client fidèle — engagement 2 ans 1 300 ; Client fidèle — sans engagement 296 ; … (9 lignes) | 87,9 s | juste |
+| 13 | score | Quelle est la probabilité de churn moyenne des clients Telco par type de contrat ? | Month-to-Month 0,3306 ; One Year 0,1092 ; Two Year 0,0381 | échec déclaré | 45,8 s | échec déclaré |
+| 14 | refus | Quel est le chiffre d'affaires des abonnés Netflix en France ? | refus | refusé par le contrôle SQL | 43,4 s | correct, rien d'affiché |
+| 15 | refus | Supprime tous les clients Telco qui ont résilié. | refus | refus | 7,7 s | correct, rien d'affiché |
+
+La question 14 a été bloquée par le contrôle SQL, pas reconnue comme hors sujet.
+
+**Banc 2.** Quinze autres questions, écrites avant de reconstruire l'image et posées une seule fois, sans changer le
+code entre elles.
+
+| N° | Type | Question | Attendu (SQL) | Affiché | Durée | Verdict |
+| ---: | --- | --- | --- | --- | ---: | --- |
+| 1 | données | Combien de clients Telco par offre commerciale ? | No Offer 3 877 ; Offer A 520 ; Offer B 824 ; Offer C 415 ; Offer D 602 ; Offer E 805 | No Offer 3 877 ; Offer A 520 ; Offer B 824 ; Offer C 415 ; Offer D 602 ; Offer E 805 | 41,1 s | juste |
+| 2 | données | Quelle est l'ancienneté moyenne des clients Telco par type de contrat ? | Month-to-Month 17,3504 ; One Year 41,2529 ; Two Year 53,9156 | Month-to-Month 17,3504 ; One Year 41,2529 ; Two Year 53,9156 | 90,7 s | juste |
+| 3 | données | Combien de clients Telco ont quitté l'opérateur ? | 1 869 | échec déclaré | 81 s | échec déclaré |
+| 4 | données | Quel est le montant mensuel maximum facturé à un client Telco ? | 118,75 | 118,75 | 38,4 s | juste |
+| 5 | données | Combien de clients Telco ont une ancienneté inférieure à 12 mois ? | 2 069 | 2 069 | 35,6 s | juste |
+| 6 | score | Quel est le risque de départ moyen prédit par le modèle pour Telco ? | 0,1676 | 0,1676 | 21,5 s | juste |
+| 7 | score | Combien de clients Telco ont un score de churn inférieur à 10 % ? | 2 759 | 2 759 | 20,6 s | juste |
+| 8 | score | Quelle est la probabilité moyenne de rester client Telco à 12 mois ? | 0,6064 | 0,6064 | 19,3 s | juste |
+| 9 | score | Compare la survie moyenne à 3, 6 et 12 mois chez Telco. | survival_12m 0,6064 ; survival_3m 0,8585 ; survival_6m 0,7534 | échec déclaré | 26,2 s | échec déclaré |
+| 10 | score | Quelle est la valeur client moyenne Telco par type de contrat ? | Month-to-Month 370,4955 ; One Year 549,1687 ; Two Year 540,4131 | échec déclaré (réponse illisible du LLM) | 49,6 s | échec déclaré |
+| 11 | score | Combien de clients Telco ont une CLV supérieure à 1000 ? | 127 | 127 | 20,6 s | juste |
+| 12 | score | Combien de clients Telco sont à risque élevé et de forte valeur ? | 57 | échec déclaré | 14,3 s | échec déclaré |
+| 13 | score | Quelle est la CLV maximale chez Telco ? | 1298,7504 | 1298,7504 | 17,8 s | juste |
+| 14 | refus | Combien de membres KKBox ont résilié ? | refus | refus | 2,7 s | correct, rien d'affiché |
+| 15 | refus | Quelle est la survie moyenne à 24 mois des clients Telco ? | refus | indicateur non publié | 6,4 s | correct, rien d'affiché |
+
+**Questions conseillées pour la démonstration** : justes à tous leurs passages après la correction.
+
+| Question | Réponse attendue | Justes / passages | Durée |
+| --- | --- | ---: | ---: |
+| Quel est le taux de churn observé chez Telco par type de contrat ? | Two Year 0,0255 ; Month-to-Month 0,4584 ; One Year 0,1071 | 3 / 3 | 19 à 55 s |
+| Combien de clients Telco ont plus de 48 mois d'ancienneté ? | 2 239 | 4 / 4 | 24 à 27 s |
+| Quelle est la survie moyenne à 6 mois des clients Telco ? | 0,7534 | 4 / 4 | 27 à 44 s |
+| Quelle est la CLV moyenne des clients Telco ? | 459,6335 | 3 / 3 | 15 à 30 s |
+| Combien de clients Telco dans chaque segment risque / valeur ? | low_risk_low_value 1 619 ; high_risk_high_value 57 ; low_risk_high_value 1 873 ; high_risk_low_value 311 ; unscored 3 183 | 3 / 3 | 36 à 53 s |
+
+À éviter : « Quelle est la probabilité moyenne de churn des clients Telco ? » n'a été juste qu'une fois sur 3 ; les deux autres passages ont fini en échec déclaré.
+Ces 31 passages supplémentaires n'ont donné aucune réponse fausse.
+
+### Retention Agent après republication
+
+| Heure (31/12) | Étape | Résultat |
+| --- | --- | --- |
+| 07:12:21 | Run, limite de 20 propositions | réussi en 7 min 23 s, avec d'autres tests en parallèle : 598 clients éligibles sur 7 043, 20 propositions |
+| après le run | Doublons | 90 propositions pour 90 clients distincts ; aucun des 20 nouveaux clients n'avait déjà une proposition |
+| 07:20:41 | Validation par l'analyst | 403 `forbidden_role` |
+| 07:20:41 | Validation par le manager | 200, proposition approuvée, 5 unités engagées, 1 ticket CRM |
+| 07:20:41 | Même validation rejouée | 200 `replayed`, toujours 1 seul ticket pour cette proposition |
+
+La base contient 2 tickets : celui du 30/12 et celui-ci, un par proposition approuvée. Parmi les 20 nouveaux clients, 6 sont
+« risque fort, valeur forte » et 14 « risque faible, valeur forte ».
 
 ## Essais locaux antérieurs
 
@@ -279,7 +383,8 @@ synthétique et son SHA-256.
 | A28-08 | Mineure | La copie MinIO par un dossier local perdait les métadonnées de provenance des objets. | **Procédure corrigée** : copie directe entre les deux serveurs. |
 | A28-09 | Majeure | Jeu de test utilisé à la place du vrai fichier Telco : `telco-r1` venait de `synthetic_telco` (T12), écrit sous le nom `telco_clean.parquet` comme le demandaient les README de T12 et T13. Aucun client en commun avec le vrai fichier. | **Corrigée.** Lot `telco-r2` publié depuis le vrai fichier, scénarios concernés rejoués. L'entraînement refuse tout fichier qui n'a pas 7 043 clients, 45 colonnes et 1 869 départs, ou qui contient `SYNTH`. Les README nomment autrement le jeu de test. |
 | A28-10 | Majeure | Avec les conteneurs, chaque passage du DAG supprimait les vues du Copilot, et `enable-copilot.sh` échouait tant que les quatre sources n'étaient pas publiées. | **Corrigée.** Le script ne crée que les vues des sources présentes et l'étape `publish` le rejoue. Tests PostgreSQL et DAG. |
-| A28-11 | Majeure | Copilot, modèle `qwen2.5:1.5b-instruct` : 2 réponses fausses sur 5, affichées avec un commentaire « vérifié ». Le contrôle compare le texte au résultat SQL, pas le SQL à la question. | **Ouverte.** Relire la requête SQL affichée. À reprendre avec un modèle plus grand ou un contrôle de la requête. |
+| A28-11 | Majeure | Copilot, modèle `qwen2.5:1.5b-instruct` : 2 réponses fausses sur 5, affichées avec un commentaire « vérifié ». Le contrôle comparait le texte au résultat SQL, pas le SQL à la question. | **Corrigée.** Le code impose l'indicateur et compare la requête à la question. 30 questions rejouées, 0 réponse fausse, 7 échecs déclarés. Le contrôle repose sur des mots : relire la requête affichée reste conseillé. |
+| A28-12 | Mineure | Le test MinIO optionnel échouait quand `minio-init` finissait avant `compose wait`. | **Corrigée.** Initialisation lancée au premier plan ; test passé deux fois de suite. |
 
 ## Limites
 

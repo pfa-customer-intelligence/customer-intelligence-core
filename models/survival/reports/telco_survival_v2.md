@@ -51,7 +51,7 @@ La calibration d'alors ne le montrait pas : elle comparait le modèle à un Kapl
 
 Le test avait déjà servi à mesurer le modèle précédent. La correction vient d'un défaut de méthode, pas du score : ni les variables ni la pénalité n'ont été réglées sur le test.
 
-**Métriques retirées.** L'ancien C-index (0,8818) et les anciens Brier IPCW (0,0704 en intégré) ne sont plus valables : ils comparaient des clients qui n'étaient pas observés au même moment et supposaient un suivi depuis le mois 0.
+**Métriques retirées.** L'ancien C-index de Harrell et les anciens Brier IPCW ne sont plus valables : ils comparaient des clients qui n'étaient pas observés au même moment et supposaient un suivi depuis le mois 0.
 
 ## Contrôle bloquant : départs prédits et observés
 
@@ -107,7 +107,12 @@ Un écart reste normal. Le churn estime le risque du trimestre **observé** ; la
 
 ## Fuite corrigée auparavant : `Offer`
 
-`Offer` révélait la durée à prédire : Offer E = 1 à 10 mois, D = 10 à 23, C = 24 à 39, B = 40 à 65, A = 66 à 72. Elle est exclue depuis `survival_features_v2`. Avec les métriques de l'époque (non comparables à celles d'aujourd'hui), le C-index passait de 0,9098 à 0,8818 et le Brier intégré de 0,0558 à 0,0704.
+`Offer` révélait la durée à prédire : Offer E = 1 à 10 mois, D = 10 à 23, C = 24 à 39, B = 40 à 65, A = 66 à 72. Elle est exclue depuis `survival_features_v2`. 
+
+| Avant, métriques retirées depuis (non comparables à celles d'aujourd'hui) | Avec `Offer` | Sans `Offer` |
+| --- | ---: | ---: |
+| C-index de Harrell | 0,9098 | 0,8818 |
+| Brier intégré IPCW | 0,0558 | 0,0704 |
 
 ## Recherche d'autres fuites
 
