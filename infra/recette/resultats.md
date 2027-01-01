@@ -651,7 +651,7 @@ Lot `amex-r1`, 1er janvier 2027. [Mesures du modèle](../../models/default/repor
 
 **Navigateur** : tableau de bord et fiche AmEx, 1440 et 1024 px, sans débordement ni erreur dans la console. Les 10 variables d'une fiche ont un nom lisible. Leurs valeurs n'étaient plus alignées quand un nom tenait sur deux lignes : corrigé.
 
-**Suites complètes** : @@SUITES@@
+**Suites complètes** : 1 092 tests réussis, 2 ignorés, aucun échec. Build du front réussi.
 
 **Reste à corriger** : le commentaire du Copilot arrondit à deux décimales. La probabilité la plus élevée, 0,99992, y devient « Maximum : 1. » ; le tableau affiche la bonne valeur.
 

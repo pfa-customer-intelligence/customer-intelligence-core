@@ -198,7 +198,7 @@ Depuis la racine, avec le jeu client et le modèle v1 des étapes 1 et 2. Toutes
 ```sh
 D=../data/t38_amex; V1=../data/t14_amex
 
-# 1. Variables : environ 6 min, 2,5 Go de mémoire.
+# 1. Variables : environ 5 min, 4 Go de mémoire au plus.
 python -m models.default.history --statements ../data/amex/silver/statements.parquet --clients $V1/data/clients.parquet --output-dir $D/variables
 
 # 2. Réglages (reprise possible), puis familles et algorithmes, dans l'apprentissage seulement.
