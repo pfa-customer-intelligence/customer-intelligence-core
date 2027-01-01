@@ -41,6 +41,7 @@ Aucune fuite trouvée.
 
 - **Test automatique** : ajouter des transactions et des écoutes du jour de la demande ou d'après ne change aucune variable. Couper l'historique au jour de chaque demande non plus. Un calcul indépendant, ligne par ligne, donne les mêmes valeurs.
 - **10 abonnés tirés au hasard** en octobre 2016, recalculés à partir des lignes brutes : aucun écart sur les 36 variables.
+- **Calcul par groupes de membres**, utilisé pour le score de 1 176 489 abonnés : octobre 2016 recalculé ainsi donne les mêmes valeurs, à 3·10⁻⁹ seconde près sur les sommes d'écoute.
 - **Chaque variable seule**, petit modèle appris sur le développement :
 
 | Variable seule | PR-AUC août 2016 | PR-AUC octobre 2016 |

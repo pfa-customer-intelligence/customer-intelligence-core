@@ -68,7 +68,11 @@ $V2 evaluate --stage test_b --months $D/mois --output $D/test_b --code-revision 
 $V2 package --test-a $D/test_a --test-b $D/test_b
 # 5. Scores : même commande qu'en v1, avec les variables v2
 python -m models.churn.score --features $D/score/variables-v2.parquet --context $D/score/context.parquet --model-dir $D/test_b --output $D/score/churn-v2.parquet
+# 6. Après la publication des scores et des segments : valeurs du tableau de bord (7 min 24 mesurées)
+cd app/backend && python -m app.dashboard_read --source kkbox
 ```
+
+Sans l'étape 6, le tableau de bord KKBox ne s'affiche pas : il relit tous les journaux d'écoute à chaque ouverture.
 
 `search` et `single` lisent les étapes dans le code ; `ablation`, `usage` et `evaluate` lisent la [configuration figée](configs/kkbox_churn_v2.json).
 

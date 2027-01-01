@@ -611,6 +611,29 @@ synthétique et son SHA-256.
 | bronze | 1 | `531c37d5445853407d4d32c4ecba71b3f88579720a728324350cb66b8e8ea2fa` |
 | silver | 1 | `104ebbff7ceafcbd3cbdfaca58ed8b374e992aaca36c09be7fbf7596dc43cd2f` |
 
+## T37 : churn KKBox v2
+
+Lot `kkbox-r1`, 1er janvier 2027. [Mesures du modèle](../../models/churn/reports/kkbox_churn_v2.md). Les nombres de churn KKBox des sections précédentes restent ceux de v1, à leur date.
+
+| Étape | Résultat |
+| --- | --- |
+| Sauvegarde des scores v1 et du registre | faite avant la publication |
+| Churn puis segments publiés | 1 176 489 lignes chacun, 6 min 36 au total |
+| Valeurs du tableau de bord | 7 min 24 |
+| Registre | `kkbox-churn-v2` version 1 en service ; `kkbox-churn` garde v1 |
+
+**Tableau de bord** : 1 059 393 abonnés du registre, churn moyen 4,97 % sur 806 002 probabilités (6,40 % avec v1), 5 399 « risque fort, valeur forte », 432 467 non classés.
+
+**Oubli pendant la recette.** Les valeurs du tableau de bord n'avaient pas été enregistrées après la publication : la page ne s'affichait pas en 60 s, et WSL a refusé des sessions pendant les lectures. La commande est documentée dans le [contrat](../../docs/contracts/dashboard-v1.md) et maintenant dans le [README du churn](../../models/churn/README.md#version-2-t37).
+
+**Copilot** : 25 questions sur 25 justes (10 KKBox, 15 Telco), références recalculées en SQL sur les nouveaux scores.
+
+**Navigateur** : tableau de bord et fiche KKBox, 1440 et 1024 px, sans débordement ni erreur dans la console. Une fiche affiche les 10 variables les plus fortes avec leur nom français. Dépliées dans une carte étroite, elles laissaient de grandes cartes vides à côté : la carte prend maintenant toute la largeur.
+
+**Suites complètes** : 1 068 tests réussis, 2 ignorés, aucun échec. Build du front réussi.
+
+**Reste à corriger** : le commentaire du Copilot arrondit à deux décimales. La médiane du churn, 0,38 %, y devient « Médiane : 0. » ; le tableau affiche la bonne valeur.
+
 ## Bilan des anomalies
 
 | ID | Gravité | Observation | Correction ou condition de clôture |
