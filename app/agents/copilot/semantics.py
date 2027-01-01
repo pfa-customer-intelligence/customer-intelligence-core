@@ -16,7 +16,7 @@ from dataclasses import dataclass
 
 from sqlglot import exp
 
-from app.agents.copilot.exposure import DICTIONARY, KEYS, MODEL_METRICS, Exposure, date_column
+from app.agents.copilot.exposure import DICTIONARY, KEYS, MODEL_METRICS, Exposure, customer_table, date_column
 from app.agents.copilot.sqlcheck import CheckedSql, SqlRejected
 from app.agents.retention.text import plain
 
@@ -78,16 +78,41 @@ CONCEPTS = {
     "registered_via": r"\bcanal|\bcanaux", "registration_init_time": r"(?<!canal d')(?<!canaux d')inscri", "actual_amount_paid": r"\bmontants?\b|\bpaye",
     "payment_plan_days": r"\bduree|\bforfait", "is_auto_renew": r"renouvel", "is_cancel": r"annul", "total_secs": r"ecoute|secondes",
     "amount_raw": r"\bmontants?\b", "merchant_category_code": r"categorie", "account_type_code": r"\bcomptes?\b",
-    "transaction_date": r"\bmois\b|\bdates?\b|\bjours?\b|\bannees?\b|evolution", "date": r"\bmois\b|\bdates?\b|\bjours?\b|evolution",
+    "transaction_date": r"\bpar an\b|\bchaque an\b|\bmois\b|\bdates?\b|\bjours?\b|\bannees?\b|evolution", "date": r"\bpar an\b|\bchaque an\b|\bmois\b|\bdates?\b|\bjours?\b|evolution",
     "s_2": r"\bmois\b|\bdates?\b|\brelev|evolution",
     "value": ESTIMATED + r"|\bclv\b|\bsurvi|\bvaleur|\brevenu", "label": r"\bsegments?\b|\bclasses?\b|\brisque|\bvaleur",
 }
 DATES = {"transaction_date", "date", "s_2"}
+#: Durée demandée par la question (« par mois », « chaque jour », « évolution annuelle »).
+GRAINS = {
+    "day": r"jours?|journees?", "week": r"semaines?", "month": r"mois", "quarter": r"trimestres?", "semester": r"semestres?",
+    "year": r"ans?|annees?", "hour": r"heures?",
+}
+GRAIN_ADJECTIVES = {
+    "day": r"quotidien|journalier", "week": r"hebdomadaire", "month": r"mensuel", "quarter": r"trimestriel", "semester": r"semestriel", "year": r"annuel",
+}
+GRAIN_BEFORE = (r"\b(?:(?:par|chaque|selon(?: le| la| les| l')?|quel(?:le)?s?|(?:tous|toutes) les|au fil des|d'un|d'une) ?(?:{unit})\b"
+                r"|(?:{unit}) (?:par|apres) (?:{unit})\b|(?:evolution|ventilation|repartition|rythme|nombre|total|volume|courbe|detail) (?:{adjective}))")
+#: « Transactions quotidiennes » : l'adjectif seul demande aussi une durée, sauf quand il décrit un tarif ou un relevé. Telco est à
+#: part : « charge mensuelle » et « contrat annuel » y sont des attributs du client.
+PERIODIC_NOUN = r"(?<!releves )(?<!releve )(?<!abonnement )(?<!abonnements )(?<!forfait )(?<!forfaits )"
+#: Lignes nommées par la question, et la table qui les contient.
+EVENT_WORDS = {
+    "gold_bank_transactions": r"\b(?:operations?|transactions?)\b", "gold_kkbox_transactions": r"\btransactions?\b",
+    "gold_kkbox_user_logs": r"\becout|\blogs?\b|\bjournaux\b", "gold_amex_statements": r"\breleves?\b",
+}
+CUSTOMER_WORDS = re.compile(r"\b(?:clients?|membres?|abonnes?|titulaires?|utilisateurs?|personnes?|auditeurs?|porteurs?|detenteurs?)\b")
+#: « Par jour de la semaine » ou « par mois de l'année » réunit des dates éloignées : aucune durée simple n'y répond.
+CYCLE = re.compile(r"\bjours? de (?:la )?semaine\b|\bjours? du mois\b|\bmois de l'annee\b")
+DATE_FORMATS = {"%Y-%m-%d": "day", "%Y-%m": "month", "%m/%Y": "month", "%Y/%m": "month", "%Y%m": "month", "%Y": "year", "%d/%m/%Y": "day"}
 #: Segments d'activité de la banque : les mots qui désignent chaque ``label``.
 ACTIVITY = {
     "frequent": r"\bfrequents?\b", "occasional": r"\boccasionnels?\b",
-    "no_recent_activity": r"\binactifs?\b|\b(?:sans|sans aucune|avec aucune) (?:activite|operation|transaction)s? recentes?\b",
+    "no_recent_activity": r"\binactifs?\b|\b(?:sans(?: aucune)?|avec aucune|n'ont (?:pas|plus|aucune)(?: eu)?(?: aucune)?(?: d')?|n'ayant (?:pas|plus|aucune)(?: eu)?(?: d')?"
+                          r"|n'ont (?:eu|fait) aucune) ?(?:activite|operation|transaction)s? recentes?\b",
 }
+NEGATION = re.compile(r"\bne\b|\bn'|\bpas\b|\bnon\b|\bsauf\b|\bhors\b|\bhormis\b|\bexcept")
+ACTIVE = re.compile(r"\bactifs?\b|\bactivites? recentes?\b")  # aucun segment publié ne porte ce nom : rien à lire
 COMPARISONS = (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE)
 
 # Indications données au LLM (jamais affichées à l'utilisateur).
@@ -116,6 +141,12 @@ HINTS = {
     "comparison_direction": "le sens de la comparaison ne correspond pas à la question",
     "label_mismatch": "le label filtré ne correspond pas à la question", "unknown_value": "cette valeur n'existe pas : recopie une valeur de \"valeurs\"",
     "level_missing": "filtre le niveau demandé par la question",
+    "date_grain": "regroupe exactement à la durée demandée : date_trunc('month', <date>) pour un mois, la date seule pour un jour, "
+                  "date_trunc('year', <date>) pour un an, et affiche-la",
+    "event_table_missing": "lis la table des lignes que la question nomme (transactions, écoutes, relevés)",
+    "count_rows": "compte les lignes avec count(*), pas les clients distincts",
+    "key_filter": "ne filtre pas sur customer_key ni batch_id : les clients et le lot sont déjà choisis",
+    "activity_segment_required": "ces clients se lisent dans model_metrics, kind = 'segment', avec le label qui leur correspond",
     "limit_unrequested": "retire LIMIT", "integer_division": "n'utilise pas de division : avg(...) sur une colonne 0/1 ou count(...)",
     "rounding": "n'arrondis pas le résultat", "join_key": "joins seulement avec USING (customer_key)",
 }
@@ -235,22 +266,165 @@ def _kinds_read(select: exp.Select, alias: str) -> set[str]:
     return set()
 
 
+def _grouped(select: exp.Select, inputs: set[str] = frozenset()) -> list[exp.Expression]:
+    """Expressions de regroupement ; ``GROUP BY 1`` et un alias sont ramenés à l'expression projetée. Un nom de ``inputs`` reste
+    la colonne lue, comme dans PostgreSQL : ``date_trunc('month', d) AS d … GROUP BY d`` regroupe par jour."""
+    group = select.args.get("group")
+    projections = select.expressions
+    aliases = {item.alias.lower(): item.this for item in projections if isinstance(item, exp.Alias)}
+    found = []
+    for item in group.expressions if group else []:
+        if isinstance(item, exp.Literal) and not item.is_string and 1 <= int(float(item.this)) <= len(projections):
+            item = projections[int(float(item.this)) - 1]
+        elif isinstance(item, exp.Column) and item.name.lower() in aliases and not (item.table or item.name.lower() in inputs):
+            item = aliases[item.name.lower()]
+        found.append(item)
+    return found
+
+
 def _group_columns(tree: exp.Expression) -> set[str]:
-    """Colonnes de regroupement ; ``GROUP BY 1`` et un alias sont ramenés à l'expression projetée."""
-    names: set[str] = set()
-    for group in tree.find_all(exp.Group):
-        select = group.parent
-        projections = select.expressions
-        aliases = {item.alias.lower(): item.this for item in projections if isinstance(item, exp.Alias)}
-        for item in group.expressions:
-            if isinstance(item, exp.Literal) and not item.is_string and 1 <= int(float(item.this)) <= len(projections):
-                item = projections[int(float(item.this)) - 1]
-            elif isinstance(item, exp.Column) and item.name.lower() in aliases:
-                item = aliases[item.name.lower()]
-            names |= {column.name.lower() for column in item.find_all(exp.Column)}
+    """Colonnes de regroupement, partitions de fenêtre comprises."""
+    names = {column.name.lower() for select in tree.find_all(exp.Select) for item in _grouped(select) for column in item.find_all(exp.Column)}
     for window in tree.find_all(exp.Window):
         names |= {column.name.lower() for item in window.args.get("partition_by") or [] for column in item.find_all(exp.Column)}
     return names
+
+
+def asked_grains(text: str, source: str = "") -> set[str]:
+    """Durées de regroupement demandées ; ``cycle`` pour « par jour de la semaine »."""
+    if CYCLE.search(text):
+        return {"cycle"}
+    found = {grain for grain, unit in GRAINS.items()
+             if re.search(GRAIN_BEFORE.format(unit=unit, adjective=GRAIN_ADJECTIVES.get(grain, r"(?!)")), text)}
+    if source != "telco":
+        found |= {grain for grain, adjective in GRAIN_ADJECTIVES.items() if re.search(rf"{PERIODIC_NOUN}\b{adjective}", text)}
+    return found
+
+
+def _date_grain(item: exp.Expression, types: dict[str, str]) -> str | None:
+    """Durée d'une expression de regroupement sur une date, ou ``None`` si sa forme n'est pas reconnue."""
+    while isinstance(item, (exp.Alias, exp.Paren)):
+        item = item.this
+    if isinstance(item, exp.Cast):
+        inner = _date_grain(item.this, types)
+        if item.to.this == exp.DataType.Type.DATE:
+            return inner or ("day" if isinstance(item.this, exp.Column) and item.this.name.lower() in types else None)
+        return inner if item.to.this in (exp.DataType.Type.TIMESTAMP, exp.DataType.Type.TIMESTAMPTZ) else None
+    if isinstance(item, exp.Column):
+        return "day" if types.get(item.name.lower()) == "date" else None
+    if isinstance(item, (exp.DateTrunc, exp.TimestampTrunc)):
+        unit, source = item.args.get("unit"), item.this
+        while isinstance(source, (exp.Cast, exp.Paren)):
+            source = source.this
+        name = (unit.name if unit is not None else "").lower()
+        return name if isinstance(source, exp.Column) and source.name.lower() in types and name in GRAINS else None
+    if isinstance(item, exp.TimeToStr):
+        source = item.this
+        while isinstance(source, (exp.Cast, exp.Paren)):
+            source = source.this
+        known = isinstance(source, exp.Column) and source.name.lower() in types
+        return DATE_FORMATS.get(item.args["format"].name) if known and item.args.get("format") is not None else None
+    return None
+
+
+def _check_grain(tree: exp.Expression, text: str, exposure: Exposure) -> None:
+    """« Par mois » impose un regroupement au mois, ni plus fin ni plus large, et sa date dans le résultat."""
+    asked = asked_grains(text, exposure.source)
+    if not asked:
+        return
+    known = {column for name in exposure.columns for column in exposure.column_names(name)}
+    types = {column: kind for name, items in exposure.columns.items() for column, kind in items if column in DATES}
+    dated = 0
+    for select in tree.find_all(exp.Select):
+        parts: set[str] = set()
+        for item in _grouped(select, known):
+            columns = {column.name.lower() for column in item.find_all(exp.Column)}
+            if columns and columns <= known and not columns & set(types):
+                continue  # attribut ou segment, en plus de la date
+            inner = item
+            while isinstance(inner, (exp.Alias, exp.Paren, exp.Cast)):
+                inner = inner.this
+            if isinstance(inner, exp.Extract) and isinstance(inner.expression, exp.Column) and inner.expression.name.lower() in types:
+                parts.add(f"extract_{inner.name.lower()}")
+            else:
+                parts.add(_date_grain(item, types) or "unknown")
+        if not parts:
+            continue
+        grain = {frozenset({"extract_year"}): "year", frozenset({"extract_year", "extract_month"}): "month",
+                 frozenset({"extract_year", "extract_month", "extract_day"}): "day"}.get(frozenset(parts), next(iter(parts)) if len(parts) == 1 else None)
+        shown = any(not item.find(exp.AggFunc) and {column.name.lower() for column in item.find_all(exp.Column)} & set(types)
+                    for item in select.expressions)
+        if {grain} != asked or not shown:
+            _reject("date_grain")
+        dated += 1
+    if not dated:
+        _reject("date_grain")
+
+
+def _check_keys(tree: exp.Expression, text: str, exposure: Exposure) -> None:
+    """Aucun filtre sur la clé du client ni sur le lot : seuls une jointure, une sous-requête de clients ou un client cité sont permis."""
+    renamed = {item.alias.lower() for item in tree.find_all(exp.Alias) if isinstance(item.this, exp.Column) and item.this.name.lower() in KEYS}
+    for column in tree.find_all(exp.Column):
+        if column.name.lower() not in {*KEYS, *renamed}:
+            continue
+        node, filtering = column, False
+        while node.parent is not None and not isinstance(node, exp.Select):
+            parent = node.parent
+            if isinstance(parent, (exp.Where, exp.Join)) or isinstance(parent, (exp.If, exp.Case)) and node.arg_key == "this":
+                filtering = True
+            if isinstance(parent, exp.Having) and column.find_ancestor(exp.AggFunc) is None:
+                filtering = True
+            node = parent
+        if filtering and not _is_key_join(column, text, exposure):
+            _reject("key_filter", column.name.lower())
+
+
+def _is_key_join(column: exp.Column, text: str, exposure: Exposure) -> bool:
+    condition = column.parent
+    if isinstance(condition, exp.Join) or isinstance(condition, exp.Identifier):
+        return True  # USING (customer_key)
+    negated = condition.find_ancestor(exp.Not, exp.Or, exp.Select)
+    if isinstance(negated, (exp.Not, exp.Or)):
+        return False
+    if isinstance(condition, exp.EQ):
+        sides = (condition.this, condition.expression)
+        if all(isinstance(side, exp.Column) for side in sides):
+            return sides[0].name.lower() == sides[1].name.lower() and sides[0].table.lower() != sides[1].table.lower()
+        return any(isinstance(side, exp.Literal) and side.is_string and plain(side.this) in text and ":" in side.this for side in sides)
+    query = condition.args.get("query") if isinstance(condition, exp.In) else None
+    if query is None or condition.this is not column:
+        return False
+    inner = query.this if isinstance(query, exp.Subquery) else query
+    if not isinstance(inner, exp.Select) or len(inner.expressions) != 1 or inner.expressions[0].name.lower() != "customer_key":
+        return False
+    # Sans condition, seule la liste des clients ne retire personne ; une condition est contrôlée comme tout autre filtre.
+    tables = {table.name.lower() for table in inner.find_all(exp.Table)}
+    return inner.args.get("where") is not None or tables == {customer_table(exposure.source)}
+
+
+def _check_events(checked: CheckedSql, text: str, exposure: Exposure, requirement: Requirement) -> None:
+    """Les lignes nommées (transactions, écoutes, relevés) se lisent dans leur table, et se comptent une par une."""
+    named = [name for name, pattern in EVENT_WORDS.items() if name in exposure.columns and re.search(pattern, text)]
+    if requirement.groups or not named:
+        return
+    if not set(named) & set(checked.objects):
+        _reject("event_table_missing")
+    if not CUSTOMER_WORDS.search(text) and any(isinstance(count.this, exp.Distinct) for count in checked.tree.find_all(exp.Count)):
+        _reject("count_rows")
+
+
+def _check_activity(tree: exp.Expression, text: str, checked: CheckedSql, exposure: Exposure, requirement: Requirement) -> None:
+    """Banque : un niveau d'activité se lit dans le segment publié, avec son label exact."""
+    if exposure.source != "bank":
+        return
+    wanted = _activity(text)
+    rest = text
+    for pattern in ACTIVITY.values():
+        rest = re.sub(pattern, " ", rest)
+    if not wanted and not ACTIVE.search(rest):
+        return
+    if not wanted or NEGATION.search(rest) or MODEL_METRICS not in checked.objects or "segment" not in requirement.kinds:
+        _reject("activity_segment_required")
 
 
 def _filters(tree: exp.Expression):
@@ -275,6 +449,10 @@ def check_meaning(question: str, checked: CheckedSql, exposure: Exposure, requir
     _check_kinds(tree, requirement)
     _check_joins(tree)
     _check_columns_and_groups(tree, text, exposure, requirement)
+    _check_grain(tree, text, exposure)
+    _check_keys(tree, text, exposure)
+    _check_activity(tree, text, checked, exposure, requirement)
+    _check_events(checked, text, exposure, requirement)
     _check_measures(tree, text, checked, requirement)
     _check_filters(tree, text, exposure, requirement)
 

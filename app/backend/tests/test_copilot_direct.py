@@ -4,7 +4,7 @@ import pytest
 
 from app.agents.copilot import direct
 from app.agents.copilot.exposure import Exposure
-from app.agents.copilot.semantics import check_meaning, focus_exposure, requested_scores
+from app.agents.copilot.semantics import HINTS, check_meaning, focus_exposure, requested_scores
 from app.agents.copilot.sqlcheck import SqlRejected, check_sql
 from tests.test_copilot_scores import METRICS, TELCO
 from tests.test_t20 import FakeLLM, ask, copilot_gold, section, settings  # noqa: F401  (fixtures)
@@ -181,6 +181,17 @@ LEVEL = "SELECT count(*) AS clients FROM model_metrics m WHERE m.kind = 'segment
     ("bank", "Nombre de clients occasionnels de la banque", f"{LEVEL}'occasional'"),
     ("bank", "Combien de clients inactifs à la banque ?", f"{LEVEL}'no_recent_activity'"),
     ("bank", "Combien de clients de la banque sont sans activité récente ?", f"{LEVEL}'no_recent_activity'"),
+    # Tournures ajoutées après la première mesure.
+    ("bank", "Combien de clients de la banque n'ont pas d'activité récente ?", f"{LEVEL}'no_recent_activity'"),
+    ("bank", "À la banque, combien de clients sont considérés comme occasionnels ?", f"{LEVEL}'occasional'"),
+    ("bank", "Montre-moi la répartition des clients de la banque selon leur segment", BY_SEGMENT),
+    ("bank", "Je voudrais voir les opérations de la banque en nombre, mois par mois", OPERATIONS_BY_MONTH),
+    ("bank", "Comment évolue chaque mois le nombre de transactions de la banque ?", OPERATIONS_BY_MONTH),
+    ("bank", "Volume des opérations de la banque, en nombre", OPERATIONS), ("bank", "Combien d'opérations ont été faites à la banque ?", OPERATIONS),
+    ("amex", "Combien de relevés mensuels AmEx, toutes périodes confondues ?", STATEMENTS),
+    ("amex", "Montrez-moi les relevés AmEx pour chaque mois, en nombre", STATEMENTS_BY_MONTH),
+    ("amex", "Compte les clients AmEx dont le risque est inférieur à 20 %.", f"SELECT count(m.value) AS clients {RISK} AND m.value < 0.2"),
+    ("amex", "Quel est le score AmEx le plus bas ?", f"SELECT min(m.value) AS minimum {RISK}"),
 ])
 def test_amex_and_bank_questions_get_this_exact_query(source, question, sql):
     assert source_sql(question, source) == sql
@@ -189,14 +200,16 @@ def test_amex_and_bank_questions_get_this_exact_query(source, question, sql):
 @pytest.mark.parametrize("source, question", [
     # Négation.
     ("amex", "Combien de clients AmEx ne sont pas en défaut ?"), ("amex", "Combien de clients AmEx sans défaut ?"),
-    ("bank", "Combien de clients de la banque ne sont pas inactifs ?"), ("bank", "Combien de clients de la banque n'ont pas d'activité récente ?"),
+    ("bank", "Combien de clients de la banque ne sont pas inactifs ?"),
     # Période.
     ("bank", "Combien d'opérations bancaires ont eu lieu en mars 2019 ?"), ("amex", "Nombre de relevés AmEx par mois en 2018"),
     ("amex", "Nombre de relevés AmEx au premier trimestre"), ("bank", "Combien d'opérations bancaires le mois dernier ?"),
     # Mot inconnu ou filtre.
     ("amex", "Quel est le score de crédit moyen chez AmEx ?"), ("amex", "Combien de clients AmEx fidèles ?"),
     ("bank", "Combien d'opérations bancaires par carte ?"), ("bank", "Combien d'opérations bancaires par type de compte ?"),
-    ("bank", "Combien de clients actifs à la banque ?"), ("bank", "Combien de clients de la banque ont un compte ?"),
+    ("bank", "Combien de clients actifs à la banque ?"), ("bank", "Volume des opérations de la banque"),
+    ("bank", "Évolution du nombre d'opérations bancaires"), ("bank", "Nombre quotidien d'opérations bancaires"),
+    ("bank", "Combien de clients de la banque ne sont pas considérés comme fréquents ?"), ("bank", "Combien de clients de la banque ont un compte ?"),
     ("bank", "Quel est le montant total des opérations bancaires ?"), ("bank", "Combien d'opérations bancaires par jour ?"),
     ("amex", "Combien de clients AmEx ont un risque élevé ?"), ("amex", "Combien de clients AmEx ont une probabilité supérieure à 50 ?"),
     ("amex", "Quel est le taux de défaut AmEx par mois ?"), ("amex", "Combien de cartes AmEx ?"),
@@ -266,3 +279,134 @@ def test_amex_churn_out_of_scope_stays_refused(settings):  # noqa: F811
     run = ask(settings, "Quel est le taux de churn chez AmEx ?", FakeLLM(frame='{"intention": "analyse", "sources": ["amex"], '
               '"periode_debut": "", "periode_fin": "", "question_precision": ""}'), allowed=("telco",))
     assert run["result"]["outcome"] == "refused" and not run["result"].get("sections")
+
+
+# --- Contrôles durcis : requêtes sûres qui répondaient à une autre question --------------------------
+
+KKBOX = Exposure(source="kkbox", info={}, columns={
+    "model_metrics": METRICS, "gold_kkbox_members": [*KEY_COLUMNS, ("registered_via", "integer")],
+    "gold_kkbox_transactions": [*KEY_COLUMNS, ("transaction_date", "date"), ("actual_amount_paid", "integer")],
+    "gold_kkbox_user_logs": [*KEY_COLUMNS, ("date", "date"), ("total_secs", "double precision")]}, kinds={"churn_probability": []})
+CASES = {**PUBLISHED, "kkbox": KKBOX}
+
+
+def verdict(source, question, sql):
+    """Motif du refus, ou ``None`` si la requête du LLM est acceptée."""
+    requirement = requested_scores(question)
+    exposure = focus_exposure(CASES[source], requirement, question)
+    try:
+        check_meaning(question, check_sql(sql, exposure), exposure, requirement)
+    except SqlRejected as exc:
+        return exc.reason
+    return None
+
+
+def by(expression, table, name="periode"):
+    return f"SELECT {expression} AS {name}, count(*) AS n FROM {table} GROUP BY {expression} ORDER BY 1"
+
+
+DATED = [("bank", "opérations de la banque", "gold_bank_transactions", "transaction_date"),
+         ("kkbox", "transactions KKBox", "gold_kkbox_transactions", "transaction_date"),
+         ("kkbox", "logs KKBox", "gold_kkbox_user_logs", "date"), ("amex", "relevés AmEx", "gold_amex_statements", "s_2")]
+FORMS = {"day": ("{c}", "CAST({c} AS date)", "date_trunc('day', {c})", "to_char({c}, 'YYYY-MM-DD')"),
+         "month": ("date_trunc('month', {c})", "CAST(date_trunc('month', {c}) AS date)", "to_char({c}, 'YYYY-MM')"),
+         "year": ("date_trunc('year', {c})", "EXTRACT(year FROM {c})", "to_char({c}, 'YYYY')")}
+ASKED = {"day": "par jour", "month": "par mois", "year": "par an"}
+
+
+@pytest.mark.parametrize("source, noun, table, column", DATED)
+@pytest.mark.parametrize("asked", ASKED)
+def test_grouping_is_exactly_the_period_asked(source, noun, table, column, asked):
+    for grain, forms in FORMS.items():
+        for form in forms:
+            reason = verdict(source, f"Nombre de {noun} {ASKED[asked]}", by(form.format(c=column), table))
+            assert reason == (None if grain == asked else "date_grain"), (asked, form)
+
+
+@pytest.mark.parametrize("sql", [
+    by("EXTRACT(month FROM transaction_date)", "gold_bank_transactions"),  # réunit janvier 2019 et janvier 2020
+    by("to_char(transaction_date, 'MM')", "gold_bank_transactions"), by("date_trunc('week', transaction_date)", "gold_bank_transactions"),
+    by("transaction_date + 1", "gold_bank_transactions"), by("account_type_code", "gold_bank_transactions"),
+    # PostgreSQL lit ici la colonne, pas l'alias : le regroupement se fait par jour.
+    "SELECT date_trunc('month', transaction_date) AS transaction_date, count(*) AS n FROM gold_bank_transactions GROUP BY transaction_date",
+    "SELECT count(*) AS n FROM gold_bank_transactions GROUP BY date_trunc('month', transaction_date)",  # mois absent du résultat
+    "SELECT d AS mois, count(*) AS n FROM (SELECT date_trunc('day', transaction_date) AS d FROM gold_bank_transactions) x GROUP BY d",
+])
+def test_unknown_grouping_form_is_refused(sql):
+    assert verdict("bank", "Nombre d'opérations de la banque par mois", sql) in ("date_grain", "group_unrequested")
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT EXTRACT(year FROM transaction_date) AS an, EXTRACT(month FROM transaction_date) AS mois, count(*) AS n FROM gold_bank_transactions GROUP BY 1, 2",
+    "SELECT date_trunc('month', transaction_date) AS mois, count(*) AS n FROM gold_bank_transactions GROUP BY mois ORDER BY mois",
+    "SELECT date_trunc('month', transaction_date) AS mois, count(*) AS n FROM gold_bank_transactions GROUP BY 1",
+])
+def test_other_writings_of_the_month_are_accepted(sql):
+    assert verdict("bank", "Nombre d'opérations de la banque par mois", sql) is None
+
+
+@pytest.mark.parametrize("question, daily", [
+    ("Nombre de transactions KKBox mois par mois", False), ("Transactions quotidiennes de KKBox, en nombre, par date", True),
+    ("Évolution mensuelle du nombre de transactions KKBox", False), ("Nombre de transactions KKBox chaque jour", True),
+])
+def test_period_is_read_in_other_wordings(question, daily):
+    day, month = by("transaction_date", "gold_kkbox_transactions"), by("date_trunc('month', transaction_date)", "gold_kkbox_transactions")
+    assert verdict("kkbox", question, day if daily else month) is None
+    assert verdict("kkbox", question, month if daily else day) == "date_grain"
+
+
+def test_day_of_the_week_has_no_simple_period():
+    assert verdict("kkbox", "Nombre de transactions KKBox par jour de la semaine", by("transaction_date", "gold_kkbox_transactions")) == "date_grain"
+
+
+@pytest.mark.parametrize("source, question, sql", [
+    ("bank", "Combien de clients à la banque ?", "SELECT count(*) AS n FROM gold_bank_customers WHERE customer_key IS NULL"),
+    ("bank", "Combien de clients à la banque ?", "SELECT count(*) AS n FROM gold_bank_customers WHERE batch_id IS NULL"),
+    ("bank", "Combien de clients à la banque ?", "SELECT count(*) AS n FROM gold_bank_customers WHERE batch_id = 'bank-r1'"),
+    ("amex", "Combien de clients AmEx ?", "SELECT count(*) AS n FROM gold_amex_labels WHERE customer_key LIKE '%amex%'"),
+    ("amex", "Combien de clients AmEx ?", "SELECT count(CASE WHEN customer_key IS NULL THEN 1 END) AS n FROM gold_amex_labels"),
+    ("amex", "Combien de clients AmEx ?", "SELECT count(*) FILTER (WHERE customer_key IS NULL) AS n FROM gold_amex_labels"),
+    ("amex", "Combien de clients AmEx ?", "SELECT count(*) AS n FROM (SELECT customer_key AS k FROM gold_amex_labels) x WHERE k IS NULL"),
+    ("bank", "Combien de clients à la banque ?",
+     "SELECT count(*) AS n FROM gold_bank_customers WHERE customer_key NOT IN (SELECT customer_key FROM gold_bank_transactions)"),
+    ("bank", "Combien de clients à la banque ?",
+     "SELECT count(*) AS n FROM gold_bank_customers WHERE customer_key IN (SELECT customer_key FROM gold_bank_transactions)"),
+    ("bank", "Nombre d'opérations de la banque", "SELECT count(*) AS n FROM gold_bank_transactions t JOIN gold_bank_customers c "
+     "ON t.customer_key = c.customer_key AND c.customer_key IS NULL"),
+])
+def test_key_filter_not_asked_is_refused(source, question, sql):
+    assert verdict(source, question, sql) == "key_filter"
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT count(*) AS n FROM gold_bank_transactions t JOIN gold_bank_customers c ON t.customer_key = c.customer_key",
+    "SELECT count(*) AS n FROM gold_bank_transactions t JOIN gold_bank_customers c ON t.customer_key = c.customer_key AND t.batch_id = c.batch_id",
+    "SELECT count(*) AS n FROM gold_bank_transactions JOIN gold_bank_customers USING (customer_key)",
+    "SELECT count(*) AS n FROM gold_bank_transactions WHERE customer_key IN (SELECT customer_key FROM gold_bank_customers)",
+])
+def test_key_joins_stay_allowed(sql):
+    assert verdict("bank", "Nombre d'opérations de la banque", sql) is None
+
+
+@pytest.mark.parametrize("question, sql", [
+    ("Combien de clients de la banque n'ont pas d'activité récente ?", "SELECT count(*) AS n FROM gold_bank_customers"),
+    ("Combien de clients inactifs à la banque ?", "SELECT count(DISTINCT customer_key) AS n FROM gold_bank_transactions"),
+    ("Combien de clients fréquents à la banque ?", "SELECT count(*) AS n FROM gold_bank_customers"),
+    ("Combien de clients actifs à la banque ?", "SELECT count(DISTINCT customer_key) AS n FROM gold_bank_transactions"),
+    ("Combien de clients du segment ne sont pas fréquents à la banque ?",
+     "SELECT count(*) AS n FROM model_metrics WHERE kind = 'segment' AND label = 'frequent'"),
+])
+def test_bank_activity_is_only_read_in_the_published_segment(question, sql):
+    assert verdict("bank", question, sql) == "activity_segment_required"
+
+
+@pytest.mark.parametrize("sql, reason", [
+    ("SELECT count(DISTINCT customer_key) AS n FROM gold_kkbox_transactions", "count_rows"),
+    ("SELECT count(*) AS n FROM gold_kkbox_user_logs", "event_table_missing"), ("SELECT count(*) AS n FROM gold_kkbox_transactions", None),
+])
+def test_named_rows_are_counted_in_their_own_table(sql, reason):
+    assert verdict("kkbox", "Combien de transactions KKBox ?", sql) == reason
+
+
+def test_every_new_refusal_gives_a_hint():
+    assert {"date_grain", "key_filter", "activity_segment_required", "event_table_missing", "count_rows"} <= set(HINTS)

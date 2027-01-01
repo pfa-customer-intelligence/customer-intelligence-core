@@ -68,7 +68,7 @@ EVENTS = {"amex": ("releves", r"\breleves?\b", "gold_amex_statements"),
           "bank": ("operations", r"\b(?:operations?|transactions?)\b", "gold_bank_transactions")}
 CUSTOMER = r"\bclients?\b"
 NEAR_EVENT = re.compile(r"\b(?:des|les|nos|aux) clients?\b")  # « opérations des clients » : toutes les opérations
-MONTHLY = r"\b(?:par|(?:pour |a )?chaque) mois\b|\bmois par mois\b"
+MONTHLY = r"\b(?:par|(?:pour |a )?chaque|tous les) mois\b|\bmois (?:par|apres) mois\b|\bau fil des mois\b"
 DEFAULT = r"(?:defauts?|impayes?|defaillances?|defaillants?)(?: de paiements?)?(?: a 120 jours)?"
 DEFAULT_SCORE = (rf"\b(?:probabilites?|scores?|risques?)(?: (?:de |d'|des )?{DEFAULT})?(?: (?:predite?s?|estimee?s?|prevue?s?|calculee?s?))?"
                  r"(?: (?:par le|du) modele)?\b")
@@ -79,14 +79,17 @@ REWORDED = (
     (r"^(?:compte|comptez|denombre|denombrez)(?:[- ]moi)? (?:le nombre (?:total )?(?:de |d')|tous les |toutes les |les )", "nombre de "),
     (r"\b(clients|operations|transactions|releves|banque|amex|express|on) (?:comptent|compte|recense|denombre)\b", r"\1"),
     (r"\bcompte-t-(?:on|elle|il)\b", " "),
-    (r"\b(?:se |sont )?reparti(?:ssent|s|es)\b", "repartition"),
+    (r"\b(?:se |sont )?reparti(?:ssent|s|es)\b", "repartition"), (r"\bselon (?:leur|leurs|le|les|la) ", "selon "),
+    (r"\b(?:sont |est )?(?:consideree?s?|classee?s?|jugee?s?) comme\b", " "), (r"\brangee?s? dans\b", " "),
+    (r"\bvolume (?:total )?(?:de |d'|des )(?=(?:operations|transactions|releves)\b.*\ben nombre\b)", "nombre de "),
+    (r"\breleves mensuels\b", "releves"), (r"\btoutes periodes confondues\b|\b(?:sur )?toute la periode\b", " "),
     (r"\b(?:titulaires?|porteurs?|detenteurs?) (?:de la |de |d'une |des )?cartes?\b", "clients"),
     (r"\bclients (?:de la |de )?cartes?\b", "clients"),
     (r"\bdepass(?:e|ent|ant) (?:le seuil de |les )?", "superieur a "),
     (r"\bsous (?:le seuil de |la barre des |les )?(?=\d)", "inferieur a "),
     (r"\b(superieure?s?|inferieure?s?)( ou egale?s?)? (?:au seuil de|aux) ", r"\1\2 a "),
     (r"\b(dessus|dessous) (?:du seuil de|de la barre des|des) ", r"\1 de "),
-    (r"\b(?:le|la) plus (?:eleve|haut|grand|fort)e?\b", "maximum"), (r"\b(?:le|la) plus (?:basse?|faible|petite?)\b", "minimum"),
+    (r"\b(?:le|la) plus (?:eleve|haut|grand|fort)e?\b", "maximum"), (r"\b(?:le|la) plus (?:bas(?:se)?|faible|petite?)\b", "minimum"),
 )
 # Mots sans effet sur le résultat. « et » n'y est pas : il annonce une deuxième demande.
 NEUTRAL = (FILLER - {"et", "compare"}) | {
@@ -94,7 +97,10 @@ NEUTRAL = (FILLER - {"et", "compare"}) | {
     "existe", "existent", "donnez", "indique", "indiquez", "dis", "combien", "comment", "nos", "notre", "sur", "parmi", "s", "vous", "plait",
     "stp", "svp", "qui", "ayant", "eu", "fait", "font", "faites", "effectue", "effectues", "effectuee", "effectuees", "enregistre",
     "enregistres", "enregistree", "enregistrees", "realisees", "observe", "observes", "observee", "observees", "constate", "constates",
-    "reellement", "situation", "distincts", "differents", "c", "ce", "aupres", "presente", "presentent"}
+    "reellement", "situation", "distincts", "differents", "c", "ce", "aupres", "presente", "presentent",
+    "montre", "montrez", "voir", "je", "j", "voudrais", "veux", "souhaite", "aimerais", "connaitre", "savoir", "peux", "pouvez", "tu", "me",
+    "dont", "ete", "possede", "ensemble", "strictement", "trouvent", "trouve", "chacun", "obtenir", "leur", "leurs", "evolue", "evoluent",
+    "evolution"}
 
 
 @dataclass(frozen=True)
@@ -139,7 +145,7 @@ def asks_amex_churn(question: str, focused: str) -> bool:
 
 def _parse_amex_bank(question: str, source: str) -> Plan | None:
     """Plan d'une question simple sur AmEx ou la banque : un seul sujet (clients, défaut, score, segment ou lignes datées)."""
-    text = re.sub(r"\s+", " ", plain(question).replace("’", "'").replace("\u00a0", " ").replace("\u202f", " ")).strip()
+    text = re.sub(r"\s+", " ", plain(question).replace("’", "'").replace("\u00a0", " ").replace("\u202f", " ")).strip(" .?!")
     if mentions_period(question) or DEFINITION.search(text) or LISTED.search(text) or AMEX_CHURN.search(text):
         return None
     for pattern, known in REWORDED:
@@ -186,6 +192,8 @@ def _parse_amex_bank(question: str, source: str) -> Plan | None:
     if set(re.findall(r"[^\W_]+", rest)) - NEUTRAL or re.search(r"[^\w\s,.;:?!'’()-]", rest):
         return None
     customers = re.search(CUSTOMER, rest) is not None
+    if re.search(r"\bevolu", text) and not monthly:
+        return None  # une évolution sans durée n'est pas un total
     if sum((dated, score, default, split, label is not None)) > 1 or (monthly and not dated) or bool(threshold) != (score and measure == "count"):
         return None
     registry = customer_table(source)

@@ -16,7 +16,7 @@ from langgraph.graph import END, START, StateGraph
 from sqlglot import exp
 
 from app.agents.copilot import direct
-from app.agents.copilot.execution import QueryFailed, QueryResult, load_exposure, run_query
+from app.agents.copilot.execution import COUNT_PLANNER, PLANNER, QueryFailed, QueryResult, load_exposure, run_query
 from app.agents.copilot.exposure import SOURCE_LABELS, Exposure
 from app.agents.copilot.results import chart, context_block
 from app.agents.copilot.semantics import Requirement, check_meaning, focus_exposure, mentions_period, requested_scores
@@ -250,7 +250,8 @@ def build_graph(deps: Dependencies) -> StateGraph:
         source, checked = state["pending"][0], state["checked"]
         sql = checked.render("postgres")
         try:
-            result = run_query(settings, checked, state["exposure"], state.get("period"))
+            planner = COUNT_PLANNER if state.get("direct") and state["plan"].counted != "clients" else PLANNER
+            result = run_query(settings, checked, state["exposure"], state.get("period"), planner)
         except QueryFailed as exc:
             return _next(state, _section(source, "error", exc.code, sql=sql))
         return {"query": result}
