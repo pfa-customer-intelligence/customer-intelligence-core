@@ -30,6 +30,8 @@ from .feature_definitions import FEATURE_VERSION_V2, FEATURES_V2
 
 #: Chaque fil garde ses propres agrégats par demande : peu de fils, pour tenir en mémoire.
 MEMORY_LIMIT = "3GB"
+#: Au-delà, les demandes sont traitées par groupes de membres : chaque membre se calcule seul.
+MAX_REQUESTS = 850_000
 KEY_PREFIX = "kkbox:"
 RENEWAL_WINDOW_DAYS = 30
 LOG_WINDOW_DAYS = 90
@@ -40,7 +42,7 @@ CREATE TEMP TABLE requests AS
 SELECT row_number() OVER () AS id, * FROM (
     SELECT DISTINCT customer_key, substr(customer_key, {len(KEY_PREFIX) + 1}) AS msno,
            (prediction_at AT TIME ZONE 'UTC')::DATE AS end_day
-    FROM read_parquet($requests))
+    FROM read_parquet($requests) WHERE hash(customer_key) % $parts = $part)
 """
 
 #: Transactions de chaque demande, toutes antérieures à son jour.
@@ -194,7 +196,7 @@ def log_files(folder: Path, first, last) -> list[str]:
 
 
 def compute_features(requests: Path, transactions: Path, members: Path, user_logs: Path, batch_id: str, output: Path,
-                     memory_limit: str = MEMORY_LIMIT, threads: int = 3) -> int:
+                     memory_limit: str = MEMORY_LIMIT, threads: int = 3, max_requests: int = MAX_REQUESTS) -> int:
     """Écrit les variables v2 des demandes et renvoie leur nombre. ``user_logs`` : fichier, ou dossier mensuel."""
     if not batch_id.strip():
         raise ValueError("Les variables doivent référencer un lot.")
@@ -212,17 +214,24 @@ def compute_features(requests: Path, transactions: Path, members: Path, user_log
             raise ValueError(f"{invalid} demande(s) sans clé KKBox ou sans date, sur {total}.")
         if distinct != total:
             raise ValueError("Une seule ligne par demande.")
-        connection.execute(REQUESTS_SQL, {"requests": str(requests)})
-        first, last = connection.execute("SELECT min(end_day), max(end_day) FROM requests").fetchone()
+        first, last = connection.execute("SELECT min((prediction_at AT TIME ZONE 'UTC')::DATE), max((prediction_at AT TIME ZONE 'UTC')::DATE) "
+                                         "FROM read_parquet($requests)", {"requests": str(requests)}).fetchone()
         logs = ([str(user_logs)] if Path(user_logs).is_file() else
                 log_files(user_logs, first - dt.timedelta(days=LOG_WINDOW_DAYS), last - dt.timedelta(days=1)))
-        connection.execute(PAST_SQL, {"transactions": str(transactions)})
-        connection.execute(TRANSACTIONS_SQL)
-        connection.execute("DROP TABLE past")
-        connection.execute(LOGS_SQL, {"logs": logs})
-        connection.execute(MEMBERS_SQL, {"members": str(members)})
-        connection.execute(f"COPY ({output_sql()}) TO '{output}' (FORMAT parquet, COMPRESSION zstd)",
-                           {"requests": str(requests), "batch": batch_id})
+        parts = -(-total // max_requests)
+        for part in range(parts):
+            connection.execute(REQUESTS_SQL, {"requests": str(requests), "parts": parts, "part": part})
+            connection.execute(PAST_SQL, {"transactions": str(transactions)})
+            connection.execute(TRANSACTIONS_SQL)
+            connection.execute("DROP TABLE past")
+            connection.execute(LOGS_SQL, {"logs": logs})
+            connection.execute(MEMBERS_SQL, {"members": str(members)})
+            connection.execute(f"COPY ({output_sql()}) TO '{temporary}/part-{part}.parquet' (FORMAT parquet, COMPRESSION zstd)",
+                               {"requests": str(requests), "batch": batch_id})
+            for table in ("requests", "transaction_features", "log_features", "member_features"):
+                connection.execute(f"DROP TABLE {table}")
+        connection.execute(f"COPY (SELECT * FROM '{temporary}/part-*.parquet' ORDER BY customer_key, prediction_at) "
+                           f"TO '{output}' (FORMAT parquet, COMPRESSION zstd)")
         rows = connection.execute(f"SELECT count(*) FROM '{output}'").fetchone()[0]
         connection.close()
     if rows != total:

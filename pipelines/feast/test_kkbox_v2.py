@@ -121,7 +121,7 @@ class KkboxV2Test(unittest.TestCase):
         self.root = Path(temporary.name)
         self.transactions, self.logs, self.members, self.requests = dataset()
 
-    def compute(self, transactions=None, logs=None, members=None, requests=None, name="v2"):
+    def compute(self, transactions=None, logs=None, members=None, requests=None, name="v2", **options):
         folder = self.root / name
         (folder / "logs").mkdir(parents=True)
         pick = lambda given, default: default if given is None else given
@@ -132,7 +132,7 @@ class KkboxV2Test(unittest.TestCase):
         for month in pd.period_range("2015-10", "2017-12", freq="M").astype(str):
             logs[logs["date"].map(lambda d: f"{d:%Y-%m}") == month].to_parquet(folder / "logs" / f"{month}.parquet", index=False)
         compute_features(folder / "requests.parquet", folder / "tx.parquet", folder / "members.parquet", folder / "logs",
-                         "essai", folder / "out.parquet", memory_limit="400MB", threads=2)
+                         "essai", folder / "out.parquet", memory_limit="400MB", threads=2, **options)
         return pd.read_parquet(folder / "out.parquet")
 
     def test_rows_after_prediction_change_nothing(self):
@@ -198,6 +198,11 @@ class KkboxV2Test(unittest.TestCase):
         self.assertEqual(len(both), len(got))
         for name in FEATURES:
             np.testing.assert_array_equal(both[name], both[f"{name}_v1"])
+
+    def test_member_groups_give_the_same_values(self):
+        """Un grand nombre de demandes est traité par groupes de membres, sans changer les valeurs."""
+        whole, groups = self.compute(name="entier"), self.compute(name="groupes", max_requests=len(self.requests) // 3)
+        pd.testing.assert_frame_equal(whole, groups, check_exact=False, rtol=1e-12)
 
     def test_past_departure_waits_for_its_thirty_days(self):
         expires = dt.date(2016, 6, 1)
