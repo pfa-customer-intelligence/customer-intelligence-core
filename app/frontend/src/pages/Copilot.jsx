@@ -235,7 +235,7 @@ export default function Copilot() {
       {run && <div className="copilot-run">
         {run.question && <p className="copilot-question"><strong>Question :</strong> {run.question}</p>}
         {!FINAL.includes(run.status) && <p role="status" className="alert info">{run.status === 'queued' ? 'Analyse en file d’attente…' : 'Analyse en cours : cadrage, requête contrôlée, exécution…'}</p>}
-        {run.status === 'failed' && <div role="alert" className="alert error">{run.error_message || 'Analyse interrompue sans résultat.'}</div>}
+        {run.status === 'failed' && !(result?.sections || []).some(section => section.message && section.message === run.error_message) && <div role="alert" className="alert error">{run.error_message || 'Analyse interrompue sans résultat.'}</div>}
         {outcome === 'refused' && <div role="alert" className="alert warning">{result.message}</div>}
         {outcome === 'clarification_needed' && <form className="panel copilot-form" onSubmit={answer}>
           <label htmlFor="copilot-precision">Précision demandée : {result.clarification_question}</label>

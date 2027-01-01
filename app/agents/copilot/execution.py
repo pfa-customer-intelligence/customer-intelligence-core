@@ -29,6 +29,9 @@ from app.gold import publications
 #: Réglages PostgreSQL de la seule transaction du Copilot. Les vues filtrées sont estimées à une ligne : le planificateur
 #: choisirait une boucle imbriquée, sans fin sur un million de scores. Le parallélisme dépasse la mémoire partagée de Docker.
 PLANNER = {"enable_nestloop": "off", "max_parallel_workers_per_gather": "0", "work_mem": "64MB", "jit": "off"}
+#: Comptage d'opérations ou de relevés écrit par le code : la table entière est lue. Deux processus de plus la lisent deux fois
+#: plus vite ; chacun garde sa propre liste de clients, donc sans mémoire partagée.
+COUNT_PLANNER = {**PLANNER, "max_parallel_workers_per_gather": "2", "enable_parallel_hash": "off"}
 
 
 class QueryFailed(Exception):
@@ -138,11 +141,11 @@ def _raw_type(values: list[Any]) -> str:
     return "other"
 
 
-def _fetch(db: Database, query: str, params: list, settings: Settings) -> tuple[list[str], list[tuple]]:
+def _fetch(db: Database, query: str, params: list, settings: Settings, planner: dict[str, str] = PLANNER) -> tuple[list[str], list[tuple]]:
     seconds = settings.copilot_statement_timeout_seconds
     if db.postgres:
         db.connection.execute(f"SET LOCAL statement_timeout = {int(seconds) * 1000}")
-        for name, value in PLANNER.items():
+        for name, value in planner.items():
             db.connection.execute(f"SET LOCAL {name} = '{value}'")
         cursor = db.connection.cursor(row_factory=tuple_row)
         cursor.execute(query, params)
@@ -156,14 +159,14 @@ def _fetch(db: Database, query: str, params: list, settings: Settings) -> tuple[
         timer.cancel()
 
 
-def run_query(settings: Settings, checked: CheckedSql, exposure: Exposure, period) -> QueryResult:
+def run_query(settings: Settings, checked: CheckedSql, exposure: Exposure, period, planner: dict[str, str] = PLANNER) -> QueryResult:
     """Exécute la requête validée dans une transaction en lecture seule ; lève ``QueryFailed``."""
     connected = False
     try:
         with connect_copilot(settings) as db:
             connected = True
             query, params = build_query(checked, exposure, period, postgres=db.postgres, max_rows=settings.copilot_max_rows)
-            columns, raw_rows = _fetch(db, query, params, settings)
+            columns, raw_rows = _fetch(db, query, params, settings, planner)
     except (duckdb.InterruptException, psycopg.errors.QueryCanceled) as exc:
         raise QueryFailed("query_timeout") from exc
     except (duckdb.Error, psycopg.Error, OSError) as exc:

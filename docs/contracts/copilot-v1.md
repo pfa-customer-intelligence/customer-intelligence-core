@@ -58,6 +58,24 @@ Un mot inconnu, une négation, une période, deux mesures, deux seuils, un filtr
 niveau sans seuil (« CLV élevée ») ou « quel client » : la question suit le chemin habituel avec le LLM.
 « Répartition » compte des clients par segment ou par attribut ; un score continu n'est pas découpé en tranches.
 
+**Banque et AmEx (T36).** Ces deux sources ont leur propre lecture (`_parse_amex_bank`) ; celle de Telco et KKBox ne change pas.
+
+| Question | Requête | Nom dans le résultat |
+|---|---|---|
+| nombre total de clients | `gold_bank_customers` ou `gold_amex_labels`, sans jointure | `clients` |
+| AmEx : clients en défaut, taux de défaut | `target = 1`, `avg(target)` | `clients`, `taux` |
+| AmEx : probabilité, risque ou score (moyenne, médiane, minimum, maximum, seuil) | `default_probability` | `moyenne`…, `clients` |
+| AmEx : relevés, au total ou par mois | `gold_amex_statements` | `releves` |
+| banque : opérations ou transactions, au total ou par mois | `gold_bank_transactions` | `operations` |
+| banque : clients par segment, ou d'un seul niveau d'activité | `segment` | `clients` |
+
+- « Défaut » ou « impayé » seul désigne le défaut **observé** ; « probabilité », « risque » ou « score » désigne le modèle.
+- Banque : « fréquent » = `frequent`, « occasionnel » = `occasional`, « inactif » ou « sans activité récente » (ou « n'ont pas d'activité récente ») = `no_recent_activity`.
+- Une seule chose est comptée. « Combien de clients ont des opérations ? » ou « clients et opérations » suit le chemin du LLM.
+- Un comptage ne voit que sa table, avec la clé, la date et la colonne lue (`focus`).
+- **Churn AmEx** : AmEx n'en a pas. La section répond `amex_has_no_churn`, avec une explication, sans requête, sans LLM et sans valeur de défaut.
+  Le run porte le même motif et le même message ; la page ne l'affiche qu'une fois.
+
 Chaque section indique `query_origin` : `code` ou `llm`. `COPILOT_DIRECT_QUERIES=false` désactive ce chemin.
 
 Sans checkpointer : un run interrompu n'est pas repris, la question se repose. `recursion_limit =
@@ -139,6 +157,14 @@ sans LLM.
 - regroupement demandé présent, regroupement non demandé refusé ;
 - seuils : tous ceux de la question, aucun autre, dans le bon sens (« plus de » = `>`, « au moins » = `>=`) ;
 - filtres : seulement sur une colonne citée, avec une valeur existante ;
+- durée (T36, toutes les sources) : « par jour », « par mois », « par an » imposent un regroupement à cette durée exacte, avec sa
+  date dans le résultat. Une forme non reconnue est refusée, comme « par jour de la semaine » (`date_grain`) ;
+- clés (T36) : aucun filtre sur `customer_key` ni `batch_id`, sauf un client cité par la question (`key_filter`). Restent permises les
+  jointures sur `customer_key` et une sous-requête de clients ;
+- lignes nommées (T36) : des transactions, écoutes ou relevés se lisent dans leur table (`event_table_missing`) et se comptent
+  une par une (`count_rows`) ;
+- banque (T36) : un client fréquent, occasionnel ou inactif se lit dans le segment publié (`activity_segment_required`), avec le
+  label exact (`label_mismatch`). « Clients actifs » n'a pas de label : refus ;
 - comptages : un client sans score n'est pas compté, un client n'est compté qu'une fois ;
 - jointure sur `customer_key` seulement, pas d'arrondi grossier ni de division entière.
 
@@ -168,6 +194,8 @@ Le contrôle est lexical et volontairement strict : il refuse parfois une requê
   `copilot.published_kinds` donne au backend les noms des indicateurs et labels publiés.
   Les questions sur un score lisent l'index `model_metrics_kind_idx`, qui contient aussi la valeur.
 - Compose fixe `COPILOT_STATEMENT_TIMEOUT_SECONDS` à 45 : une répartition d'un score KKBox par attribut lit 6,8 millions de fiches.
+  Un comptage des 14,3 millions d'opérations ou des 5,5 millions de relevés relit toute la table. Écrit par le code, il utilise deux processus de lecture de plus
+  (`COUNT_PLANNER`), sans index ajouté : environ deux fois plus rapide, mais encore 6 à 12 s au repos et jusqu'à 30 s sur une machine chargée.
 - Le script crée les vues des seules sources dont le Gold existe. dbt supprime ces vues en recréant
   le Gold : l'étape `publish` du DAG rejoue le script après chaque publication, si le Copilot est activé.
 - Au plus `COPILOT_MAX_ROWS` lignes puis au plus `COPILOT_MAX_RESULT_BYTES` octets ; toute coupe
@@ -289,6 +317,8 @@ précision (aucune source citée, plusieurs devinées).
 
 - Le contrôle du sens (§4 bis) repose sur une liste de mots. Une formulation absente de cette liste peut encore
   donner une réponse à côté de la question : la requête reste affichée pour relecture.
+- Banque, AmEx, et KKBox « par mois » ou « par jour » (T36) : sur 20 questions rédigées sans connaître le code, 7 réponses justes,
+  0 fausse, 13 échecs déclarés. Une tournure que le code ne connaît pas passe par le LLM, dont la requête est presque toujours refusée.
 - Qualité SQL du modèle 1,5 B (7 Go de RAM, sans GPU) : une partie des questions finit en
   `answer_unverified` ou `sql_rejected` après les tentatives, ou en `sql_error` (moyenne d'une date, par exemple) ; le
   filtre ou une période non demandés sont refusés.
