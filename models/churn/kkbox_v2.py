@@ -333,9 +333,11 @@ def evaluate(folder: Path, name: str, config: dict, output: Path, code_revision:
     train, validation, test = (data[part] for part in ("train", "validation", "test"))
     columns = columns_of(config["features"])
     predict, _, model = fit(config["algorithm"], config["params"], config["rounds"], (train["x"][:, columns], train["y"]))
-    edges, rates = fit_bands(train["x"][:, FEATURES_V2.index(COLUMN)], train["y"])
+    # Un abonné sans ligne avant la demande n'a pas de montant : 0, comme dans l'extraction v1 (0 à 11 lignes par mois).
+    amount = lambda part: np.nan_to_num(part["x"][:, FEATURES_V2.index(COLUMN)], nan=0.0)
+    edges, rates = fit_bands(amount(train), train["y"])
     models = {"v2": lambda part: predict(part["x"][:, columns]), "v1": None,
-              "amount_bands": lambda part: rates[assign_bands(part["x"][:, FEATURES_V2.index(COLUMN)], edges)]}
+              "amount_bands": lambda part: rates[assign_bands(amount(part), edges)]}
     old = v1_model(train["x"], train["y"])
     models["v1"] = lambda part: old(part["x"])
     report = {"stage": name, "code_revision": code_revision, "feature_version": FEATURE_VERSION_V2, "label_version": LABEL_VERSION,

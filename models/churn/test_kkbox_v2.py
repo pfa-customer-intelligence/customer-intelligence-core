@@ -147,6 +147,10 @@ class KkboxV2ModelTest(unittest.TestCase):
                 folder = self.root / algorithm
                 folder.mkdir()
                 months(folder, names)
+                for month in names:  # un abonné sans aucune ligne avant la demande : toutes ses variables sont absentes
+                    frame = pd.read_parquet(folder / f"{month}.parquet")
+                    frame.loc[0, FEATURES_V2] = np.nan
+                    frame.to_parquet(folder / f"{month}.parquet", index=False)
                 settings = config(algorithm=algorithm, params=params)
                 first = v2.evaluate(folder, "test_b", settings, folder / "a", "0" * 40, draws=20)
                 path = folder / f"{plan['test_month']}.parquet"
