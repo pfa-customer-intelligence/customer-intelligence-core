@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import json
 import os
 import shutil
 
@@ -125,6 +126,18 @@ def test_kkbox_survival_is_published_in_days_under_the_shared_kinds():
     assert [(item[3], item[5], item[8], item[11]) for item in rows] == [
         ("survival_3m", .9, "90 jours", None), ("survival_6m", .8, "180 jours", None),
         ("survival_12m", None, "365 jours", "horizon_beyond_follow_up")]
+
+
+def test_strongest_contributions_come_from_one_column():
+    """AmEx v2 publie ses 10 contributions les plus fortes dans ``shap_top`` ; les autres modèles gardent une colonne par variable."""
+    args = {"source": "amex", "batch": "r1", "origin": "observed", "model": "default"}
+    row = {"customer_key": "amex:a", "prediction_at": "2018-03-31", "data_origin": "observed", "model_version": "v2",
+           "probability": .7, "risk_class": 1, "threshold": .4, "shap_base_log_odds": -1.0}
+    top = {f"P_{number}_mean": (-1) ** number * number / 10 for number in range(1, 11)}
+    extra = lambda values: json.loads(next(iter(normalize({**row, **values}, **args)))[-1])
+    assert extra({"shap_top": json.dumps(top)})["shap_log_odds"] == top
+    assert list(extra({"shap_top": json.dumps(top)})["shap_log_odds"])[0] == "P_10_mean"
+    assert extra({"shap_P_2": .5, "shap_D_39": -.8, "shap_top": None})["shap_log_odds"] == {"D_39": -.8, "P_2": .5}
 
 
 def test_undated_outputs_require_explicit_reference():

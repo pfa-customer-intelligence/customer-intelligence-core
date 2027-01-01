@@ -2,6 +2,8 @@
 
 Contrat **proposé**, à valider par l'équipe. Le modèle de défaut AmEx consomme l'export Silver T03 de la source `amex` et prédit un **défaut de paiement**, jamais un churn. Code : `models/default/` (constantes dans `models/default/contract.py`).
 
+> T38 ajoute une [version 2](amex-default-v2.md), calculée sur tous les relevés du client. Le contrat v1 reste valable pour les scores et modèles v1.
+
 ## Périmètre et clé
 
 | Élément | Règle |

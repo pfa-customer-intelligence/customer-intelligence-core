@@ -1521,6 +1521,14 @@ def test_contrats_sources_et_model_metrics(tmp_path, monkeypatch):
         name for name in amex["FEATURES"] if name not in amex["CATEGORICAL_FEATURES"]
     )
 
+    # Le défaut AmEx v2 (T38) garde v1 : les variables attendues sont celles de la configuration figée.
+    frozen = json.loads((REPO_ROOT / "models" / "default" / "configs" / "amex_default_v2.json").read_text(encoding="utf-8"))
+    amex_v2 = source_contract("amex", "default_probability", "amex_default_features_v2")
+    assert amex_v2.feature_version == frozen["feature_version"] == "amex_default_features_v2"
+    assert sorted(amex_v2.features) == sorted(frozen["features"]) and len(set(amex_v2.features)) == len(amex_v2.features)
+    assert source_contract("amex", "default_probability") is amex_contract
+    assert source_contract("amex", "default_probability", "amex_default_features_v1") is amex_contract
+
     telco = literal_assignments(
         "models/survival/dataset.py",
         {"NUMERIC_FEATURES", "CATEGORICAL_FEATURES", "HORIZONS_MONTHS", "FEATURE_VERSION", "SOURCE"},
@@ -1611,6 +1619,30 @@ def test_churn_kkbox_v2_lot_et_bornes(tmp_path):
                           (frame.assign(listening_days_7d=8.0), "valeur_hors_domaine"),
                           (frame.assign(feature_version="kkbox_behavior_v1").drop(columns="paid_amount_30d"),
                            "colonne_obligatoire_absente")):
+        with pytest.raises(MonitoringInputError) as excinfo:
+            load(changed)
+        assert excinfo.value.code == code
+
+
+def test_defaut_amex_v2_lot_et_bornes(tmp_path):
+    """Un lot AmEx v2 exige les variables v2 ; un client sans écart type reste accepté, un nombre de relevés impossible refusé."""
+    contract = source_contract("amex", "default_probability", "amex_default_features_v2")
+    values = {name: np.tile([1.0, np.nan], 20) for name in contract.numerical_features} | {"n_statements": np.full(40, 13.0)}
+    frame = pd.DataFrame({
+        "customer_key": [f"amex:{number}" for number in range(40)], "prediction_at": pd.Timestamp("2018-03-31", tz="UTC"),
+        "batch_id": "essai", "feature_version": "amex_default_features_v2", **values,
+        **{name: "1" for name in contract.categorical_features},
+    })
+
+    def load(content):
+        path = tmp_path / "lot.parquet"
+        content.to_parquet(path, index=False)
+        return load_batch(role="current", path=path, batch_id="essai", source="amex", score_kind="default_probability",
+                          score_column=None, data_origin="observed", model_version="essai")
+
+    assert set(load(frame).feature_columns) == set(contract.features)
+    for changed, code in ((frame.drop(columns="P_2_last"), "colonne_obligatoire_absente"),
+                          (frame.assign(n_statements=14.0), "valeur_hors_domaine")):
         with pytest.raises(MonitoringInputError) as excinfo:
             load(changed)
         assert excinfo.value.code == code
