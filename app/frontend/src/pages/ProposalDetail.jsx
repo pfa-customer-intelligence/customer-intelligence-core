@@ -5,6 +5,7 @@ import { useAuth } from '../auth/AuthContext'
 import { SOURCES, formatDate, formatValue } from '../components/DataDisplay'
 import { Code, Codes, DECISION_LABELS, Ident, REASON_LABELS, SimulatedBadge, StatusBadge, amount, errorMessage, label, ratio } from '../components/ProposalDisplay'
 import ProposalHero from '../components/ProposalHero'
+import { byImportance, featureName } from '../components/featureNames'
 
 const EVENT_LABELS = {
   prepared: 'Préparée par l’agent', text_drafted: 'Texte rédigé et validé', text_rejected: 'Texte rejeté par la validation',
@@ -194,7 +195,7 @@ export default function ProposalDetail() {
           <Field label="Segment risque / valeur"><Code value={scores.segment} /></Field>
           <Field label="Origine des données"><Code value={scores.data_origin} /></Field>
         </dl>
-        {scores.top_shap ? <details><summary>Principales contributions SHAP (log-cotes)</summary><dl className="detail-grid">{Object.entries(scores.top_shap).map(([name, value]) => <Field key={name} label={<Code value={name} />}>{formatValue(value)}</Field>)}</dl></details>
+        {scores.top_shap ? <details><summary>Principales contributions SHAP (log-cotes)</summary><dl className="detail-grid">{byImportance(scores.top_shap).map(([name, value]) => <Field key={name} label={featureName(name)}>{formatValue(value)}</Field>)}</dl></details>
           : <p className="card-meta">Explications SHAP indisponibles (<Code value={scores.top_shap_reason} />).</p>}
       </section>
 

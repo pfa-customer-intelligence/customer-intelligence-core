@@ -3,6 +3,7 @@ import { Link, useLocation, useParams } from 'react-router-dom'
 import { fetchCustomer } from '../api/client'
 import { segmentName } from '../components/portfolio'
 import { SOURCES, formatDate, formatReason, formatValue, labelOrigin, Status } from '../components/DataDisplay'
+import { byImportance, featureName } from '../components/featureNames'
 
 const LABELS = { contract: 'Contrat', tenure_months: 'Ancienneté (mois)', monthly_charge: 'Frais mensuels (unité source)', observed_churn: 'Churn observé (0/1)', registered_at: 'Inscription', registered_via: 'Canal d’inscription', observed_default_120d: 'Défaut observé à 120 jours (0/1)', registry_key: 'Clé registre', churn_probability: 'Probabilité de churn', default_probability: 'Probabilité de défaut', survival_3m: 'Survie à 3 mois', survival_6m: 'Survie à 6 mois', survival_12m: 'Survie à 12 mois', revenue_clv: 'CLV de revenu', margin_clv: 'CLV de marge', monthly_revenue: 'Revenu mensuel', segment: 'Segment', risk_value_segment: 'Segment risque / valeur' }
 
@@ -46,7 +47,7 @@ export default function CustomerDetail() {
           {metric.explanations.segment_reason && <p>Motif : {formatReason(metric.explanations.segment_reason)}</p>}
           {metric.explanations.threshold != null && <p className="card-meta">Seuil de décision : {formatValue(metric.explanations.threshold, 'ratio')}</p>}
           {metric.explanations.value_threshold != null && <p className="card-meta">Valeur forte : CLV au-dessus de la médiane du lot, {formatValue(metric.explanations.value_threshold, 'source')}</p>}
-          {!!Object.keys(metric.explanations.shap_log_odds || {}).length && <details><summary>Contributions SHAP (log-cotes)</summary><dl className="detail-grid">{Object.entries(metric.explanations.shap_log_odds).map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{formatValue(value)}</dd></div>)}</dl></details>}
+          {!!Object.keys(metric.explanations.shap_log_odds || {}).length && <details><summary>Variables les plus importantes (SHAP, log-cotes)</summary><p className="card-meta">Une valeur positive augmente le risque estimé, une valeur négative le réduit.</p><dl className="detail-grid">{byImportance(metric.explanations.shap_log_odds).map(([name, value]) => <div key={name}><dt>{featureName(name)}</dt><dd>{formatValue(value)}</dd></div>)}</dl></details>}
         </article>)}</div>
         {['churn_probability', 'survival_3m'].every(kind => data.metrics.some(metric => metric.kind === kind && metric.value != null)) && <p className="muted">Le churn estime le risque de départ {CHURN_PERIOD[data.source]}. {CHURN_AND_SURVIVAL}</p>}
       </section>
