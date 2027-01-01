@@ -1234,7 +1234,6 @@ def load_batch(
     """Charge, selectionne, valide et joint un lot de reference ou courant."""
     score = resolve_score(score_kind, source)
     kkbox_expiry_rule = source == "kkbox" and score.kind == "churn_probability"
-    contract = source_contract(source, score.kind)
     features_raw_all = _normalize_native_columns(read_table(path, role))
     if features_raw_all.empty:
         raise MonitoringInputError("lot_vide", f"Le lot {role} est vide (0 ligne).", details={"role": role})
@@ -1248,6 +1247,9 @@ def load_batch(
     features_raw, resolved_batch_id = _select_feature_batch(
         features_raw_all, role=role, batch_id=batch_id,
     )
+    # Un score peut exister en plusieurs versions de variables (churn KKBox v1 et v2).
+    lot_versions = features_raw["feature_version"].dropna().unique() if "feature_version" in features_raw.columns else []
+    contract = source_contract(source, score.kind, str(lot_versions[0]) if len(lot_versions) == 1 else None)
     if "source" in features_raw.columns:
         _text_constant(features_raw, "source", role=role, expected=source,
                        code="source_incompatible", field_name="source", allow_missing=False)

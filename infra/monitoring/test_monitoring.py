@@ -1558,6 +1558,16 @@ def test_contrats_sources_et_model_metrics(tmp_path, monkeypatch):
         assert f"| `{name}` |" in kkbox_doc
     assert kkbox_contract.feature_version == "kkbox_behavior_v1"
 
+    # Le churn KKBox v2 (T37) garde v1 : la version du lot choisit les variables attendues.
+    families = literal_assignments("pipelines/feast/feature_definitions.py", {"FEATURE_FAMILIES_V2"})["FEATURE_FAMILIES_V2"]
+    for kind in ("churn_probability", "risk_value_segment"):
+        assert source_contract("kkbox", kind) is kkbox_contract
+        assert source_contract("kkbox", kind, "kkbox_behavior_v1") is kkbox_contract
+        contract = source_contract("kkbox", kind, "kkbox_behavior_v2")
+        assert contract.feature_version == "kkbox_behavior_v2"
+        assert sorted(contract.features) == sorted(name for names in families.values() for name in names)
+    assert source_contract("kkbox", "survival_3m", "kkbox_behavior_v2").feature_version == survival["FEATURE_VERSION"]
+
     bank_doc = (REPO_ROOT / "docs" / "contracts" / "segmentation-v1.md").read_text(encoding="utf-8")
     bank_contract = SOURCE_CONTRACTS["bank"]
     assert bank_contract.numerical_features == (
@@ -1576,6 +1586,34 @@ def test_contrats_sources_et_model_metrics(tmp_path, monkeypatch):
     with pytest.raises(MonitoringInputError) as excinfo:
         resolve_score("churn_probability", "amex")
     assert excinfo.value.code == "source_incompatible"
+
+
+def test_churn_kkbox_v2_lot_et_bornes(tmp_path):
+    """Un lot v2 exige les variables v2 ; une valeur absente est permise, une valeur hors bornes refusee."""
+    contract = source_contract("kkbox", "churn_probability", "kkbox_behavior_v2")
+    frame = pd.DataFrame({name: np.tile([1.0, np.nan], 20) for name in contract.numerical_features})
+    for name in contract.categorical_features:
+        frame[name] = 1.0
+    frame.insert(0, "customer_key", [f"kkbox:{number}" for number in range(40)])
+    frame.insert(1, "prediction_at", pd.Timestamp("2017-02-10", tz="UTC"))
+    frame["batch_id"], frame["feature_version"] = "essai", "kkbox_behavior_v2"
+
+    def load(content):
+        path = tmp_path / "lot.parquet"
+        content.to_parquet(path, index=False)
+        return load_batch(role="current", path=path, batch_id="essai", source="kkbox", score_kind="churn_probability",
+                          score_column=None, data_origin="observed", model_version="essai")
+
+    batch = load(frame)
+    assert batch.feature_version == "kkbox_behavior_v2"
+    assert set(batch.feature_columns) == set(contract.features)
+    for changed, code in ((frame.drop(columns="plan_days"), "colonne_obligatoire_absente"),
+                          (frame.assign(listening_days_7d=8.0), "valeur_hors_domaine"),
+                          (frame.assign(feature_version="kkbox_behavior_v1").drop(columns="paid_amount_30d"),
+                           "colonne_obligatoire_absente")):
+        with pytest.raises(MonitoringInputError) as excinfo:
+            load(changed)
+        assert excinfo.value.code == code
 
 
 def test_metriques_adaptees_binaire_regression_multiclasse():

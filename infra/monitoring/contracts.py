@@ -141,6 +141,40 @@ KKBOX_SURVIVAL_CONTRACT = SourceContract(
     numerical_features=("age", "payment_plan_days", "plan_list_price", "actual_amount_paid"),
     categorical_features=("payment_method_id", "is_auto_renew", "city", "gender", "registered_via"),
 )
+# Le churn KKBox v2 (T37) : copie controlee de FEATURES_V2, pipelines/feast/feature_definitions.py.
+KKBOX_V2_CATEGORICAL_FEATURES = (
+    "plan_auto_renew", "payment_method_id", "cancelled_after_last_payment", "registered_via",
+)
+KKBOX_V2_NUMERIC_FEATURES = (
+    *KKBOX_NUMERIC_FEATURES,
+    "plan_days", "plan_list_price", "plan_paid_amount", "plan_discount", "plan_price_per_day",
+    "transaction_count_total", "cancel_count_total", "churn_count_total", "days_since_last_transaction",
+    "days_since_last_cancel", "auto_renew_share", "plan_change_count", "price_change_count",
+    "days_since_registration", "days_since_first_transaction",
+    "listening_days_7d", "listening_days_90d", "listening_seconds_7d", "listening_seconds_90d",
+    "unique_tracks_7d", "unique_tracks_30d", "unique_tracks_90d",
+    "completed_share_7d", "completed_share_30d", "completed_share_90d",
+    "days_since_last_listening", "listening_days_change", "listening_seconds_change",
+)
+KKBOX_CHURN_V2_CONTRACT = SourceContract(
+    source="kkbox",
+    feature_version="kkbox_behavior_v2",
+    numerical_features=KKBOX_V2_NUMERIC_FEATURES,
+    categorical_features=KKBOX_V2_CATEGORICAL_FEATURES,
+    # Bornes du contrat kkbox-feast-v2. La remise peut etre negative : aucune borne.
+    numerical_domains={
+        **{name: (0.0, None) for name in KKBOX_V2_NUMERIC_FEATURES if name != "plan_discount"},
+        "listening_days_7d": (0.0, 7.0), "listening_days_30d": (0.0, 30.0), "listening_days_90d": (0.0, 90.0),
+        "days_since_last_listening": (1.0, 90.0), "auto_renew_share": (0.0, 1.0),
+        "completed_share_7d": (0.0, 1.0), "completed_share_30d": (0.0, 1.0), "completed_share_90d": (0.0, 1.0),
+        "listening_days_change": (-30.0, 30.0), "listening_seconds_change": (-1.0, 1.0),
+    },
+)
+#: Autres versions de variables acceptees pour un score ; choisies par le ``feature_version`` du lot.
+VERSIONED_FEATURE_CONTRACTS: dict[tuple[str, str, str], SourceContract] = {
+    ("kkbox", kind, KKBOX_CHURN_V2_CONTRACT.feature_version): KKBOX_CHURN_V2_CONTRACT
+    for kind in ("churn_probability", "risk_value_segment")
+}
 #: Scores dont les variables different de celles de leur source.
 SCORE_FEATURE_CONTRACTS: dict[tuple[str, str], SourceContract] = {
     ("telco", "churn_probability"): TELCO_CHURN_CONTRACT,
@@ -292,8 +326,8 @@ def resolve_score(kind: str, source: str) -> ResolvedScore:
     )
 
 
-def source_contract(source: str, score_kind: str | None = None) -> SourceContract:
-    """Variables d'une source, ou celles du score quand elles different (churn Telco)."""
+def source_contract(source: str, score_kind: str | None = None, feature_version: str | None = None) -> SourceContract:
+    """Variables d'une source, ou celles du score quand elles different (churn Telco), ou de la version du lot."""
     from .errors import MonitoringInputError
 
     if source not in SOURCE_CONTRACTS:
@@ -301,4 +335,5 @@ def source_contract(source: str, score_kind: str | None = None) -> SourceContrac
             "source_inconnue",
             f"Source inconnue : {source}. Valeurs acceptees : {', '.join(SOURCES)}.",
         )
-    return SCORE_FEATURE_CONTRACTS.get((source, score_kind), SOURCE_CONTRACTS[source])
+    default = SCORE_FEATURE_CONTRACTS.get((source, score_kind), SOURCE_CONTRACTS[source])
+    return VERSIONED_FEATURE_CONTRACTS.get((source, score_kind, feature_version), default)
