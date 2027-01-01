@@ -5,7 +5,7 @@ import pytest
 from app.agents.copilot import direct
 from app.agents.copilot.exposure import Exposure
 from app.agents.copilot.semantics import check_meaning, focus_exposure, requested_scores
-from app.agents.copilot.sqlcheck import check_sql
+from app.agents.copilot.sqlcheck import SqlRejected, check_sql
 from tests.test_copilot_scores import METRICS, TELCO
 from tests.test_t20 import FakeLLM, ask, copilot_gold, section, settings  # noqa: F401  (fixtures)
 
@@ -114,3 +114,155 @@ def test_comment_only_repeats_the_table():
     assert direct.comment(["contract", "clients"], [["One Year", 3], ["Two Year", None]]) == \
         "Clients : One Year = 3 ; Two Year = non disponible."
     assert direct.comment(["contract", "clients"], [[str(i), i] for i in range(13)]) is None
+
+
+# --- Banque et AmEx (T36) ---------------------------------------------------------------------------
+
+KEY_COLUMNS = [("customer_key", "varchar"), ("batch_id", "varchar")]
+AMEX = Exposure(source="amex", info={}, columns={
+    "model_metrics": METRICS, "gold_amex_labels": [*KEY_COLUMNS, ("target", "smallint")],
+    "gold_amex_statements": [*KEY_COLUMNS, ("s_2", "date")]}, kinds={"default_probability": ["0", "1"]})
+BANK = Exposure(source="bank", info={}, columns={
+    "model_metrics": METRICS, "gold_bank_customers": KEY_COLUMNS,
+    "gold_bank_transactions": [*KEY_COLUMNS, ("transaction_date", "date"), ("amount_raw", "bigint"), ("account_type_code", "smallint")]},
+    kinds={"segment": ["frequent", "no_recent_activity", "occasional"]})
+PUBLISHED = {"amex": AMEX, "bank": BANK}
+
+
+def source_sql(question, source):
+    """Même chemin que le graphe : plan, objets limités au plan, puis contrôles du LLM sur la question d'origine."""
+    plan = direct.parse(question, source)
+    if plan is None:
+        return None
+    exposure = direct.focus(focus_exposure(PUBLISHED[source], plan.requirement, question), plan)
+    sql = direct.build(question, plan, exposure)
+    if sql is not None:
+        check_meaning(question, check_sql(sql, exposure), exposure, plan.requirement)
+    return sql
+
+
+AMEX_CUSTOMERS = "SELECT count(*) AS clients FROM gold_amex_labels g"
+BANK_CUSTOMERS = "SELECT count(*) AS clients FROM gold_bank_customers g"
+IN_DEFAULT, DEFAULT_RATE = f"{AMEX_CUSTOMERS} WHERE g.target = 1", "SELECT avg(g.target) AS taux FROM gold_amex_labels g"
+RISK = "FROM model_metrics m WHERE m.kind = 'default_probability'"
+OPERATIONS, STATEMENTS = "SELECT count(*) AS operations FROM gold_bank_transactions g", "SELECT count(*) AS releves FROM gold_amex_statements g"
+OPERATIONS_BY_MONTH = ("SELECT CAST(date_trunc('month', g.transaction_date) AS date) AS mois, count(*) AS operations "
+                       "FROM gold_bank_transactions g GROUP BY mois ORDER BY mois")
+STATEMENTS_BY_MONTH = ("SELECT CAST(date_trunc('month', g.s_2) AS date) AS mois, count(*) AS releves "
+                       "FROM gold_amex_statements g GROUP BY mois ORDER BY mois")
+BY_SEGMENT = "SELECT m.label, count(*) AS clients FROM model_metrics m WHERE m.kind = 'segment' GROUP BY m.label ORDER BY m.label"
+LEVEL = "SELECT count(*) AS clients FROM model_metrics m WHERE m.kind = 'segment' AND m.label = "
+
+
+@pytest.mark.parametrize("source, question, sql", [
+    ("amex", "Combien de clients AmEx y a-t-il ?", AMEX_CUSTOMERS), ("amex", "Nombre total de clients chez American Express", AMEX_CUSTOMERS),
+    ("amex", "Combien de titulaires de carte AmEx ?", AMEX_CUSTOMERS), ("bank", "Combien de clients compte la banque ?", BANK_CUSTOMERS),
+    ("bank", "Combien de clients bancaires avons-nous au total ?", BANK_CUSTOMERS),
+    ("amex", "Combien de clients AmEx sont en défaut de paiement ?", IN_DEFAULT), ("amex", "Nombre de clients AmEx en impayé", IN_DEFAULT),
+    ("amex", "Combien de clients AmEx ont fait défaut ?", IN_DEFAULT),
+    ("amex", "Quel est le taux de défaut de paiement observé chez AmEx ?", DEFAULT_RATE), ("amex", "Taux d'impayés AmEx", DEFAULT_RATE),
+    ("amex", "Quelle part des clients AmEx est en défaut ?", DEFAULT_RATE),
+    ("amex", "Quelle est la probabilité de défaut moyenne des clients AmEx ?", f"SELECT avg(m.value) AS moyenne {RISK}"),
+    ("amex", "Score médian AmEx", f"SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY m.value) AS mediane {RISK}"),
+    ("amex", "Quel est le risque d'impayé le plus élevé chez AmEx ?", f"SELECT max(m.value) AS maximum {RISK}"),
+    ("amex", "Probabilité de défaut minimale chez AmEx", f"SELECT min(m.value) AS minimum {RISK}"),
+    ("amex", "Combien de clients AmEx ont une probabilité de défaut supérieure à 50 % ?",
+     f"SELECT count(m.value) AS clients {RISK} AND m.value > 0.5"),
+    ("amex", "Combien de clients AmEx dépassent 80 % de risque de défaut ?", f"SELECT count(m.value) AS clients {RISK} AND m.value > 0.8"),
+    ("amex", "Nombre de clients AmEx avec un score d'au plus 0,1", f"SELECT count(m.value) AS clients {RISK} AND m.value <= 0.1"),
+    ("amex", "Combien de clients AmEx sont sous les 10 % de risque ?", f"SELECT count(m.value) AS clients {RISK} AND m.value < 0.1"),
+    ("amex", "Combien de relevés AmEx au total ?", STATEMENTS), ("amex", "Nombre de relevés AmEx par mois", STATEMENTS_BY_MONTH),
+    ("bank", "Combien d'opérations bancaires ?", OPERATIONS), ("bank", "Nombre total de transactions des clients de la banque", OPERATIONS),
+    ("bank", "Combien de transactions la banque compte-t-elle ?", OPERATIONS),
+    ("bank", "Nombre d'opérations de la banque chaque mois", OPERATIONS_BY_MONTH),
+    ("bank", "Combien de clients de la banque dans chaque segment ?", BY_SEGMENT),
+    ("bank", "Comment se répartissent les clients de la banque par segment d'activité ?", BY_SEGMENT),
+    ("bank", "Combien de clients fréquents à la banque ?", f"{LEVEL}'frequent'"),
+    ("bank", "Nombre de clients occasionnels de la banque", f"{LEVEL}'occasional'"),
+    ("bank", "Combien de clients inactifs à la banque ?", f"{LEVEL}'no_recent_activity'"),
+    ("bank", "Combien de clients de la banque sont sans activité récente ?", f"{LEVEL}'no_recent_activity'"),
+])
+def test_amex_and_bank_questions_get_this_exact_query(source, question, sql):
+    assert source_sql(question, source) == sql
+
+
+@pytest.mark.parametrize("source, question", [
+    # Négation.
+    ("amex", "Combien de clients AmEx ne sont pas en défaut ?"), ("amex", "Combien de clients AmEx sans défaut ?"),
+    ("bank", "Combien de clients de la banque ne sont pas inactifs ?"), ("bank", "Combien de clients de la banque n'ont pas d'activité récente ?"),
+    # Période.
+    ("bank", "Combien d'opérations bancaires ont eu lieu en mars 2019 ?"), ("amex", "Nombre de relevés AmEx par mois en 2018"),
+    ("amex", "Nombre de relevés AmEx au premier trimestre"), ("bank", "Combien d'opérations bancaires le mois dernier ?"),
+    # Mot inconnu ou filtre.
+    ("amex", "Quel est le score de crédit moyen chez AmEx ?"), ("amex", "Combien de clients AmEx fidèles ?"),
+    ("bank", "Combien d'opérations bancaires par carte ?"), ("bank", "Combien d'opérations bancaires par type de compte ?"),
+    ("bank", "Combien de clients actifs à la banque ?"), ("bank", "Combien de clients de la banque ont un compte ?"),
+    ("bank", "Quel est le montant total des opérations bancaires ?"), ("bank", "Combien d'opérations bancaires par jour ?"),
+    ("amex", "Combien de clients AmEx ont un risque élevé ?"), ("amex", "Combien de clients AmEx ont une probabilité supérieure à 50 ?"),
+    ("amex", "Quel est le taux de défaut AmEx par mois ?"), ("amex", "Combien de cartes AmEx ?"),
+    # Deux mesures ou deux sujets.
+    ("amex", "Quels sont le nombre et le taux de clients AmEx en défaut ?"), ("amex", "Probabilité moyenne et médiane de défaut AmEx"),
+    ("bank", "Combien de clients et d'opérations à la banque ?"), ("bank", "Combien d'opérations et de clients à la banque ?"),
+    ("bank", "Nombre d'opérations, de clients de la banque"), ("bank", "Combien de clients fréquents et occasionnels à la banque ?"),
+    ("bank", "Nombre moyen d'opérations bancaires"), ("amex", "Combien de clients AmEx entre 20 % et 50 % de risque ?"),
+    # L'un des sujets filtre l'autre.
+    ("bank", "Combien de clients de la banque ont des opérations ?"), ("bank", "Combien d'opérations ont les clients fréquents de la banque ?"),
+    ("amex", "Probabilité de défaut moyenne des clients AmEx en défaut"), ("amex", "Combien de relevés pour les clients AmEx en défaut ?"),
+    ("amex", "Combien de clients AmEx ont des relevés ?"),
+    # Un client attendu, et non une valeur ; une ligne par client.
+    ("amex", "Quel est le client AmEx avec le risque le plus élevé ?"), ("bank", "Nombre d'opérations bancaires par client"),
+    # Aucun sujet ou aucune mesure.
+    ("amex", "Combien chez AmEx ?"), ("amex", "Quel est le risque de défaut chez AmEx ?"), ("amex", "Combien de clients AmEx à risque de défaut ?"),
+    ("bank", "Répartition des clients de la banque"), ("amex", "Quel est le taux AmEx ?"), ("bank", "Nombre de clients de la banque par mois"),
+    # Churn : jamais converti en défaut.
+    ("amex", "Quel est le taux de churn chez AmEx ?"), ("amex", "Combien de clients AmEx ont résilié ?"),
+    ("amex", "Combien de clients AmEx sont partis ?"),
+])
+def test_amex_and_bank_questions_left_to_the_llm(source, question):
+    assert source_sql(question, source) is None
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT count(*) AS clients FROM model_metrics WHERE kind = 'segment' AND label = 'occasional'",  # autre niveau
+    "SELECT count(*) AS clients FROM model_metrics WHERE kind = 'segment'",  # niveau oublié
+    "SELECT count(*) AS clients FROM model_metrics WHERE kind = 'segment' AND label IN ('frequent', 'occasional')",
+])
+def test_bank_activity_level_is_exactly_the_one_asked(sql):
+    question, requirement = "Combien de clients fréquents à la banque ?", direct.parse("Combien de clients fréquents à la banque ?", "bank").requirement
+    exposure = focus_exposure(BANK, requirement, question)
+    with pytest.raises(SqlRejected, match="label_mismatch"):
+        check_meaning(question, check_sql(sql, exposure), exposure, requirement)
+
+
+@pytest.mark.parametrize("source, question, rows, comment", [
+    ("amex", "Combien de clients AmEx y a-t-il ?", [[4]], "Clients : 4."), ("amex", "Taux de défaut AmEx", [[0.25]], "Taux : 0,25."),
+    ("amex", "Nombre de relevés AmEx par mois", [["2018-03-01", 1]], "Relevés : 2018-03-01 = 1."),
+    ("bank", "Combien de clients compte la banque ?", [[1]], "Clients : 1."), ("bank", "Combien d'opérations bancaires ?", [[1]], "Opérations : 1."),
+])
+def test_amex_and_bank_answers_never_call_the_llm(settings, source, question, rows, comment):  # noqa: F811
+    llm = FakeLLM(frame=AssertionError("LLM appelé"))
+    part = section(ask(settings.model_copy(update={"copilot_direct_queries": True}), question, llm), source)
+    assert llm.kinds() == [] and part["query_origin"] == "code" and part["rows"] == rows and part["comment"] == comment
+
+
+@pytest.mark.parametrize("question", ["Quel est le taux de churn chez AmEx ?", "Combien de clients AmEx ont résilié ?",
+                                      "Probabilité de churn moyenne AmEx"])
+def test_amex_churn_is_explained_and_never_answered_with_default(settings, question):  # noqa: F811
+    llm = FakeLLM(frame=AssertionError("LLM appelé"))
+    part = section(ask(settings, question, llm), "amex")
+    assert llm.kinds() == [] and part["status"] == "error" and part["code"] == "amex_has_no_churn"
+    assert part["rows"] == [] and part["sql"] is None and "aucun churn" in part["message"] and "défaut de paiement" in part["message"]
+
+
+@pytest.mark.parametrize("question, focused, asked", [
+    ("Taux de churn chez Telco et AmEx", "AmEx", True), ("Churn de Telco et défaut de AmEx", "défaut de AmEx", False),
+    ("Combien de clients AmEx à partir de 50 % de risque ?", "Combien de clients AmEx à partir de 50 % de risque ?", False),
+])
+def test_amex_churn_is_read_in_the_part_about_amex(question, focused, asked):
+    assert direct.asks_amex_churn(question, focused) is asked
+
+
+def test_amex_churn_out_of_scope_stays_refused(settings):  # noqa: F811
+    run = ask(settings, "Quel est le taux de churn chez AmEx ?", FakeLLM(frame='{"intention": "analyse", "sources": ["amex"], '
+              '"periode_debut": "", "periode_fin": "", "question_precision": ""}'), allowed=("telco",))
+    assert run["result"]["outcome"] == "refused" and not run["result"].get("sections")

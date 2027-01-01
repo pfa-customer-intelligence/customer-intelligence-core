@@ -41,6 +41,8 @@ MESSAGES = {
     "answer_unverified": "Aucune requête fiable n'a pu être construite pour cette question : aucun résultat n'est affiché. "
                          "Reformulez-la avec une seule mesure et une seule répartition.",
     "indicator_unavailable": "L'indicateur demandé n'est pas publié pour cette source : aucun résultat n'est disponible.",
+    "amex_has_no_churn": "AmEx ne contient aucun churn : la donnée publiée est le défaut de paiement à 120 jours, qui n'est pas un départ. "
+                         "Aucun résultat n'est affiché ; posez la question sur le défaut de paiement si c'est ce que vous cherchez.",
     "sql_error": "La requête n'a pas pu être exécutée : aucun résultat n'est disponible.",
     "query_timeout": "La requête a dépassé la durée maximale autorisée : aucun résultat n'est disponible.",
     "source_unavailable": "Aucun lot publié n'est disponible pour cette source.",
@@ -143,6 +145,8 @@ def build_graph(deps: Dependencies) -> StateGraph:
             plan = direct.parse(question, single[0])
             if plan is not None:
                 return {"sources": single, "pending": single, "period": None, "sections": [], "plan": plan}
+        if single == ["amex"] and "amex" in allowed and direct.asks_amex_churn(question, question):
+            return {"sources": single, "pending": single, "period": None, "sections": []}  # expliqué par ``preparer``
         frame = _frame(question)
         requested = set(frame.sources) | mentioned
         if frame.intention == "hors_perimetre" or requested - set(allowed):
@@ -174,16 +178,20 @@ def build_graph(deps: Dependencies) -> StateGraph:
             return _next(state, _section(source, "error", exc.code))
         if exposure is None or not exposure.columns:
             return _next(state, _section(source, "error", "source_unavailable"))
-        question = focus_question(state["question"], source)
+        question, plan = focus_question(state["question"], source), state.get("plan")
+        if source == "amex" and direct.asks_amex_churn(state["question"], question):
+            return _next(state, _section(source, "error", "amex_has_no_churn"))
+        if plan is not None:
+            # Le plan a compris tous les mots : il donne l'indicateur et, pour un comptage, la seule table à lire.
+            scoped = direct.focus(focus_exposure(exposure, plan.requirement, question), plan)
+            checked = _direct_query(state, scoped, plan.requirement)
+            if checked is not None:
+                return {"exposure": scoped, "requirement": plan.requirement, "checked": checked, "direct": True}
         requirement = requested_scores(question)
         if any(not set(group) & set(exposure.kinds) for group in requirement.groups):
             return _next(state, _section(source, "error", "indicator_unavailable"))
         exposure = focus_exposure(exposure, requirement, question)
-        prepared = {"exposure": exposure, "requirement": requirement}
-        checked = _direct_query(state, exposure, requirement) if state.get("plan") else None
-        if checked is not None:
-            return {**prepared, "checked": checked, "direct": True}
-        return {**prepared, "attempts": 0, "feedback": [], "candidate": None, "llm_error": None}
+        return {"exposure": exposure, "requirement": requirement, "attempts": 0, "feedback": [], "candidate": None, "llm_error": None}
 
     def _direct_query(state: CopilotState, exposure: Exposure, requirement: Requirement) -> CheckedSql | None:
         """Requête du code, soumise aux mêmes contrôles que celle du LLM ; refusée, la question part au LLM."""

@@ -74,7 +74,7 @@ CONCEPTS = {
     "number_of_referrals": r"parrain", "referred_a_friend": r"parrain", "total_revenue": r"revenus?\s+tota|revenus?\s+cumul",
     "total_charges": r"(charges?|frais)\s+(tota|cumul)", "total_refunds": r"rembours", "paperless_billing": r"sans papier|dematerial",
     "avg_monthly_gb_download": r"telecharg|\bdonnees consomm|\bgo\b", "phone_service": r"telephon", "internet_service": r"service internet",
-    "churn": DEPARTURE, "is_churn": DEPARTURE, "target": r"\bdefauts?\b",
+    "churn": DEPARTURE, "is_churn": DEPARTURE, "target": r"\bdefauts?\b|\bimpayes?\b|\bdefaillan(?:ces?|ts?)\b",
     "registered_via": r"\bcanal|\bcanaux", "registration_init_time": r"(?<!canal d')(?<!canaux d')inscri", "actual_amount_paid": r"\bmontants?\b|\bpaye",
     "payment_plan_days": r"\bduree|\bforfait", "is_auto_renew": r"renouvel", "is_cancel": r"annul", "total_secs": r"ecoute|secondes",
     "amount_raw": r"\bmontants?\b", "merchant_category_code": r"categorie", "account_type_code": r"\bcomptes?\b",
@@ -83,6 +83,11 @@ CONCEPTS = {
     "value": ESTIMATED + r"|\bclv\b|\bsurvi|\bvaleur|\brevenu", "label": r"\bsegments?\b|\bclasses?\b|\brisque|\bvaleur",
 }
 DATES = {"transaction_date", "date", "s_2"}
+#: Segments d'activité de la banque : les mots qui désignent chaque ``label``.
+ACTIVITY = {
+    "frequent": r"\bfrequents?\b", "occasional": r"\boccasionnels?\b",
+    "no_recent_activity": r"\binactifs?\b|\b(?:sans|sans aucune|avec aucune) (?:activite|operation|transaction)s? recentes?\b",
+}
 COMPARISONS = (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE)
 
 # Indications données au LLM (jamais affichées à l'utilisateur).
@@ -170,6 +175,15 @@ def cited(column: str, text: str) -> bool:
     if pattern:
         return re.search(pattern, text) is not None
     return any(len(token) >= 4 and token.rstrip("s") in text for token in column.split("_"))
+
+
+def _filterable(column: str, text: str, exposure: Exposure) -> bool:
+    """La question cite la colonne ; pour la banque, un niveau d'activité désigne le ``label`` du segment."""
+    return cited(column, text) or (column == "label" and exposure.source == "bank" and bool(_activity(text)))
+
+
+def _activity(text: str) -> set[str]:
+    return {label for label, pattern in ACTIVITY.items() if re.search(pattern, text)}
 
 
 def focus_exposure(exposure: Exposure, requirement: Requirement, question: str) -> Exposure:
@@ -420,7 +434,7 @@ def _check_filters(tree: exp.Expression, text: str, exposure: Exposure, requirem
     for holder in tree.find_all(exp.Where, exp.Having):
         for column in holder.find_all(exp.Column):
             name = column.name.lower()
-            if name in known and name not in ("kind", *KEYS) and not cited(name, text):
+            if name in known and name not in ("kind", *KEYS) and not _filterable(name, text, exposure):
                 _reject("filter_unrequested", name)
     for condition in _filters(tree):
         columns = {column.name.lower() for column in condition.find_all(exp.Column)}
@@ -428,7 +442,7 @@ def _check_filters(tree: exp.Expression, text: str, exposure: Exposure, requirem
             continue
         filtered |= columns
         for column in columns & known:
-            if not cited(column, text):
+            if not _filterable(column, text, exposure):
                 _reject("filter_unrequested", column)
         for literal in _literals(condition):
             if literal.is_string:
@@ -478,6 +492,10 @@ def _check_direction(condition: exp.Expression, text: str) -> None:
 
 
 def _check_levels(tree, text: str, exposure: Exposure, requirement: Requirement, filtered: set[str], labels_read: set[str]) -> None:
+    if exposure.source == "bank" and "segment" in requirement.kinds:
+        # Le niveau filtré est exactement celui de la question ; sans filtre, la requête doit répartir par segment.
+        if labels_read != _activity(text) and (labels_read or "label" not in _group_columns(tree)):
+            _reject("label_mismatch")
     if "risk_value_segment" in requirement.kinds:
         published = exposure.kinds.get("risk_value_segment", [])
         expected = _expected_labels(text, published)
