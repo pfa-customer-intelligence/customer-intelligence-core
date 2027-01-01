@@ -512,6 +512,46 @@ Retour au lot validé : les volumes d'origine ont été rebranchés. Leurs fichi
 
 **Navigateur.** Pour les quatre sources, tableau de bord, liste et fiche en 1440 et 1024 px : 24 captures regardées une par une, aucun débordement, aucune erreur dans la console. AmEx parle de défaut de paiement ; le mot « churn » n'y apparaît jamais.
 
+### Copilot sur la banque et AmEx (T36)
+
+Les questions simples sur la banque et AmEx ont maintenant une requête écrite par le code, sans LLM. Chaque réponse est comparée à une requête SQL directe.
+
+Deux séries de 20 questions ont été rédigées sans connaître le code et figées avec leur SQL de référence avant la mesure. Elles sont publiées telles quelles :
+
+| Série | Justes | Fausses | Échecs déclarés |
+| --- | ---: | ---: | ---: |
+| 1re série : 10 banque, 10 AmEx (code `8fa3118`) | 12 | **3** | 5 |
+| 2e série : 8 banque, 8 AmEx, 4 KKBox (code `cc65751`) | 7 | **0** | 13 |
+
+Empreintes SHA-256 : `8d8859f8fbb2909bc15e5e8a4b366937fedbf43bd1e123876c12587c3ea624de` et `d53047df2c0553f3b53b576e9cb7a8863f8124217e30e0a46285550386ef995d`.
+
+**Les 3 réponses fausses de la 1re série** venaient du LLM : deux questions « par mois » regroupées par jour, et des clients « sans activité récente » comptés avec `batch_id IS NULL`, soit 0 au lieu de 8 779. Les contrôles laissaient passer ces requêtes. Ils imposent maintenant la durée exacte demandée, refusent un filtre sur une clé, et lisent l'activité dans le segment publié. Sans ces contrôles, 41 des nouveaux tests échouent.
+
+Détail de la 2e série : banque 2 justes et 6 échecs ; AmEx 5 justes et 3 échecs ; KKBox « par mois » ou « par jour » 4 échecs. Six réponses justes viennent du code, une du LLM.
+
+Mesure complète après correction (`cc65751`) :
+
+| Lot | Justes | Fausses | Échecs déclarés | Origine des réponses | Temps |
+| --- | ---: | ---: | ---: | --- | --- |
+| 25 questions de T34 (Telco, KKBox) | 25 | 0 | 0 | 25 code | 0,3 à 21,4 s |
+| 10 questions de T35 (banque, AmEx) | 8 | 0 | 2 | 7 code, 1 LLM | 0,5 à 112,4 s |
+| 1re série, rejouée | 20 | 0 | 0 | 20 code | 0,4 à 30,2 s |
+| 2e série | 7 | 0 | 13 | 6 code, 1 LLM | 0,8 à 131,2 s |
+| **Total** | **60** | **0** | **15** | 58 code, 2 LLM | |
+
+La 1re série a servi à ajouter les tournures manquantes : son 20 sur 20 ne mesure pas une question nouvelle. Le chiffre à retenir est celui de la 2e série.
+
+**Temps.** Compter les clients prend 0,5 à 1,0 s pour la banque et 0,7 à 2,5 s pour AmEx. Compter les opérations ou les relevés relit toute la table. Avec deux processus de lecture de plus et sans index, au repos :
+
+| Comptage | Avant | Après |
+| --- | --- | --- |
+| 14 287 287 opérations de la banque | 20,1 puis 10,5 s | 12,1 puis 5,9 s |
+| 5 531 451 relevés AmEx | 21,7 puis 18,5 s | 9,0 puis 8,9 s |
+
+Pendant la mesure des 75 questions, machine chargée, ces comptages ont pris 12 à 30 s.
+
+**Contrôles** : 1 041 tests réussis, 2 ignorés, 0 échec, en 8 minutes. Les 2 tests ignorés appellent le vrai modèle Ollama : lancés à part, ils réussissent. Le front se construit sans erreur. Dans le navigateur, en 1440 et 1024 px : une réponse banque, une réponse AmEx et un refus (« taux de churn chez AmEx »), sans débordement ni erreur dans la console, et sans devise. Le refus s'affichait sous un bandeau « Erreur interne » : corrigé, seul le vrai motif reste.
+
 ## Essais locaux antérieurs
 
 Exécutés avant l'intégration de T27, sur la base `d009718`, sous Windows/WSL 2 avec
@@ -611,7 +651,9 @@ synthétique et son SHA-256.
 - Le choix d'une période est refusé pour la banque, AmEx et KKBox : leurs lots dépassent 5 millions de lignes. Il fonctionne pour Telco.
 - Les scores AmEx publiés couvrent aussi les clients d'entraînement : seule la partition test mesure la qualité du modèle.
 - Aucune offre de rétention n'est proposée pour la banque et AmEx.
-- Copilot : 8 questions sur 10 sur la banque et AmEx finissent en échec déclaré. Aucune n'est fausse, mais il vaut mieux lire ces chiffres sur le tableau de bord.
+- Copilot, banque et AmEx : sur 16 questions rédigées sans connaître le code, 7 réponses justes, aucune fausse, 9 échecs déclarés. Une tournure que le code ne connaît pas finit le plus souvent en échec, après 27 à 131 s.
+- Copilot, KKBox « par mois » ou « par jour » : 4 questions sur 4 en échec déclaré.
+- Copilot : compter les opérations de la banque ou les relevés AmEx prend encore 6 à 30 s selon la charge.
 - Une session `wsl` peut être refusée pendant quelques minutes après un gros import ou une grosse copie ([détail](#sessions-wsl-refusées)).
 - Les données Telco sont fictives.
 - La CLV Telco n'est pas vérifiable : le jeu ne contient aucun paiement futur. La CLV KKBox n'a été comparée aux paiements qu'à une seule date.
