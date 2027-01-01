@@ -262,8 +262,10 @@ def test_amex_and_bank_answers_never_call_the_llm(settings, source, question, ro
                                       "Probabilité de churn moyenne AmEx"])
 def test_amex_churn_is_explained_and_never_answered_with_default(settings, question):  # noqa: F811
     llm = FakeLLM(frame=AssertionError("LLM appelé"))
-    part = section(ask(settings, question, llm), "amex")
+    run = ask(settings, question, llm)
+    part = section(run, "amex")
     assert llm.kinds() == [] and part["status"] == "error" and part["code"] == "amex_has_no_churn"
+    assert run["error_code"] == "amex_has_no_churn" and run["error_message"] == part["message"]  # un refus voulu, pas une panne
     assert part["rows"] == [] and part["sql"] is None and "aucun churn" in part["message"] and "défaut de paiement" in part["message"]
 
 

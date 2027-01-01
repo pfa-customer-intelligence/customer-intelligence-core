@@ -25,7 +25,8 @@ logger = logging.getLogger(__name__)
 
 # Messages stables du run en échec, sans chiffre, sans nom de table ni détail technique.
 ERRORS = {
-    **{code: MESSAGES[code] for code in ("sql_rejected", "answer_unverified", "indicator_unavailable", "sql_error", "query_timeout", "source_unavailable", "gold_unavailable",
+    **{code: MESSAGES[code] for code in ("sql_rejected", "answer_unverified", "indicator_unavailable", "amex_has_no_churn", "sql_error", "query_timeout",
+                                         "source_unavailable", "gold_unavailable",
                                          "llm_unavailable", "llm_timeout", "llm_error", "invalid_llm_output", "context_limit")},
     "step_limit": "Limite d'étapes atteinte : exécution arrêtée sans résultat.",
     "time_limit": "Limite de durée atteinte : exécution arrêtée sans résultat.",
