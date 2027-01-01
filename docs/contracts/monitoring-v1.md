@@ -56,7 +56,7 @@ en lecture.
 | `infra/monitoring/report.py` | Orchestration, validation du dossier de sortie (y compris dépôt Git tiers englobant), préparation et validation des trois sorties dans un staging dédié, verrou par destination, sauvegarde/rollback, contrôle exhaustif d'absence d'identifiants |
 | `infra/monitoring/cli.py` | CLI `python -m infra.monitoring.cli`, codes de sortie 0/1/2 |
 | `infra/monitoring/demo.py` | Démonstration déterministe `python -m infra.monitoring.demo` (5 scénarios, dates KKBox alignées sur `expires_at = prediction_at + 1 jour` et `label_known_at = prediction_at + 31 jours`) |
-| `infra/monitoring/test_monitoring.py` | 48 tests automatisés (scénarios 1 à 8, dégradation, registre T25, 4 sources, régression CLV, intégration Evidently réelle, contrats, métriques, alertes, colonne de score, seuils exacts, identifiants, régressions KKBox J+31, publication protégée, manquants comparés à la référence, sorties natives T14 et T15) |
+| `infra/monitoring/test_monitoring.py` | 50 tests automatisés (scénarios 1 à 8, dégradation, registre T25, 4 sources, régression CLV, intégration Evidently réelle, contrats, métriques, alertes, colonne de score, seuils exacts, identifiants, régressions KKBox J+31, publication protégée, manquants comparés à la référence, sorties natives T14 et T15) |
 
 ## 3. Contrats des sources et des scores
 
@@ -71,11 +71,14 @@ les contrats `docs/contracts/kkbox-feast-v1.md`, `segmentation-v1.md`.
 | Source | `feature_version` | Variables surveillées | Scores contractuels (`unit`, horizon, évaluation) |
 |---|---|---|---|
 | `kkbox` | `kkbox_behavior_v1` | 4 numériques : `transaction_count_30d`, `paid_amount_30d`, `listening_days_30d`, `listening_seconds_30d` | `churn_probability` (`ratio`, `30 jours après expiration`, binaire) ; `revenue_clv`, `margin_clv` (`source`, horizon mensuel optionnel, régression) ; `monthly_revenue` (`source`, `1 mois`, régression) ; `risk_value_segment` (`catégorie`, multiclasse) |
+| `kkbox` (churn v2, T37) | `kkbox_behavior_v2` | 32 numériques et 4 catégorielles (`plan_auto_renew`, `payment_method_id`, `cancelled_after_last_payment`, `registered_via`), liste du [contrat v2](kkbox-feast-v2.md) | `churn_probability` et `risk_value_segment`, mêmes unités et horizons qu'en v1 |
 | `kkbox` (survie, T33) | `kkbox_survival_features_v1` | 4 numériques (`age`, `payment_plan_days`, `plan_list_price`, `actual_amount_paid`) et 5 catégorielles (`payment_method_id`, `is_auto_renew`, `city`, `gender`, `registered_via`), connues à l'entrée du membre | `survival_3m/6m/12m` (`ratio`, `90/180/365 jours`, binaire, événement `1 - score`) |
 | `amex` | `amex_default_features_v1` | 178 numériques (`n_statements` + 177 features) et 11 catégorielles (`D_63`, `D_64`, `D_66`, `D_68`, `B_30`, `B_38`, `D_114`, `D_116`, `D_117`, `D_120`, `D_126`), soit 188 features + `n_statements` | `default_probability` (`ratio`, `120 jours`, binaire) |
 | `telco` | `survival_features_v2` | 23 numériques et 4 catégorielles (`Contract`, `Gender`, `Internet Type`, `Payment Method`) | `survival_3m/6m/12m` (`ratio`, `3/6/12 mois`, binaire, probabilité de survie inversée `1 - score` pour l'événement ; modèle `survival_v2`, entrée retardée) ; `revenue_clv`, `margin_clv`, `monthly_revenue` (`source`, régression) ; `segment` (`catégorie`, multiclasse) |
 | `telco` (churn, T32) | `telco_churn_features_v1` | les 27 variables ci-dessus et `Tenure in Months` | `churn_probability` (`ratio`, `trimestre observé`, binaire, label `Churn` exploitable 90 jours après la prédiction) ; `risk_value_segment` (`catégorie`, multiclasse) |
 | `bank` | `bank_activity_v1` | 5 numériques issues de la règle T15 : `recency_days`, `operations_30d`, `active_days_30d`, `categories_30d`, `history_days` | `segment` (`catégorie`, `30 jours`, multiclasse ; segments autorisés `frequent`, `occasional`, `no_recent_activity`, `no_history`) |
+
+**Deux versions pour le churn KKBox.** Le `feature_version` du lot de variables choisit la liste attendue : v1 ou v2. Un lot sans version est lu en v1. Une référence v1 ne se compare pas à un lot v2 (`versions_incompatibles`) : après le passage à v2, prendre une référence v2. Une valeur absente est permise en v2 ; `days_since_last_cancel` l'est pour la plupart des abonnés.
 
 Couverture des preuves :
 

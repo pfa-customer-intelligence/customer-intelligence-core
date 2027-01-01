@@ -386,7 +386,8 @@ def package(folders: dict, config: dict, data_origin: str = "observed") -> dict:
         metadata["model_version"] = run.info.run_id
         (folder / "model_metadata.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
         mlflow.log_params({**config["params"], **{key: metadata[key] for key in (
-            "source", "data_origin", "feature_version", "label_version", "algorithm", "rounds", "code_revision", "threshold")}})
+            "source", "data_origin", "feature_version", "label_version", "algorithm", "rounds", "code_revision", "threshold")},
+            "decision_version": metadata["decision_config"]["decision_version"]})
         for stage, content in reports.items():
             mlflow.log_metrics({f"{stage}_{key}_{name}": value for key, parts in content["models"].items()
                                 for name, value in parts["test"].items() if isinstance(value, (int, float))})

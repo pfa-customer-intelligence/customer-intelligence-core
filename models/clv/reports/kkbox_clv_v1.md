@@ -55,6 +55,8 @@ Survie moyenne des abonnés où elle est calculée : 87,81 % à 90 jours, 79,10 
 
 Non classés : 293 501 sans CLV, 256 062 sans probabilité de churn (expiration à plus de 30 jours). Le seuil de risque de 0,5 est plus strict que le seuil de décision du modèle de churn (0,2668).
 
+**Depuis T37**, le risque vient du [churn v2](../../churn/reports/kkbox_churn_v2.md) ; CLV et règle sont les mêmes. Risque fort et valeur forte : 5 399. Risque fort et valeur faible : 6 648. Risque faible et valeur forte : 288 554. Risque faible et valeur faible : 326 325. Non classés : 549 563. Le tableau ci-dessus reste celui de v1.
+
 Aucune offre n'en découle : les scores datent de 2017 (`stale_score`) et l'état actuel des abonnés est inconnu.
 
 ## Vérification au 01/03/2016

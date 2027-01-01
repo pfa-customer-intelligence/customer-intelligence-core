@@ -1,5 +1,7 @@
 # Contrat proposé T11 — Churn KKBox v1
 
+> Depuis T37, les scores publiés viennent de la [version 2](kkbox-churn-v2.md). Labels, contexte et scoring ci-dessous restent communs aux deux versions.
+
 Le modèle de churn KKBox consomme trois entrées séparées et versionnées : les variables T10 (`kkbox_behavior_v1`, voir le [contrat Feast](kkbox-feast-v1.md)), les labels `kkbox_churn_label_v1` et, au scoring, le contexte `kkbox_churn_context_v1`. La clé est `customer_key` (`kkbox:<msno>`) ; chaque fichier a une ligne unique par couple `customer_key, prediction_at`. Tous les instants sont en UTC, avec fuseau.
 
 ## Labels `kkbox_churn_label_v1`
