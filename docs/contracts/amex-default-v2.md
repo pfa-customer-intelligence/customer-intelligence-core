@@ -36,3 +36,33 @@ Les 177 variables numériques ont 8 mesures, les 11 catégorielles en ont 2 : av
 
 Les jeux sont emboîtés, pour mesurer l'apport de chaque ajout : dernier relevé (les 189 variables de v1), puis moyennes et extrêmes, puis évolutions, avec les catégorielles et les durées.
 
+## Modèle
+
+| Élément | Règle |
+| --- | --- |
+| Algorithme | moyenne des log-cotes d'un modèle XGBoost et d'un modèle LightGBM |
+| Choix | validation croisée à 3 plis dans la partition d'apprentissage seulement |
+| Validation | arrêt anticipé final et seuil (F1 maximal) |
+| Test | mesuré une seule fois, avec la configuration enregistrée dans Git |
+| Seuil | 0,4064, décision `amex_default_decision_v1` |
+| Explications | TreeSHAP en log-cotes : moyenne des contributions des deux modèles, dont la somme reconstitue la marge |
+
+`package` refuse un modèle non adopté. `score` refuse un modèle dont l'empreinte ne correspond pas au manifeste, et s'arrête si les contributions SHAP ne reconstituent pas la marge à 0,001 près.
+
+## Fichier de scores
+
+Une ligne par client : `customer_key`, `prediction_at`, `model_version`, `data_origin`, `feature_version`, `threshold`, `decision_version`, `decision_fingerprint`, `probability`, `risk_class`, `shap_base_log_odds` et `shap_top`.
+
+`shap_top` est un objet JSON : les 10 contributions les plus fortes en valeur absolue, de la plus forte à la plus faible. Leur somme n'est donc pas la marge complète. `app.model_metrics` lit cette colonne ; les fichiers avec une colonne `shap_*` par variable restent acceptés.
+
+Les scores couvrent les 458 913 clients, y compris ceux de l'apprentissage et de la validation. Seule la partition de test mesure la qualité.
+
+## Registre et surveillance
+
+v2 est enregistré sous le nom `amex-default-v2`. Le [registre](model-lifecycle-v1.md) refuse de remplacer un champion par une version aux variables différentes. L'artefact référencé est `model.ubj` ; `model.txt` (LightGBM) et le manifeste sont dans le même run.
+
+La surveillance choisit la liste des variables selon le `feature_version` du lot : v1 par défaut, v2 pour `amex_default_features_v2` ([contrat](monitoring-v1.md)).
+
+## Retour à v1
+
+Republier le fichier de scores v1 avec `app.model_metrics`, puis lancer `app.dashboard_read --source amex`.
