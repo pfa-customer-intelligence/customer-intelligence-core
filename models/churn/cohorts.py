@@ -95,23 +95,59 @@ def scoring_requests(transactions: Path, as_of: pd.Timestamp, output: Path) -> d
     return {"as_of": day, "subscribers": total, "expiring_within_30_days": near}
 
 
+def usage_labels(transactions: Path, as_of: pd.Timestamp, output: Path) -> dict:
+    """Abonnés à ``as_of`` dont l'abonnement expire sous 30 jours, avec leur issue : conditions réelles du score.
+
+    Le score est donné 0 à 30 jours avant l'expiration, alors que l'apprentissage se place la veille. Même règle
+    de départ que ``labels.py``, vue de ``as_of`` : aucune transaction non annulée datée de ``as_of`` à 30 jours
+    après l'expiration, vers une expiration plus lointaine. À comparer entre modèles, jamais pour l'apprentissage.
+    """
+    day = as_of.date().isoformat()
+    output.mkdir(parents=True)
+    connection = duckdb.connect()
+    connection.execute("SET memory_limit='3GB'; SET threads=4; SET TimeZone='UTC'")
+    connection.execute(
+        f"""CREATE TABLE usage AS
+            WITH paid AS (SELECT msno, transaction_date::DATE AS day, membership_expire_date::DATE AS expires
+                          FROM read_parquet(?) WHERE is_cancel = 0 AND membership_expire_date >= DATE '{day}'),
+            current AS (SELECT msno, max(expires) AS expires FROM paid WHERE day < DATE '{day}' GROUP BY msno
+                        HAVING max(expires) <= DATE '{day}' + 30)
+            SELECT 'kkbox:' || c.msno AS customer_key, TIMESTAMPTZ '{day} 00:00:00+00' AS prediction_at,
+                   timezone('UTC', c.expires::TIMESTAMP) AS expires_at,
+                   timezone('UTC', (c.expires + {RENEWAL_WINDOW_DAYS})::TIMESTAMP) AS label_known_at,
+                   (count(p.msno) = 0)::TINYINT AS is_churn
+            FROM current AS c LEFT JOIN paid AS p ON p.msno = c.msno AND p.day >= DATE '{day}'
+                 AND p.day <= c.expires + {RENEWAL_WINDOW_DAYS} AND p.expires > c.expires
+            GROUP BY c.msno, c.expires""", [str(transactions)])
+    connection.execute(f"COPY (SELECT * FROM usage ORDER BY 1) TO '{output / 'labels.parquet'}'")
+    connection.execute(f"COPY (SELECT customer_key, prediction_at FROM usage ORDER BY 1) TO '{output / 'requests.parquet'}'")
+    rows, churned = connection.execute("SELECT count(*), sum(is_churn)::BIGINT FROM usage").fetchone()
+    connection.close()
+    return {"as_of": day, "subscribers_expiring_within_30_days": rows, "churn_count": churned}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--transactions", type=Path, required=True, help="transactions_clean Parquet (historique complet).")
     parser.add_argument("--target-month", action="append", dest="months", help="Mois d'expiration AAAA-MM.")
     parser.add_argument("--coverage-through", type=pd.Timestamp)
     parser.add_argument("--scoring-at", type=pd.Timestamp, help="Écrire les demandes de score des abonnés à cette date.")
+    parser.add_argument("--usage-at", type=pd.Timestamp,
+                        help="Écrire les abonnés qui expirent sous 30 jours à cette date, avec leur issue.")
     parser.add_argument("--control", action="append", nargs=2, metavar=("MOIS", "PARQUET"), default=[],
                         help="Cible publiée d'un mois (contrôle seulement).")
     parser.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args()
-    if args.scoring_at is None and not (args.months and args.coverage_through is not None):
-        parser.error("Indiquer --scoring-at, ou --target-month avec --coverage-through.")
+    if args.scoring_at is None and args.usage_at is None and not (args.months and args.coverage_through is not None):
+        parser.error("Indiquer --scoring-at, --usage-at, ou --target-month avec --coverage-through.")
     output = args.output_dir.resolve()
     if output.is_relative_to(Path(__file__).resolve().parents[2]):
         parser.error("Les labels contiennent des clés clients : sortie hors du dépôt.")
     if output.exists():
         parser.error("Choisir un nouveau dossier.")
+    if args.usage_at is not None:
+        print(json.dumps(usage_labels(args.transactions, args.usage_at, output), indent=2))
+        return
     if args.scoring_at is not None:
         print(json.dumps(scoring_requests(args.transactions, args.scoring_at, output), indent=2))
         return

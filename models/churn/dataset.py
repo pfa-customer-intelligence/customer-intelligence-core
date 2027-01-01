@@ -18,6 +18,8 @@ motif dans ``eligibility_reason`` : jamais un zéro artificiel.
 import numpy as np
 import pandas as pd
 
+from pipelines.feast.feature_definitions import FEATURE_VERSION_V2, FEATURES_V2
+
 KEYS = ["customer_key", "prediction_at"]
 FEATURE_VERSION = "kkbox_behavior_v1"
 LABEL_VERSION = "kkbox_churn_label_v1"
@@ -25,6 +27,10 @@ CONTEXT_VERSION = "kkbox_churn_context_v1"
 FEATURES = [
     "transaction_count_30d", "paid_amount_30d", "listening_days_30d", "listening_seconds_30d",
 ]
+#: Variables par version ; v1 reste la version par défaut de toutes les fonctions (T37).
+FEATURE_CONTRACTS = {FEATURE_VERSION: FEATURES, FEATURE_VERSION_V2: list(FEATURES_V2)}
+#: Variables v2 qui peuvent être négatives : remise et évolutions.
+SIGNED_FEATURES = {"plan_discount", "listening_days_change", "listening_seconds_change"}
 #: Horizon de prédiction : fenêtre de renouvellement officielle après expiration.
 HORIZON_DAYS = 30
 LABEL_COLUMNS = {"expires_at", "label_known_at", "is_churn"}
@@ -44,22 +50,23 @@ def check_time(frame, name):
     return column.dt.tz_convert("UTC")
 
 
-def validate_features(frame):
+def validate_features(frame, version=FEATURE_VERSION):
+    names = FEATURE_CONTRACTS[version]
     # On accepte l'extraction T10 complète (avec métadonnées et motif) ou le contrat
     # réduit sans motif ; les deux portent au moins l'ensemble requis.
-    required = {*KEYS, *FEATURES, "feature_version", "batch_id"}
+    required = {*KEYS, *names, "feature_version", "batch_id"}
     optional = {"observed_through", "available_at", "observation_end", "published_at",
                 "availability_basis", "unavailable_reason"}
     columns = set(frame.columns)
     if frame.empty or not (required <= columns <= required | optional):
-        raise ValueError("Le fichier de variables doit respecter le contrat Feast KKBox v1.")
+        raise ValueError(f"Le fichier de variables doit respecter le contrat Feast KKBox {version}.")
     frame = frame.copy()
     valid_keys = frame["customer_key"].map(
         lambda value: isinstance(value, str)
         and value.startswith("kkbox:")
         and bool(value.removeprefix("kkbox:").strip())
     )
-    if not valid_keys.all() or not frame["feature_version"].eq(FEATURE_VERSION).fillna(False).all():
+    if not valid_keys.all() or not frame["feature_version"].eq(version).fillna(False).all():
         raise ValueError("Clé KKBox ou version de variables invalide.")
     if "availability_basis" in frame.columns:
         basis = frame["availability_basis"]
@@ -77,18 +84,18 @@ def validate_features(frame):
         )
     if frame.duplicated(KEYS).any():
         raise ValueError("Plusieurs lignes de variables pour une même demande.")
-    for name in FEATURES:
+    for name in names:
         if not pd.api.types.is_numeric_dtype(frame[name]) or pd.api.types.is_bool_dtype(frame[name]):
             raise ValueError(f"Variable non numérique : {name}.")
         values = frame[name].astype("float64")
-        if np.isinf(values).any() or values.lt(0).any():
+        if np.isinf(values).any() or (name not in SIGNED_FEATURES and values.lt(0).any()):
             raise ValueError(f"Valeur hors domaine : {name}.")
         frame[name] = values
     valid_batches = frame["batch_id"].map(lambda value: isinstance(value, str) and bool(value.strip()))
-    if (frame[FEATURES].notna().any(axis=1) & ~valid_batches).any():
+    if (frame[names].notna().any(axis=1) & ~valid_batches).any():
         raise ValueError("Les variables présentes doivent être rattachées à un lot.")
     if "observed_through" in frame.columns and "available_at" in frame.columns:
-        present = frame.loc[frame[FEATURES].notna().any(axis=1)]
+        present = frame.loc[frame[names].notna().any(axis=1)]
         if (present["observed_through"] > present["available_at"]).any():
             raise ValueError("observed_through doit précéder available_at.")
         if (present["available_at"] > present["prediction_at"]).any():
@@ -96,9 +103,9 @@ def validate_features(frame):
     return frame
 
 
-def eligible(frame):
+def eligible(frame, version=FEATURE_VERSION):
     """Ligne éligible au score : au moins une variable exploitable."""
-    return frame[FEATURES].notna().any(axis=1)
+    return frame[FEATURE_CONTRACTS[version]].notna().any(axis=1)
 
 
 def validate_labels(labels):
@@ -133,7 +140,7 @@ def validate_context(context):
     return context
 
 
-def scoring_eligibility(features, context):
+def scoring_eligibility(features, context, version=FEATURE_VERSION):
     """Motif d'inéligibilité par demande (``None`` = éligible).
 
     Une demande est éligible si le client a des variables exploitables **et** un
@@ -141,7 +148,7 @@ def scoring_eligibility(features, context):
     """
     merged = features[[*KEYS]].merge(context, on=KEYS, how="left", indicator=True)
     merged.index = features.index
-    reason = pd.Series(np.where(eligible(features), None, "no_features"),
+    reason = pd.Series(np.where(eligible(features, version), None, "no_features"),
                        index=features.index, dtype="object")
     no_context = merged["_merge"].ne("both") & reason.isna()
     reason = reason.mask(no_context, "no_expiration_context")
@@ -252,12 +259,12 @@ def partition(features, labels, validation_start, test_start, evaluation_at):
     return parts, exclusions, cohorts
 
 
-def scoring_coverage(features, context, scored):
+def scoring_coverage(features, context, scored, version=FEATURE_VERSION):
     """Couverture de scoring : demandes, éligibles, scorées, inéligibles par motif."""
     reasons = scored["eligibility_reason"] if "eligibility_reason" in scored else None
     report = {
         "requests": int(len(features)),
-        "eligible_requests": int(eligible(features).sum()),
+        "eligible_requests": int(eligible(features, version).sum()),
         "scored_requests": int(scored["probability"].notna().sum()) if "probability" in scored else 0,
     }
     if "probability" in scored:

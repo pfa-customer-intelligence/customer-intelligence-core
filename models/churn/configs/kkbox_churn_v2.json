@@ -1,0 +1,101 @@
+{
+  "feature_version": "kkbox_behavior_v2",
+  "label_version": "kkbox_churn_label_v1",
+  "features": [
+    "transaction_count_30d",
+    "paid_amount_30d",
+    "listening_days_30d",
+    "listening_seconds_30d",
+    "plan_days",
+    "plan_list_price",
+    "plan_paid_amount",
+    "plan_discount",
+    "plan_price_per_day",
+    "plan_auto_renew",
+    "payment_method_id",
+    "transaction_count_total",
+    "cancel_count_total",
+    "churn_count_total",
+    "days_since_last_transaction",
+    "days_since_last_cancel",
+    "cancelled_after_last_payment",
+    "auto_renew_share",
+    "plan_change_count",
+    "price_change_count",
+    "days_since_registration",
+    "days_since_first_transaction",
+    "listening_days_7d",
+    "listening_days_90d",
+    "listening_seconds_7d",
+    "listening_seconds_90d",
+    "unique_tracks_7d",
+    "unique_tracks_30d",
+    "unique_tracks_90d",
+    "completed_share_7d",
+    "completed_share_30d",
+    "completed_share_90d",
+    "days_since_last_listening",
+    "listening_days_change",
+    "listening_seconds_change",
+    "registered_via"
+  ],
+  "algorithm": "xgboost",
+  "params": {
+    "max_depth": 9,
+    "learning_rate": 0.141740957493181,
+    "min_child_weight": 2.076600730822336,
+    "subsample": 0.7801543751582268,
+    "colsample_bytree": 0.6224788145395488,
+    "reg_lambda": 35.68617345200984,
+    "gamma": 5.0,
+    "max_bin": 256
+  },
+  "rounds": 35,
+  "train_months": 4,
+  "stages": {
+    "development": {
+      "train_end": "2016-06",
+      "validation": "2016-08",
+      "test": "2016-10"
+    },
+    "test_a": {
+      "train_end": "2016-09",
+      "validation": "2016-11",
+      "test": "2017-01"
+    },
+    "test_b": {
+      "train_end": "2016-10",
+      "validation": "2016-12",
+      "test": "2017-02"
+    }
+  },
+  "source_gap": {
+    "payment_method_id": 39,
+    "first_expiry": "2016-02-01",
+    "last_expiry": "2016-06-30"
+  },
+  "selection": {
+    "stage": "development",
+    "rule": "arrêt anticipé sur la log loss d'août 2016, classement sur la PR-AUC d'octobre 2016, tours refaits sur tout l'apprentissage",
+    "member_sample": 0.3,
+    "trials": {
+      "xgboost": 30,
+      "lightgbm": 30
+    },
+    "best": {
+      "xgboost": {
+        "trial": 1,
+        "rounds": 37,
+        "test_average_precision": 0.8756,
+        "test_log_loss": 0.09075
+      },
+      "lightgbm": {
+        "trial": 20,
+        "rounds": 48,
+        "test_average_precision": 0.87486,
+        "test_log_loss": 0.09236
+      }
+    }
+  },
+  "adoption": "PR-AUC v2 - v1 : borne basse à 95 % au-dessus de 0 sur test_a et test_b, et Brier v2 <= v1 sur les deux"
+}
