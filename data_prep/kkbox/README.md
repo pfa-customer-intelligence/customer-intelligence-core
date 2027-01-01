@@ -73,6 +73,15 @@ python data_prep/kkbox/test_prepare_full.py
 - `user_logs` ne garde que `msno`, `date` et `total_secs`, un Parquet par mois. `rapport_historique.json` donne empreintes, rejets, doublons et couverture par mois.
 - `--silver` écrit la remise T02 à déposer dans MinIO. Les nombres de lignes doivent être ceux de `reports/synthese_exports.csv`.
 
+### Journaux avec les compteurs de titres (T37)
+
+`prepare_log_details.py` relit les mêmes archives et garde aussi les titres différents et les titres écoutés en entier, pour les [variables v2](../../docs/contracts/kkbox-feast-v2.md). Mêmes règles de rejet. `--reference` compare chaque mois aux journaux de `prepare_full.py` et s'arrête à la première différence.
+
+```sh
+7z x -so user_logs.csv.7z | python -m data_prep.kkbox.prepare_log_details --source user_logs=- --source user_logs_v2=user_logs_v2.csv --from-date 2015-12-01 --output ../data/kkbox/journaux --reference ../data/kkbox/clean/user_logs
+python -m unittest data_prep.kkbox.test_prepare_log_details -v
+```
+
 ## 5. Paramètres (cellule 1)
 
 | Paramètre | Valeur actuelle | Sens |

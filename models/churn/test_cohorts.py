@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .cohorts import build, scoring_requests
+from .cohorts import build, scoring_requests, usage_labels
 from .labels import prepare_labels
 
 COVERAGE = pd.Timestamp("2017-03-31")
@@ -35,6 +35,21 @@ class CohortsTest(unittest.TestCase):
         self.root = Path(temporary.name)
         self.transactions = random_transactions()
         self.transactions.to_parquet(self.root / "tx.parquet", index=False)
+
+    def test_usage_labels_follow_the_rule_from_the_scoring_date(self):
+        as_of, day = pd.Timestamp("2016-10-01"), pd.Timedelta(days=1)
+        report = usage_labels(self.root / "tx.parquet", as_of, self.root / "usage")
+        got = pd.read_parquet(self.root / "usage" / "labels.parquet").set_index("customer_key")
+        paid = self.transactions[self.transactions["is_cancel"] == 0]
+        expected = {}
+        for msno, rows in paid.groupby("msno"):
+            expires = rows.loc[rows["transaction_date"] < as_of, "membership_expire_date"].max()
+            if as_of <= expires <= as_of + 30 * day:
+                later = rows[(rows["transaction_date"] >= as_of) & (rows["transaction_date"] <= expires + 30 * day)]
+                expected[f"kkbox:{msno}"] = int(not (later["membership_expire_date"] > expires).any())
+        self.assertEqual(got["is_churn"].to_dict(), expected)
+        self.assertEqual(set(expected.values()), {0, 1})
+        self.assertEqual(report["churn_count"], sum(expected.values()))
 
     def test_same_labels_as_full_history(self):
         months = ("2016-07", "2016-12", "2017-02")
