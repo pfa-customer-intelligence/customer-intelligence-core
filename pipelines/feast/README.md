@@ -75,6 +75,18 @@ docker rm -f t10-pg
 
 `duckdb_snapshots.py` calcule les mêmes variables sur les Parquet de l'historique KKBox, avec une mémoire limitée ; `extract.py --snapshots` lit sa sortie. Un test compare ce calcul à `gold.py` sur PostgreSQL. Commandes : [README du churn](../../models/churn/README.md#chemin-réel-données-observées).
 
+## Variables v2 (T37)
+
+`kkbox_v2.py` calcule `kkbox_behavior_v2` avec DuckDB : les 4 variables de v1, l'abonnement en cours, l'historique, l'ancienneté, l'écoute sur 7, 30 et 90 jours et le canal d'inscription. [Contrat v2](../../docs/contracts/kkbox-feast-v2.md). La vue v1 ne change pas.
+
+```sh
+D=../data/kkbox
+python -m pipelines.feast.kkbox_v2 --requests $D/demandes.parquet --transactions $D/clean/transactions_clean.parquet --members $D/clean/members_clean.parquet --user-logs $D/journaux --batch-id kkbox-historique --output $D/variables-v2.parquet
+python -m unittest pipelines.feast.test_kkbox_v2 -v
+```
+
+Traiter un mois d'expiration à la fois : environ 40 secondes et 3,4 Go de mémoire pour 800 000 demandes.
+
 ## Reste à valider
 
 Le raccordement au Gold partagé et les bornes de fraîcheur, avec l'équipe. Les cohortes KKBox sont fixées par T33. Telco ne fournit pas d'historique prédictif daté comparable.
