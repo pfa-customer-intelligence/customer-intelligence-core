@@ -36,9 +36,30 @@ const FEATURE_NAMES = {
   listening_days_change: 'Évolution des jours d’écoute sur un mois',
   listening_seconds_change: 'Évolution du temps d’écoute sur un mois',
   registered_via: 'Canal d’inscription',
+  n_statements: 'Nombre de relevés',
+  days_covered: 'Jours entre le premier et le dernier relevé',
+  mean_days_between: 'Écart moyen entre deux relevés (jours)',
+  last_days_between: 'Jours entre les deux derniers relevés',
 }
 
-export const featureName = name => FEATURE_NAMES[name] || name
+// AmEx : les noms d'origine (P_2, D_39…) sont anonymes, seule la mesure calculée sur les relevés est traduite.
+const AMEX_MEASURES = {
+  last: 'dernier relevé',
+  first: 'premier relevé',
+  mean: 'moyenne des relevés',
+  std: 'écart type des relevés',
+  min: 'minimum des relevés',
+  max: 'maximum des relevés',
+  last_minus_mean: 'dernier relevé moins moyenne',
+  last_minus_first: 'dernier relevé moins premier',
+  distinct: 'nombre de valeurs différentes',
+}
+const AMEX_FEATURE = new RegExp(`^([BDPRS]_\\d+)_(${Object.keys(AMEX_MEASURES).join('|')})$`)
+
+export function featureName(name) {
+  const amex = AMEX_FEATURE.exec(name)
+  return amex ? `${amex[1]}, ${AMEX_MEASURES[amex[2]]}` : FEATURE_NAMES[name] || name
+}
 
 // Variables les plus importantes d'abord, quel que soit leur signe.
 export const byImportance = values => Object.entries(values).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))

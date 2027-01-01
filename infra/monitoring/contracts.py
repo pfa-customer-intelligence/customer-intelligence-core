@@ -170,11 +170,32 @@ KKBOX_CHURN_V2_CONTRACT = SourceContract(
         "listening_days_change": (-30.0, 30.0), "listening_seconds_change": (-1.0, 1.0),
     },
 )
+# Le defaut AmEx v2 (T38) : mesures de chaque variable v1 sur tous les releves du client.
+# Copie controlee des familles retenues dans models/default/configs/amex_default_v2.json.
+AMEX_V2_MEASURES = ("last", "mean", "std", "min", "max", "first", "last_minus_mean", "last_minus_first")
+AMEX_V2_HISTORY_FEATURES = ("n_statements", "days_covered", "mean_days_between", "last_days_between")
+AMEX_V2_NUMERIC_FEATURES = (
+    *AMEX_V2_HISTORY_FEATURES,
+    *(f"{name}_{measure}" for name in AMEX_NUMERIC_FEATURES if name != "n_statements" for measure in AMEX_V2_MEASURES),
+    *(f"{name}_distinct" for name in AMEX_CATEGORICAL_FEATURES),
+)
+AMEX_V2_CATEGORICAL_FEATURES = tuple(f"{name}_last" for name in AMEX_CATEGORICAL_FEATURES)
+AMEX_DEFAULT_V2_CONTRACT = SourceContract(
+    source="amex",
+    feature_version="amex_default_features_v2",
+    numerical_features=AMEX_V2_NUMERIC_FEATURES,
+    categorical_features=AMEX_V2_CATEGORICAL_FEATURES,
+    # De 1 a 13 releves par client ; durees, ecarts types et nombres de valeurs jamais negatifs.
+    numerical_domains={
+        **{name: (0.0, None) for name in AMEX_V2_NUMERIC_FEATURES if name.endswith(("_std", "_distinct")) or name in AMEX_V2_HISTORY_FEATURES},
+        "n_statements": (1.0, 13.0),
+    },
+)
 #: Autres versions de variables acceptees pour un score ; choisies par le ``feature_version`` du lot.
 VERSIONED_FEATURE_CONTRACTS: dict[tuple[str, str, str], SourceContract] = {
     ("kkbox", kind, KKBOX_CHURN_V2_CONTRACT.feature_version): KKBOX_CHURN_V2_CONTRACT
     for kind in ("churn_probability", "risk_value_segment")
-}
+} | {("amex", "default_probability", AMEX_DEFAULT_V2_CONTRACT.feature_version): AMEX_DEFAULT_V2_CONTRACT}
 #: Scores dont les variables different de celles de leur source.
 SCORE_FEATURE_CONTRACTS: dict[tuple[str, str], SourceContract] = {
     ("telco", "churn_probability"): TELCO_CHURN_CONTRACT,

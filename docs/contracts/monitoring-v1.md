@@ -56,7 +56,7 @@ en lecture.
 | `infra/monitoring/report.py` | Orchestration, validation du dossier de sortie (y compris dépôt Git tiers englobant), préparation et validation des trois sorties dans un staging dédié, verrou par destination, sauvegarde/rollback, contrôle exhaustif d'absence d'identifiants |
 | `infra/monitoring/cli.py` | CLI `python -m infra.monitoring.cli`, codes de sortie 0/1/2 |
 | `infra/monitoring/demo.py` | Démonstration déterministe `python -m infra.monitoring.demo` (5 scénarios, dates KKBox alignées sur `expires_at = prediction_at + 1 jour` et `label_known_at = prediction_at + 31 jours`) |
-| `infra/monitoring/test_monitoring.py` | 50 tests automatisés (scénarios 1 à 8, dégradation, registre T25, 4 sources, régression CLV, intégration Evidently réelle, contrats, métriques, alertes, colonne de score, seuils exacts, identifiants, régressions KKBox J+31, publication protégée, manquants comparés à la référence, sorties natives T14 et T15) |
+| `infra/monitoring/test_monitoring.py` | 51 tests automatisés (scénarios 1 à 8, dégradation, registre T25, 4 sources, régression CLV, intégration Evidently réelle, contrats, métriques, alertes, colonne de score, seuils exacts, identifiants, régressions KKBox J+31, publication protégée, manquants comparés à la référence, sorties natives T14 et T15) |
 
 ## 3. Contrats des sources et des scores
 
@@ -79,6 +79,8 @@ les contrats `docs/contracts/kkbox-feast-v1.md`, `segmentation-v1.md`.
 | `bank` | `bank_activity_v1` | 5 numériques issues de la règle T15 : `recency_days`, `operations_30d`, `active_days_30d`, `categories_30d`, `history_days` | `segment` (`catégorie`, `30 jours`, multiclasse ; segments autorisés `frequent`, `occasional`, `no_recent_activity`, `no_history`) |
 
 **Deux versions pour le churn KKBox.** Le `feature_version` du lot de variables choisit la liste attendue : v1 ou v2. Un lot sans version est lu en v1. Une référence v1 ne se compare pas à un lot v2 (`versions_incompatibles`) : après le passage à v2, prendre une référence v2. Une valeur absente est permise en v2 ; `days_since_last_cancel` l'est pour la plupart des abonnés.
+
+**Deux versions pour le défaut AmEx.** Même règle : sans version, ou avec `amex_default_features_v1`, le lot est lu en v1 ; avec `amex_default_features_v2`, les 1 442 variables de la [configuration figée](../../models/default/configs/amex_default_v2.json) sont attendues. Une valeur absente est permise, `n_statements` va de 1 à 13, et les durées, écarts types et nombres de valeurs ne sont jamais négatifs.
 
 Couverture des preuves :
 

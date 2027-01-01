@@ -80,7 +80,11 @@ def normalize(row, *, source, batch, origin, model, fallback_date=None):
     if row.get("clv_version") and row.get("model_version") and model == "clv":
         version = f"{row['clv_version']} / {row['model_version']}"
     reason = row.get("eligibility_reason") or row.get("unavailable_reason")
-    shap = {key[5:]: number(value) for key, value in row.items() if key.startswith("shap_") and key != "shap_base_log_odds" and number(value) is not None}
+    if row.get("shap_top") is not None:  # AmEx v2 : les plus fortes contributions, déjà choisies, en JSON
+        shap = {name: number(value) for name, value in json.loads(row["shap_top"]).items()}
+    else:
+        shap = {name[5:]: number(value) for name, value in row.items() if name.startswith("shap_") and name not in {"shap_base_log_odds", "shap_top"}}
+    shap = {name: value for name, value in shap.items() if value is not None}
     top = sorted(shap.items(), key=lambda item: abs(item[1]), reverse=True)
     extra = {"shap_log_odds": dict(top[:10]), "threshold": number(row.get("threshold")),
              "value_threshold": number(row.get("value_threshold")),

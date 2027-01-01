@@ -183,7 +183,51 @@ Le 31/12/2026, l'artefact d'origine manquait : le modèle a été réentraîné 
 | Validation | 91 783 | 0,958372 | 0,811139 |
 | **Test** | 91 783 | **0,960099** | **0,812524** |
 
+## Version 2 (T38)
+
+v2 lit tous les relevés d'un client, et non plus le dernier seulement. v1, son code et [son rapport](reports/amex_default_v1.md) restent disponibles. [Contrat v2](../../docs/contracts/amex-default-v2.md), [rapport v2](reports/amex_default_v2.md), [configuration figée](configs/amex_default_v2.json).
+
+| Fichier | Rôle |
+| :--- | :--- |
+| `history.py` | variables `amex_default_features_v2`, calculées avec DuckDB par groupes de clients |
+| `model_v2.py` | recherche, comparaison, test unique, manifeste MLflow, scores par lots |
+| `test_history.py`, `test_model_v2.py` | tests synthétiques : valeurs recalculées, indépendance entre clients, métriques, plis, SHAP, scores |
+
+Depuis la racine, avec le jeu client et le modèle v1 des étapes 1 et 2. Toutes les sorties restent hors du dépôt.
+
+```sh
+D=../data/t38_amex; V1=../data/t14_amex
+
+# 1. Variables : environ 5 min, 4 Go de mémoire au plus.
+python -m models.default.history --statements ../data/amex/silver/statements.parquet --clients $V1/data/clients.parquet --output-dir $D/variables
+
+# 2. Réglages (reprise possible), puis familles et algorithmes, dans l'apprentissage seulement.
+python -m models.default.model_v2 search --matrix $D/variables/matrice --algorithm lightgbm --trials 30 --output $D/recherche-lightgbm.json
+python -m models.default.model_v2 search --matrix $D/variables/matrice --algorithm xgboost --trials 16 --output $D/recherche-xgboost.json
+python -m models.default.model_v2 compare --matrix $D/variables/matrice --search $D/recherche-xgboost.json $D/recherche-lightgbm.json --output $D/comparaison.json
+
+# 3. Test, une seule fois, avec la configuration enregistrée dans Git.
+python -m models.default.model_v2 evaluate --matrix $D/variables/matrice --v1 $V1/experience-01 --clients $V1/data/clients.parquet --output $D/final --code-revision "$(git rev-parse HEAD)"
+
+# 4. Manifeste MLflow (refusé si v2 n'est pas adopté), puis scores des 458 913 clients.
+python -m models.default.model_v2 package --model-dir $D/final
+python -m models.default.model_v2 score --matrix $D/variables/matrice --clients $V1/data/clients.parquet --model-dir $D/final --output $D/defaut.parquet
+
+# 5. Publication, puis valeurs du tableau de bord.
+cd app/backend
+python -m app.model_metrics --source amex --batch-id amex-r1 --model default --file ../../$D/defaut.parquet
+python -m app.dashboard_read --source amex
+```
+
+Sans la dernière commande, le tableau de bord AmEx relit tous les relevés à chaque ouverture et ne s'affiche pas.
+
+Le fichier de scores porte `shap_top`, les 10 contributions les plus fortes de chaque client, et non une colonne par variable.
+
+Tests : `python -m pytest models/default`.
+
 ## Limites
+
+Limites de v1. Celles de v2 sont dans [son rapport](reports/amex_default_v2.md#limites).
 
 - **Scores publiés** : ils couvrent aussi les clients d'entraînement et de validation. Seule la partition test mesure la qualité.
 

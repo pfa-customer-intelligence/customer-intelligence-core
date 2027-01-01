@@ -634,6 +634,27 @@ Lot `kkbox-r1`, 1er janvier 2027. [Mesures du modèle](../../models/churn/report
 
 **Reste à corriger** : le commentaire du Copilot arrondit à deux décimales. La médiane du churn, 0,38 %, y devient « Médiane : 0. » ; le tableau affiche la bonne valeur.
 
+## T38 : défaut AmEx v2
+
+Lot `amex-r1`, 1er janvier 2027. [Mesures du modèle](../../models/default/reports/amex_default_v2.md). Les probabilités de défaut AmEx des sections précédentes restent celles de v1, à leur date.
+
+| Étape | Résultat |
+| --- | --- |
+| Sauvegarde des scores v1 et du registre | faite avant la publication |
+| Scores publiés | 458 913 lignes, 2 min 30 |
+| Valeurs du tableau de bord | 4 min 15 |
+| Registre | `amex-default-v2` version 1 en service |
+
+**Tableau de bord** : probabilité moyenne de défaut 25,89 % sur 458 913 clients ; 130 578 clients au-dessus du seuil de 40,64 %.
+
+**Copilot**, références recalculées en SQL sur les nouveaux scores : 20 questions justes sur 23, aucune réponse fausse, 3 échecs déclarés. Les 5 questions de T35 et les 10 premières de T36 sont justes ; sur les 8 autres de T36, les 3 échecs sont les mêmes qu'en T36.
+
+**Navigateur** : tableau de bord et fiche AmEx, 1440 et 1024 px, sans débordement ni erreur dans la console. Les 10 variables d'une fiche ont un nom lisible. Leurs valeurs n'étaient plus alignées quand un nom tenait sur deux lignes : corrigé.
+
+**Suites complètes** : 1 092 tests réussis, 2 ignorés, aucun échec. Build du front réussi.
+
+**Reste à corriger** : le commentaire du Copilot arrondit à deux décimales. La probabilité la plus élevée, 0,99992, y devient « Maximum : 1. » ; le tableau affiche la bonne valeur.
+
 ## Bilan des anomalies
 
 | ID | Gravité | Observation | Correction ou condition de clôture |
